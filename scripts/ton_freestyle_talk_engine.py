@@ -70,6 +70,12 @@ def normalize_freestyle_tts(text: str) -> str:
     s = str(text or "").strip()
     for k, v in PRONUNCIATION_MAP.items():
         s = s.replace(k, v)
+    try:
+        from thai_tts_normalizer import normalize_for_tts
+
+        s = normalize_for_tts(s, mode="DHARMA")
+    except Exception:
+        pass
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -917,10 +923,65 @@ def build_freestyle_bundle(script: Dict[str, Any], out_dir: Path, bg_mode: str =
         f"{script.get('hashtags', '#พี่ต้นและเพื่อน')}"
     )
 
+    profile_u = os.environ.get("CHANNEL_PROFILE", "").strip().upper()
+    mode_code = str(os.environ.get("MODE_CODE") or ("05" if profile_u == "PSYCH_COMEDY" else "05")).strip()
+    if mode_code.isdigit() and len(mode_code) == 1:
+        mode_code = mode_code.zfill(2)
+    safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", ep_code).strip("_.") or "episode"
+    script_json_path = out_dir / f"{safe_ep}_script.json"
+    try:
+        script_json_path.write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+    srt_path_str = ""
+    try:
+        import segment_cache as _sc
+
+        safe_ep = _sc.safe_episode_slug(ep_code)
+        cache_segs: List[Dict[str, Any]] = []
+        for sc_i, (sc, st, du, wav_p) in enumerate(zip(scenes, starts, durs, scene_wavs), start=1):
+            raw_txt = str(sc.get("text") or "").strip()
+            img_p = ""
+            for (gi, owner_sc, _) in shot_jobs:
+                if owner_sc == sc_i and gi in shot_files and shot_files[gi].exists():
+                    img_p = str(shot_files[gi])
+                    break
+            cache_segs.append(
+                {
+                    "line_id": sc_i,
+                    "text_display": raw_txt,
+                    "text_tts": normalize_freestyle_tts(raw_txt),
+                    "audio_path": str(wav_p),
+                    "scene_image_path": img_p,
+                    "start_sec": round(st, 3),
+                    "end_sec": round(st + max(0.05, du), 3),
+                }
+            )
+        srt_file = out_dir / f"{safe_ep}.srt"
+        _sc.write_srt_from_manifest({"segments": cache_segs}, srt_file)
+        srt_path_str = str(srt_file.resolve())
+        _sc.save_segment_cache(
+            REPO_ROOT / "_segment_cache",
+            mode=mode_code,
+            episode_id=ep_code,
+            segments=cache_segs,
+            title=str(script.get("title") or ep_code),
+            aspect_ratio="9:16",
+            width=HF_W,
+            height=HF_H,
+            fps=HF_FPS,
+            voice_name="Charon",
+        )
+    except Exception as _sc_ex:
+        print(f"⚠️ [SegmentCache] Mode {mode_code} บันทึกแคชข้าม (ไม่กระทบเรนเดอร์): {str(_sc_ex)[:120]}", flush=True)
+
     meta = {
         "episode_id": ep_code,
         "episode_code": ep_code,
+        "mode_code": mode_code,
         "story_mode": "TON_FREESTYLE_TALK",
+        "aspect_ratio": "9:16",
         "title": str(script.get("title") or ep_code),
         "hashtags": str(script.get("hashtags") or "#พี่ต้นและเพื่อน"),
         "caption": caption,
@@ -930,12 +991,15 @@ def build_freestyle_bundle(script: Dict[str, Any], out_dir: Path, bg_mode: str =
         "total_duration": round(total_dur, 3),
         "audio_wav": str(master_wav.resolve()),
         "final_mp4": str(final_mp4_path.resolve()),
+        "srt_path": srt_path_str,
+        "script_path": str(script_json_path.resolve()) if script_json_path.is_file() else "",
         "bg_mode": bg_mode,
         "bg_shots_ok": len(shot_files),
         "voice_engines": sorted(set(engines)),
     }
     (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     try:
+        core.write_gh_env_multiline("SAFE_EP", safe_ep)
         core.write_gh_env_multiline("DHARMA_MP4", str(final_mp4_path.resolve()))
         core.write_gh_env_multiline("DHARMA_CAPTION", caption)
     except Exception:

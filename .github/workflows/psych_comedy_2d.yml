@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
+      MODE_CODE: '05'
       STORY_MODE: TON_FREESTYLE_TALK
       CHANNEL_PROFILE: PSYCH_COMEDY
       DRIVE_SUBFOLDER: 05_จิตวิทยาเรื่องรอบตัว_2D
@@ -35,9 +36,11 @@ jobs:
       CUSTOM_PROMPT: ${{ inputs.topic_prompt || '' }}
       ASPECT_RATIO: '9:16'
       FPS: "24"
+      ENABLE_PRODUCTION_SUITE: 'true'
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
+      PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
       DHARMA_LLM_API_KEY: ${{ secrets.DHARMA_LLM_API_KEY }}
       CF_ACCOUNTS: ${{ secrets.CF_ACCOUNTS }}
@@ -101,13 +104,23 @@ jobs:
         if: success() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW' && hashFiles('_hf_project/meta.json') != ''
         run: python scripts/deliver_dharma_clip.py
 
+      - name: Upload Segment Cache Artifact (14d)
+        if: always() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'
+        uses: actions/upload-artifact@v4
+        with:
+          name: segment-cache-05-${{ env.SAFE_EP || github.run_number }}
+          path: _segment_cache/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload MP4 & Preview Artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: psych-comedy-2d-${{ github.run_number }}
           path: |
-            dharma_*.mp4
+            *.mp4
+            _delivery_out/*
             _hf_project/index.html
             _hf_project/meta.json
           if-no-files-found: ignore

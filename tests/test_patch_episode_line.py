@@ -239,7 +239,7 @@ class TestWorkflow95AndProductionDelivery(unittest.TestCase):
         inputs = doc95[True]["workflow_dispatch"]["inputs"]
         for key in ("mode", "episode_id", "artifact_run_id", "line_numbers", "new_texts"):
             self.assertIn(key, inputs)
-        self.assertEqual(inputs["mode"]["options"], ["01", "02", "03", "09"])
+        self.assertEqual(inputs["mode"]["options"], ["01", "02", "03", "05", "07", "09", "92"])
         self.assertIn("retention-days: 14", wf95_path.read_text(encoding="utf-8"))
 
         for fname in ("audiobook_factory.yml", "tripitaka_series.yml", "history_longform.yml", "auto_anime_factory.yml"):

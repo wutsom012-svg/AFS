@@ -118,17 +118,32 @@ jobs:
       with:
         python-version: '3.11'
     - name: Install FFmpeg, Fonts & Python Deps
-      run: 'sudo apt-get update -qq
-
-        sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
-
-        pip install pillow numpy requests
-
-        '
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-thai-tlwg fontconfig >/dev/null
+        mkdir -p _fonts
+        curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
+        fc-cache -f >/dev/null 2>&1 || true
+        pip install -q pillow numpy requests
     - name: Generate 60fps 9:16 Math Battle MP4 + Marimba Audio
       env:
         MATCHUP: ${{ env.EFF_MATCHUP }}
       run: python scripts/generate_math_battle.py
+    - name: Post-Production Suite (Watermark 9:16, -14 LUFS, QC, Thumb, SEO)
+      env:
+        MODE_CODE: '08'
+        ENABLE_PRODUCTION_SUITE: 'true'
+        VIDEO_FILE: ${{ env.BATTLE_MP4 }}
+        ASPECT_RATIO: '9:16'
+        CLIP_TITLE: 'Math Battle 60fps'
+        GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      run: |
+        python scripts/production_delivery.py \
+          --mode 08 \
+          --video "${VIDEO_FILE}" \
+          --aspect-ratio "${ASPECT_RATIO:-9:16}" \
+          --title "${CLIP_TITLE}" \
+          --already-has-bgm
     - name: Send Math Battle MP4 to Telegram
       env:
         VIDEO_FILE: ${{ env.BATTLE_MP4 }}
@@ -142,6 +157,24 @@ jobs:
         PHYSICS_BOT_TOKEN: ${{ secrets.TG_PHYSICS_BOT_TOKEN }}
         PHYSICS_CHAT_ID: ${{ secrets.TG_PHYSICS_CHAT_ID }}
       run: python scripts/send_to_telegram.py
+    - name: Upload Segment Cache Artifact (14d)
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: segment-cache-08-math-${{ github.run_number }}
+        path: _segment_cache/
+        if-no-files-found: ignore
+        retention-days: 14
+    - name: Upload Delivery Pack Artifact (7d)
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: arcade-delivery-08-math-${{ github.run_number }}
+        path: |
+          *.mp4
+          _delivery_out/*
+        if-no-files-found: ignore
+        retention-days: 7
     if: ${{ github.event.inputs.niche_mode == 'MATH_BATTLE' || contains(github.event.inputs.niche_mode, 'ดวลคณิต') }}
     env:
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
@@ -200,15 +233,14 @@ jobs:
       with:
         python-version: '3.11'
     - name: Install Playwright Chromium, FFmpeg & Thai Fonts
-      run: 'sudo apt-get update -qq
-
-        sudo apt-get install -y -qq ffmpeg fonts-tlwg-waree fonts-tlwg-loma
-
-        pip install playwright requests
-
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ffmpeg fonts-tlwg-waree fonts-tlwg-loma fonts-thai-tlwg fontconfig >/dev/null
+        mkdir -p _fonts
+        curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
+        fc-cache -f >/dev/null 2>&1 || true
+        pip install -q playwright requests pillow numpy
         playwright install --with-deps chromium
-
-        '
     - name: Resolve & Save Physics Defaults
       env:
         DEFAULT_PROFILE: physics
@@ -231,6 +263,22 @@ jobs:
         DURATION_SEC: ${{ env.EFF_DURATION_SEC }}
         ASPECT_RATIO: ${{ env.EFF_ASPECT_RATIO }}
       run: python scripts/physics_hydrogen_render.py
+    - name: Post-Production Suite (Watermark 9:16, -14 LUFS, QC, Thumb, SEO)
+      if: env.SKIP_RUN != 'true'
+      env:
+        MODE_CODE: '08'
+        ENABLE_PRODUCTION_SUITE: 'true'
+        VIDEO_FILE: ${{ env.PHYSICS_MP4 }}
+        ASPECT_RATIO: ${{ env.EFF_ASPECT_RATIO || '9:16' }}
+        CLIP_TITLE: ${{ env.EFF_GAME_STYLE || 'Physics Simulation' }}
+        GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      run: |
+        python scripts/production_delivery.py \
+          --mode 08 \
+          --video "${VIDEO_FILE}" \
+          --aspect-ratio "${ASPECT_RATIO:-9:16}" \
+          --title "${CLIP_TITLE}" \
+          --already-has-bgm
     - name: Send Physics MP4 to Telegram
       if: env.SKIP_RUN != 'true'
       env:
@@ -245,6 +293,24 @@ jobs:
         PHYSICS_BOT_TOKEN: ${{ secrets.TG_PHYSICS_BOT_TOKEN }}
         PHYSICS_CHAT_ID: ${{ secrets.TG_PHYSICS_CHAT_ID }}
       run: python scripts/send_to_telegram.py
+    - name: Upload Segment Cache Artifact (14d)
+      if: always() && env.SKIP_RUN != 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: segment-cache-08-physics-${{ github.run_number }}
+        path: _segment_cache/
+        if-no-files-found: ignore
+        retention-days: 14
+    - name: Upload Delivery Pack Artifact (7d)
+      if: always() && env.SKIP_RUN != 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: arcade-delivery-08-physics-${{ github.run_number }}
+        path: |
+          *.mp4
+          _delivery_out/*
+        if-no-files-found: ignore
+        retention-days: 7
     if: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.niche_mode == 'PHYSICS_GAME' || contains(github.event.inputs.niche_mode, 'ฟิสิกส์'))) || (github.event_name == 'schedule' && vars.MASTER_ENABLED == 'true' && vars.ENABLE_ARCADE_ASMR == 'true') }}
     env:
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
@@ -276,14 +342,14 @@ jobs:
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
-    - name: Install FFmpeg & Requests
-      run: 'sudo apt-get update -qq
-
-        sudo apt-get install -y -qq ffmpeg
-
-        pip install requests
-
-        '
+    - name: Install FFmpeg, Fonts & Python Deps
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fontconfig >/dev/null
+        mkdir -p _fonts
+        curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
+        fc-cache -f >/dev/null 2>&1 || true
+        pip install -q requests pillow numpy
     - name: Download from Google Drive via GAS & Stitch with ASMR + Cozy BGM
       env:
         JOB_ID: ${{ github.event.inputs.job_id || '' }}
@@ -295,6 +361,21 @@ jobs:
         COZY_BGM: ${{ github.event.inputs.cozy_bgm || 'true' }}
         CLEANUP_AFTER: ${{ github.event.inputs.cleanup_after || 'false' }}
       run: python scripts/stitch_cooking_asmr.py
+    - name: Post-Production Suite (Watermark 9:16, -14 LUFS, QC, Thumb, SEO)
+      env:
+        MODE_CODE: '08'
+        ENABLE_PRODUCTION_SUITE: 'true'
+        VIDEO_FILE: ${{ env.COOKING_MP4 }}
+        ASPECT_RATIO: ${{ env.COOKING_ASPECT || '9:16' }}
+        CLIP_TITLE: ${{ github.event.inputs.menu_title || '3D Cozy Cooking ASMR' }}
+        GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      run: |
+        python scripts/production_delivery.py \
+          --mode 08 \
+          --video "${VIDEO_FILE}" \
+          --aspect-ratio "${ASPECT_RATIO:-9:16}" \
+          --title "${CLIP_TITLE}" \
+          --already-has-bgm
     - name: Send Finished Cooking MP4 to Telegram
       env:
         VIDEO_FILE: ${{ env.COOKING_MP4 }}
@@ -308,6 +389,24 @@ jobs:
         PHYSICS_BOT_TOKEN: ${{ secrets.TG_PHYSICS_BOT_TOKEN }}
         PHYSICS_CHAT_ID: ${{ secrets.TG_PHYSICS_CHAT_ID }}
       run: python scripts/send_to_telegram.py
+    - name: Upload Segment Cache Artifact (14d)
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: segment-cache-08-cooking-${{ github.run_number }}
+        path: _segment_cache/
+        if-no-files-found: ignore
+        retention-days: 14
+    - name: Upload Delivery Pack Artifact (7d)
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: arcade-delivery-08-cooking-${{ github.run_number }}
+        path: |
+          *.mp4
+          _delivery_out/*
+        if-no-files-found: ignore
+        retention-days: 7
     if: ${{ github.event.inputs.niche_mode == 'COOKING_ASMR' || contains(github.event.inputs.niche_mode, 'ทำอาหาร') }}
     env:
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}

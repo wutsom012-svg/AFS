@@ -36,6 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
+      MODE_CODE: '07'
       STORY_MODE: SHADIAN_ASSET_DIRECTOR
       CHANNEL_PROFILE: SHADIAN_2D
       DRIVE_SUBFOLDER: 07_นิทาน2D_Shadian
@@ -45,9 +46,11 @@ jobs:
       FPS: "24"
       USE_GITHUB_CHARACTERS: 'true'
       CASTING_MODE_RAW: ${{ inputs.casting_mode || 'USE_EXISTING_ONLY' }}
+      ENABLE_PRODUCTION_SUITE: 'true'
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
+      PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
       DHARMA_LLM_API_KEY: ${{ secrets.DHARMA_LLM_API_KEY }}
       CF_ACCOUNTS: ${{ secrets.CF_ACCOUNTS }}
@@ -116,6 +119,15 @@ jobs:
         if: success() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW' && hashFiles('_hf_project/meta.json') != ''
         run: python scripts/deliver_dharma_clip.py
 
+      - name: Upload Segment Cache Artifact (14d)
+        if: always() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'
+        uses: actions/upload-artifact@v4
+        with:
+          name: segment-cache-07-${{ env.SAFE_EP || github.run_number }}
+          path: _segment_cache/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload MP4 & Preview Artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -123,6 +135,7 @@ jobs:
           name: shadian-2d-story-${{ github.run_number }}
           path: |
             dharma_*.mp4
+            _delivery_out/*
             _hf_project/index.html
             _hf_project/meta.json
           if-no-files-found: ignore

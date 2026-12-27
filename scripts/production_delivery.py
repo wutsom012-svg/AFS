@@ -40,8 +40,9 @@ import shared_media_core  # noqa: E402
 
 DEFAULT_DELIVERY_DIR = REPO_ROOT / "_delivery_out"
 BUNDLE_FILENAME = "_delivery_bundle.json"
-DEFAULT_ENABLED_MODES = frozenset({"02", "03", "09"})
-HIGHLIGHT_LONGFORM_MODES = frozenset({"03", "09"})
+DEFAULT_ENABLED_MODES = frozenset({"01", "02", "03", "05", "07", "08", "09", "92"})
+HIGHLIGHT_LONGFORM_MODES = frozenset({"01", "03", "09"})
+SHORTFORM_WATERMARK_MODES = frozenset({"05", "07", "08"})
 
 _FALSE_TOKENS = frozenset({"0", "false", "no", "off"})
 _TRUE_TOKENS = frozenset({"1", "true", "yes", "on"})
@@ -180,7 +181,7 @@ def apply_branding_to_video(
     mc = segment_cache.normalize_mode_code(mode_code)
     default_w, default_h = (720, 1280) if str(aspect_ratio).strip() == "9:16" else (1280, 720)
     vw, vh, _ = shared_media_core.ffprobe_video_meta(v_path, {"width": default_w, "height": default_h})
-    is_landscape = str(aspect_ratio).strip() == "16:9" and vw > vh
+    is_landscape = (mc not in SHORTFORM_WATERMARK_MODES) and (str(aspect_ratio).strip() == "16:9") and (vw > vh)
 
     tmp_ctx = None
     if work_dir is not None:
@@ -674,6 +675,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--ep-dir", default=os.environ.get("EP_DIR", ""))
     parser.add_argument("--video", default=os.environ.get("VIDEO_FILE", ""))
     parser.add_argument("--aspect-ratio", default=os.environ.get("ASPECT_RATIO", "9:16"))
+    parser.add_argument("--title", default=os.environ.get("CLIP_TITLE", ""))
+    parser.add_argument("--srt", default="")
+    parser.add_argument("--script", default="")
+    parser.add_argument("--reference", default="")
+    parser.add_argument("--already-has-bgm", action="store_true", help="Skip mixing extra BGM (only normalize to -14 LUFS).")
+    parser.add_argument("--no-existing-bgm", action="store_true", help="Allow audio_mastering to auto-pick local BGM if present.")
     parser.add_argument("--output-dir", default=str(DEFAULT_DELIVERY_DIR))
     args = parser.parse_args(argv)
 
@@ -694,16 +701,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     ep_id = str(args.episode_id or delivery_meta.get("episode_id") or ep_dir_name or video_p.stem).strip()
-    title = str(delivery_meta.get("title") or ep_id).strip()
+    title = str(args.title or delivery_meta.get("title") or ep_id).strip()
     aspect = str(delivery_meta.get("aspect_ratio") or args.aspect_ratio or "9:16").strip()
-    srt_p = delivery_meta.get("srt_path") or ""
+    srt_p = str(args.srt or delivery_meta.get("srt_path") or "").strip()
     if not srt_p and ep_dir_name:
         cand_srt = REPO_ROOT / "episodes" / ep_dir_name / f"{ep_dir_name}.srt"
         if cand_srt.is_file():
             srt_p = str(cand_srt)
-    script_p = delivery_meta.get("script_path") or ""
+    script_p = str(args.script or delivery_meta.get("script_path") or "").strip()
+    ref_txt = str(args.reference or delivery_meta.get("reference") or "").strip()
 
     bgm_rel = _sync_chosen_bgm_into_cache(segment_cache.DEFAULT_CACHE_ROOT, REPO_ROOT / "_v292_chosen_bgm.txt")
+    if args.no_existing_bgm:
+        eff_already_bgm = False
+    else:
+        eff_already_bgm = bool(
+            args.already_has_bgm
+            or mc in ("08", "92")
+            or bgm_rel
+            or (REPO_ROOT / "_v292_chosen_bgm.txt").is_file()
+        )
 
     bundle = run_delivery_production_suite(
         video_p,
@@ -713,8 +730,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         aspect_ratio=aspect,
         srt_path=srt_p or None,
         script_path=script_p or None,
+        reference=ref_txt,
         output_dir=args.output_dir,
-        already_has_bgm=bool(bgm_rel or (REPO_ROOT / "_v292_chosen_bgm.txt").is_file()),
+        already_has_bgm=eff_already_bgm,
         bgm_path=bgm_rel or None,
     )
     print(f"✅ [ProdSuite CLI] done mode={mc} ep={ep_id} errors={len(bundle.get('errors') or [])}", flush=True)

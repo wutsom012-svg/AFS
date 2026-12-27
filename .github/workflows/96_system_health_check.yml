@@ -1,0 +1,56 @@
+name: '96 🩺 ตรวจสุขภาพระบบ & เช็กคีย์ (Preflight)'
+
+on:
+  workflow_dispatch:
+    inputs:
+      send_telegram:
+        description: 'ส่งรายงานสรุปเข้า Telegram (หากตั้งค่า Token ไว้)'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  preflight-health-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg, Thai Fonts & Python Deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fontconfig >/dev/null
+          mkdir -p _fonts
+          curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
+          fc-cache -f >/dev/null 2>&1 || true
+          pip install -q requests pillow pyyaml
+
+      - name: Run Preflight Health Check
+        env:
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          IN_SEND_TG: ${{ inputs.send_telegram }}
+        run: |
+          EXTRA_ARGS=""
+          if [ "${IN_SEND_TG}" = "false" ]; then
+            EXTRA_ARGS="--no-telegram"
+          fi
+          python scripts/system_health_check.py ${EXTRA_ARGS}

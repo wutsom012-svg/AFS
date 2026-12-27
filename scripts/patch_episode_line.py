@@ -39,8 +39,12 @@ MODE_STORY_MAP: Dict[str, str] = {
     "01": "AUDIOBOOK",
     "02": "TRIPITAKA_SERIES",
     "03": "HISTORY_LONGFORM",
+    "05": "PSYCH_COMEDY_2D",
+    "07": "SHADIAN_ASSET_DIRECTOR",
     "09": "AUTO_ANIME",
+    "92": "AUTO_COMPILATION",
 }
+SUPPORTED_PATCH_MODES = frozenset({"01", "02", "03", "05", "07", "09", "92"})
 
 
 def normalizer_mode_for(mode_code: str) -> str:
@@ -489,9 +493,9 @@ def _resolve_patch_telegram_target(mode_code: str) -> Tuple[str, str, str]:
     main_tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     main_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
-    if mc == "09":
+    if mc in ("05", "07", "09"):
         if main_tok and main_chat:
-            return main_tok, main_chat, "Telegram Anime (Main)"
+            return main_tok, main_chat, f"Telegram Main (mode {mc})"
         if yt_tok and yt_chat:
             return yt_tok, yt_chat, "Telegram YouTube"
         return "", "", "none"
@@ -571,8 +575,10 @@ def patch_episode(
 ) -> Dict[str, Any]:
     """Run full surgical line patch pipeline from cache load to QC-gated delivery."""
     mode_code = segment_cache.normalize_mode_code(mode)
-    if mode_code not in ("01", "02", "03", "09"):
-        raise ValueError(f"Unsupported mode for line patch: {mode!r} (expected 01, 02, 03, 09)")
+    if mode_code not in SUPPORTED_PATCH_MODES:
+        raise ValueError(
+            f"Unsupported mode for line patch: {mode!r} (expected {', '.join(sorted(SUPPORTED_PATCH_MODES))})"
+        )
     patches = parse_line_patch_spec(line_numbers, new_texts)
 
     out_dir = Path(output_dir)
@@ -665,7 +671,7 @@ def patch_episode(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Surgically patch specific episode lines without full re-render.")
-    parser.add_argument("--mode", required=True, help="Channel mode code: 01, 02, 03, or 09.")
+    parser.add_argument("--mode", required=True, help="Channel mode code: 01, 02, 03, 05, 07, 09, or 92.")
     parser.add_argument("--episode-id", required=True, help="Target episode ID (e.g. EP01).")
     parser.add_argument("--cache-dir", required=True, help="Path to segment cache folder, zip, or downloaded artifact dir.")
     parser.add_argument("--line-numbers", required=True, help='Comma-separated 1-based line numbers (e.g. "3,7").')

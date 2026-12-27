@@ -368,6 +368,12 @@ def _fallback_scene_tts_mp3(text: str, out_mp3: Path, gender: str = "MALE") -> b
     txt = str(text or "").strip()
     if not txt:
         return False
+    try:
+        from thai_tts_normalizer import normalize_for_tts
+
+        txt = normalize_for_tts(txt, mode="ANIME")
+    except Exception:
+        pass
     is_fem = str(gender or "MALE").strip().upper().startswith("F")
     gem_voice = "Aoede" if is_fem else "Puck"
     tmp_wav = out_mp3.with_suffix(".fb.wav")
@@ -430,6 +436,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     total_dur = round(t_cur, 3)
 
     rendered_scenes_html = []
+    scene_bg_paths: List[str] = []
     for idx, (sc, tm) in enumerate(zip(scenes, timings), start=1):
         bg_name = str(sc.get("bg") or "NEW").strip()
         bg_path = resolve_asset_to_local(bg_name, catalog, category="backgrounds")
@@ -439,6 +446,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
                 save_nm = str(sc.get("bg_save_name") or f"bg_scene_{idx:02d}.jpg")
                 bg_path = register_new_background(tmp_bg, save_nm, repo_root=REPO_ROOT, catalog_path=CATALOG_PATH)
 
+        scene_bg_paths.append(str(bg_path) if bg_path is not None else "")
         bg_uri = _img_to_data_uri(bg_path)
         bg_style = f"background-image:url('{bg_uri}');" if bg_uri else "background:linear-gradient(180deg,#1e293b,#0f172a);"
 
@@ -570,21 +578,96 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     except Exception as _be:
         print(f"⚠️ [Shadian BGM] skip: {str(_be)[:80]}", flush=True)
     master_wav_path = _build_master_audio_wav(out_dir, audio_dir, total_dur, bgm_vol=0.18)
+    ep_code = str(script.get("episode_id") or "SHADIAN_EP").strip()
+    fps_val = int(os.environ.get("FPS", "30") or "30")
+    safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", ep_code).strip("_.") or "episode"
+    script_json_path = out_dir / f"{safe_ep}_script.json"
+    try:
+        script_json_path.write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+    bgm_rel = ""
+    chosen_bgm_f = out_dir / "chosen_bgm.txt"
+    if chosen_bgm_f.is_file():
+        try:
+            bgm_rel = chosen_bgm_f.read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            bgm_rel = ""
+
+    srt_path_str = ""
+    try:
+        import segment_cache as _sc
+        import thai_tts_normalizer as _norm
+
+        safe_ep = _sc.safe_episode_slug(ep_code)
+        cache_segs: List[Dict[str, Any]] = []
+        for idx, (txt, tm, ap) in enumerate(zip(texts, timings, audio_paths), start=1):
+            try:
+                tts_t = _norm.normalize_for_tts(txt, mode="ANIME")
+            except Exception:
+                tts_t = txt
+            bg_p = scene_bg_paths[idx - 1] if (idx - 1) < len(scene_bg_paths) else ""
+            cache_segs.append(
+                {
+                    "line_id": idx,
+                    "text_display": str(txt).strip(),
+                    "text_tts": str(tts_t).strip(),
+                    "audio_path": str(ap) if ap.is_file() else "",
+                    "scene_image_path": bg_p,
+                    "start_sec": float(tm["start"]),
+                    "end_sec": max(float(tm["start"]) + 0.05, float(tm["end"])),
+                }
+            )
+        srt_file = out_dir / f"{safe_ep}.srt"
+        _sc.write_srt_from_manifest({"segments": cache_segs}, srt_file)
+        srt_path_str = str(srt_file.resolve())
+        _sc.save_segment_cache(
+            REPO_ROOT / "_segment_cache",
+            mode="07",
+            episode_id=ep_code,
+            segments=cache_segs,
+            bgm_path=bgm_rel,
+            title=title_txt,
+            aspect_ratio="9:16",
+            width=1080,
+            height=1920,
+            fps=fps_val,
+            voice_name="Aoede" if str(gender).upper().startswith("F") else "Puck",
+            voice_gender=str(gender).upper(),
+        )
+    except Exception as _sc_ex:
+        print(f"⚠️ [SegmentCache] Mode 07 บันทึกแคชข้าม (ไม่กระทบเรนเดอร์): {str(_sc_ex)[:120]}", flush=True)
+
     meta_obj = {
-        "episode_id": script.get("episode_id", "SHADIAN_EP"),
-        "episode_code": script.get("episode_id", "SHADIAN_EP"),
+        "episode_id": ep_code,
+        "episode_code": ep_code,
+        "mode_code": "07",
+        "story_mode": "SHADIAN_ASSET_DIRECTOR",
+        "aspect_ratio": "9:16",
         "title": title_txt,
         "duration": total_dur,
         "total_duration": total_dur,
-        "fps": int(os.environ.get("FPS", "30") or "30"),
+        "fps": fps_val,
         "audio_wav": str(master_wav_path.resolve()),
         "final_mp4": str((REPO_ROOT / "dharma_hf_out.mp4").resolve()),
+        "srt_path": srt_path_str,
+        "script_path": str(script_json_path.resolve()) if script_json_path.is_file() else "",
+        "bgm_path": bgm_rel,
         "width": 1080,
         "height": 1920,
         "audio_master": "audio/episode_voice_master.mp3" if (audio_dir / "episode_voice_master.mp3").exists() else "",
         "scenes": timings,
     }
     (out_dir / "meta.json").write_text(json.dumps(meta_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    gh_env = os.environ.get("GITHUB_ENV", "").strip()
+    if gh_env:
+        try:
+            with open(gh_env, "a", encoding="utf-8") as _ef:
+                _ef.write(f"SAFE_EP={safe_ep}\n")
+        except OSError:
+            pass
 
     dm_list = script.get("danmaku") or []
     if isinstance(dm_list, list) and dm_list:

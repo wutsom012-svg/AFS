@@ -300,6 +300,9 @@ jobs:
           TG_TARGET: ${{ steps.resolve.outputs.tg_target }}
           DRIVE_SUBFOLDER: 01_ลูกถามแม่ตอบ_หนังสือเสียง
           DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
+          ENABLE_PRODUCTION_SUITE: 'true'
           TG_YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
           TG_YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}
           TG_TRIPITAKA_BOT_TOKEN: ${{ secrets.TG_TRIPITAKA_BOT_TOKEN }}
@@ -307,6 +310,17 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python scripts/deliver_tripitaka_clip.py
+
+      - name: Upload Delivery Pack Artifact (7d)
+        if: always() && steps.resolve.outputs.mode == 'FINAL'
+        uses: actions/upload-artifact@v4
+        with:
+          name: audiobook-delivery-01-${{ env.SAFE_EP || github.run_number }}
+          path: |
+            tripitaka_*.mp4
+            _delivery_out/*
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Save Book Cursor
         if: steps.resolve.outputs.mode == 'FINAL'

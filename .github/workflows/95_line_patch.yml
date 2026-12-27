@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: '1. โหมดของตอนที่ต้องการแก้ (01/02/03/09)'
+        description: '1. โหมดของตอนที่ต้องการแก้ (01/02/03/05/07/09/92)'
         type: choice
         required: true
         default: '02'
@@ -12,7 +12,10 @@ on:
           - '01'
           - '02'
           - '03'
+          - '05'
+          - '07'
           - '09'
+          - '92'
       episode_id:
         description: '2. รหัสตอน (episode_id เช่น EP01, ud1.1)'
         type: string

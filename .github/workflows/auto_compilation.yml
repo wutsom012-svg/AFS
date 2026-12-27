@@ -39,6 +39,13 @@ jobs:
     env:
       CHANNEL_FOLDER_RAW: ${{ github.event.inputs.channel_folder || '02_พระไตรปิฎก_SuttaCentral' }}
       DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+      ENABLE_PRODUCTION_SUITE: 'true'
+      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
+      TG_YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
+      TG_YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
     steps:
     - name: Resolve Thai Inputs (แปลเมนูไทย -> โฟลเดอร์ Drive)
       run: |
@@ -55,16 +62,40 @@ jobs:
     - uses: actions/setup-python@v5
       with:
         python-version: '3.11'
-    - run: pip install requests
-    - name: Install ffmpeg
-      run: sudo apt-get update -y && sudo apt-get install -y ffmpeg
-    - name: Compile (ffprobe check + concat -c copy + upload)
+    - name: Install FFmpeg, Thai Fonts & Python Deps
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fontconfig >/dev/null
+        mkdir -p _fonts
+        curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
+        fc-cache -f >/dev/null 2>&1 || true
+        pip install -q requests pillow numpy pyyaml
+    - name: Compile (ffprobe check + concat -c copy + post-prod + upload)
       run: |
         python scripts/auto_compile_longform.py --drive \
           --channel "$CHANNEL_FOLDER" \
           --min-clips "${{ github.event.inputs.min_clips || '5' }}" \
           --max-clips "${{ github.event.inputs.max_clips || '10' }}" \
           --title "${{ github.event.inputs.compilation_title || '' }}"
+    - name: Upload Segment Cache Artifact (14d)
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: segment-cache-92-${{ env.SAFE_EP || github.run_number }}
+        path: _segment_cache/
+        if-no-files-found: ignore
+        retention-days: 14
+    - name: Upload Compilation Delivery Pack (7d)
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: compilation-delivery-92-${{ env.SAFE_EP || github.run_number }}
+        path: |
+          compile_out/compilation.mp4
+          compile_out/chapters.txt
+          _delivery_out/*
+        if-no-files-found: ignore
+        retention-days: 7
     - name: Commit compilation history
       run: |
         git config user.name "github-actions[bot]"

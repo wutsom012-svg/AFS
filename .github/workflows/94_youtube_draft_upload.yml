@@ -1,0 +1,145 @@
+name: '94 🚀 อัปโหลดร่าง YouTube (Private Draft)'
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '1. โหมดของคลิปที่จะอัปโหลด'
+        type: choice
+        required: true
+        default: '02'
+        options:
+          - '01'
+          - '02'
+          - '03'
+          - '05'
+          - '07'
+          - '08'
+          - '09'
+          - '92'
+      episode_id:
+        description: '2. รหัสตอน (episode_id เช่น EP01, ud1.1)'
+        type: string
+        required: true
+        default: ''
+      artifact_run_id:
+        description: '3. GitHub Run ID ที่มีไฟล์ MP4 + _meta.json + _thumb.jpg'
+        type: string
+        required: true
+        default: ''
+      privacy_status:
+        description: '4. สถานะคลิป (ล็อกเฉพาะ private หรือ unlisted เพื่อความปลอดภัย)'
+        type: choice
+        required: true
+        default: 'private'
+        options:
+          - 'private'
+          - 'unlisted'
+      dry_run:
+        description: '5. โหมดทดลองไม่ยิง API จริง (Dry Run)'
+        type: boolean
+        required: false
+        default: true
+      title_index:
+        description: '6. เลือกชื่อคลิปจาก youtube.titles (0, 1 หรือ 2)'
+        type: choice
+        required: false
+        default: '0'
+        options:
+          - '0'
+          - '1'
+          - '2'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  upload-youtube-draft:
+    if: ${{ vars.ENABLE_AUTO_UPLOAD == 'true' || inputs.dry_run == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Validate Draft Upload Inputs (Fail-Fast)
+        env:
+          IN_MODE: ${{ inputs.mode }}
+          IN_EP: ${{ inputs.episode_id }}
+          IN_RUN_ID: ${{ inputs.artifact_run_id }}
+        run: |
+          if [ -z "${IN_EP}" ]; then
+            echo "::error::กรุณาระบุ episode_id"
+            exit 1
+          fi
+          if [ -z "${IN_RUN_ID}" ] || ! echo "${IN_RUN_ID}" | grep -Eq '^[0-9]+$'; then
+            echo "::error::artifact_run_id ต้องเป็นตัวเลข GitHub Run ID เท่านั้น"
+            exit 1
+          fi
+          echo "🚀 [YouTube Draft] mode=${IN_MODE} | ep=${IN_EP} | run_id=${IN_RUN_ID}"
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download Delivery Artifact
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: _yt_upload_stage
+          merge-multiple: true
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python Deps
+        run: pip install -q requests
+
+      - name: Upload Draft Video & Custom Thumbnail to YouTube
+        env:
+          ENABLE_AUTO_UPLOAD: ${{ vars.ENABLE_AUTO_UPLOAD || 'false' }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN_01: ${{ secrets.YOUTUBE_REFRESH_TOKEN_01 }}
+          YOUTUBE_REFRESH_TOKEN_02: ${{ secrets.YOUTUBE_REFRESH_TOKEN_02 }}
+          YOUTUBE_REFRESH_TOKEN_03: ${{ secrets.YOUTUBE_REFRESH_TOKEN_03 }}
+          YOUTUBE_REFRESH_TOKEN_05: ${{ secrets.YOUTUBE_REFRESH_TOKEN_05 }}
+          YOUTUBE_REFRESH_TOKEN_07: ${{ secrets.YOUTUBE_REFRESH_TOKEN_07 }}
+          YOUTUBE_REFRESH_TOKEN_08: ${{ secrets.YOUTUBE_REFRESH_TOKEN_08 }}
+          YOUTUBE_REFRESH_TOKEN_09: ${{ secrets.YOUTUBE_REFRESH_TOKEN_09 }}
+          YOUTUBE_REFRESH_TOKEN_92: ${{ secrets.YOUTUBE_REFRESH_TOKEN_92 }}
+          IN_RUN_ID: ${{ inputs.artifact_run_id }}
+          IN_MODE: ${{ inputs.mode }}
+          IN_PRIVACY: ${{ inputs.privacy_status }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
+          IN_TITLE_IDX: ${{ inputs.title_index }}
+        run: |
+          VIDEO_P=$(find _yt_upload_stage -type f -name '*.mp4' \
+            ! -name '*_SHORT.mp4' ! -name '*_tgcomp.mp4' ! -name '*_intro.mp4' ! -name '*_outro.mp4' ! -name '*_wm.mp4' \
+            | sort | head -n 1 || true)
+          META_P=$(find _yt_upload_stage -type f -name '*_meta.json' | sort | head -n 1 || true)
+          THUMB_P=$(find _yt_upload_stage -type f \( -name '*_thumb.jpg' -o -name '*_thumb.jpeg' -o -name '*_thumb.png' \) | sort | head -n 1 || true)
+
+          if [ -z "${VIDEO_P}" ] || [ -z "${META_P}" ]; then
+            echo "::warning::ไม่พบไฟล์ MP4 หรือ _meta.json ใน artifact run ${IN_RUN_ID} -> ข้ามการอัปโหลด"
+            exit 0
+          fi
+
+          ARGS=(
+            --mode "${IN_MODE}"
+            --video "${VIDEO_P}"
+            --meta "${META_P}"
+            --privacy "${IN_PRIVACY}"
+            --title-index "${IN_TITLE_IDX}"
+            --respect-enable-flag
+          )
+          if [ -n "${THUMB_P}" ]; then
+            ARGS+=(--thumbnail "${THUMB_P}")
+          fi
+          if [ "${IN_DRY_RUN}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+
+          python scripts/youtube_draft_uploader.py "${ARGS[@]}"

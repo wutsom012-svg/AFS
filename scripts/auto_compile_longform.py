@@ -140,6 +140,169 @@ def download_from_drive(channel_folder: str, dest: Path, limit: int) -> None:
             print(f"⚠️ ดาวน์โหลด {f.get('name')} ไม่สำเร็จ: {str(e)[:100]}", flush=True)
 
 
+def _write_chapters_srt(kept: list[tuple[str, dict]], srt_path: Path) -> Path:
+    import segment_cache as _sc
+
+    lines: list[str] = []
+    t = 0.0
+    for idx, (name, prof) in enumerate(kept, start=1):
+        dur = max(0.5, float(prof.get("duration") or 1.0))
+        st = _sc.format_srt_timestamp(t)
+        en = _sc.format_srt_timestamp(t + dur)
+        lines.append(f"{idx}\n{st} --> {en}\n{title_of(Path(name))}")
+        t += dur
+    srt_path.parent.mkdir(parents=True, exist_ok=True)
+    srt_path.write_text("\n\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    return srt_path
+
+
+def save_compilation_segment_cache(
+    kept: list[tuple[str, dict]],
+    indir: Path,
+    *,
+    code: str,
+    title: str,
+    width: int,
+    height: int,
+    fps: int,
+    cache_root: Path | None = None,
+) -> Path | None:
+    """Persist lightweight chapter manifest/cache for Mode 92 without failing compilation."""
+    if not kept:
+        return None
+    try:
+        scripts_dir = str(Path(__file__).resolve().parent)
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import segment_cache as _sc
+        import thai_tts_normalizer as _norm
+
+        root = cache_root if cache_root is not None else _sc.DEFAULT_CACHE_ROOT
+        seg_work = Path(root) / "_ch_tmp"
+        seg_work.mkdir(parents=True, exist_ok=True)
+        segs: list[dict] = []
+        t = 0.0
+        for idx, (name, prof) in enumerate(kept, start=1):
+            ch_title = title_of(Path(name))
+            try:
+                tts_t = _norm.normalize_for_tts(ch_title, mode="DHARMA")
+            except Exception:
+                tts_t = ch_title
+            dur = max(0.05, float(prof.get("duration") or 1.0))
+            src_clip = indir / name
+            audio_p = ""
+            img_p = ""
+            if src_clip.is_file():
+                wav_cand = seg_work / f"ch_{idx:03d}.wav"
+                img_cand = seg_work / f"ch_{idx:03d}.jpg"
+                try:
+                    ra = subprocess.run(
+                        ["ffmpeg", "-y", "-v", "error", "-i", str(src_clip), "-vn", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(wav_cand)],
+                        capture_output=True, text=True, timeout=60,
+                    )
+                    if ra.returncode == 0 and wav_cand.is_file() and wav_cand.stat().st_size > 0:
+                        audio_p = str(wav_cand)
+                except Exception:
+                    pass
+                try:
+                    ri = subprocess.run(
+                        ["ffmpeg", "-y", "-v", "error", "-ss", "0.5", "-i", str(src_clip), "-frames:v", "1", "-q:v", "3", str(img_cand)],
+                        capture_output=True, text=True, timeout=30,
+                    )
+                    if ri.returncode == 0 and img_cand.is_file() and img_cand.stat().st_size > 0:
+                        img_p = str(img_cand)
+                except Exception:
+                    pass
+            segs.append(
+                {
+                    "line_id": idx,
+                    "text_display": ch_title,
+                    "text_tts": tts_t,
+                    "audio_path": audio_p,
+                    "scene_image_path": img_p,
+                    "start_sec": round(t, 3),
+                    "end_sec": round(t + dur, 3),
+                }
+            )
+            t += dur
+        _sc.save_segment_cache(
+            root,
+            mode="92",
+            episode_id=code,
+            segments=segs,
+            title=title,
+            aspect_ratio="16:9",
+            width=int(width or 1280),
+            height=int(height or 720),
+            fps=int(fps or 24),
+        )
+        return Path(root)
+    except Exception as ex:
+        print(f"⚠️ [Mode 92 SegmentCache] ข้ามชั่วคราว: {str(ex)[:120]}", flush=True)
+        return None
+
+
+def run_compilation_post_production(
+    out_mp4: Path,
+    *,
+    code: str,
+    title: str,
+    kept: list[tuple[str, dict]],
+    indir: Path,
+    outdir: Path,
+    chapters_path: Path,
+    channel: str = "",
+) -> dict:
+    """Run Mode 92 post-production (16:9 Intro/Outro + silence safeguard, -14 LUFS Zero-Drone, QC, Thumb, SEO)."""
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    try:
+        import production_delivery as _pd
+        import segment_cache as _sc
+
+        if not _pd.is_production_suite_enabled("92"):
+            return {"enabled": False, "mode": "92"}
+        safe_ep = _sc.safe_episode_slug(code)
+        srt_p = _write_chapters_srt(kept, outdir / f"{safe_ep}.srt")
+        first_prof = kept[0][1] if kept else {}
+        save_compilation_segment_cache(
+            kept,
+            indir,
+            code=code,
+            title=title,
+            width=int(first_prof.get("width") or 1280),
+            height=int(first_prof.get("height") or 720),
+            fps=int(round(float(first_prof.get("fps") or 24))),
+        )
+        return _pd.run_delivery_production_suite(
+            out_mp4,
+            mode="92",
+            episode_id=code,
+            title=title,
+            aspect_ratio="16:9",
+            srt_path=srt_p,
+            script_path=chapters_path if chapters_path.is_file() else None,
+            reference=channel,
+            already_has_bgm=True,
+        )
+    except Exception as ex:
+        print(f"⚠️ [Mode 92 ProdSuite] ข้ามชั่วคราว (ไม่ให้รวมคลิปพัง): {str(ex)[:140]}", flush=True)
+        return {"enabled": False, "error": str(ex)[:140]}
+
+
+def _export_safe_ep_env(code: str) -> None:
+    gh_env = os.environ.get("GITHUB_ENV", "").strip()
+    if not gh_env:
+        return
+    try:
+        safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(code or "compilation")).strip("_.") or "compilation"
+        with open(gh_env, "a", encoding="utf-8") as f:
+            f.write(f"SAFE_EP={safe_ep}\n")
+    except OSError:
+        pass
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--input-dir", default="compile_input")
@@ -150,6 +313,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out-dir", default="compile_out")
     ap.add_argument("--history", default=str(HISTORY_PATH))
     ap.add_argument("--drive", action="store_true", help="download MP4s from Drive first")
+    ap.add_argument("--no-post-prod", action="store_true", help="skip Mode 92 post-production suite")
     a = ap.parse_args(argv)
 
     indir, outdir, hist_p = Path(a.input_dir), Path(a.out_dir), Path(a.history)
@@ -167,20 +331,64 @@ def main(argv=None) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     listf = outdir / "concat.txt"
     listf.write_text("".join(f"file '{(indir / n).resolve().as_posix()}'\n" for n, _ in kept), encoding="utf-8")
-    (outdir / "chapters.txt").write_text(
+    chapters_p = outdir / "chapters.txt"
+    chapters_p.write_text(
         build_chapters_text([(title_of(Path(n)), p["duration"]) for n, p in kept]), encoding="utf-8")
     out_mp4 = outdir / "compilation.mp4"
     subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listf),
                     "-c", "copy", "-movflags", "+faststart", str(out_mp4)], check=True)
     title = a.title or f"{a.channel or 'Channel'} Compilation"
     (outdir / "title.txt").write_text(title, encoding="utf-8")
+    code = re.sub(r"\W+", "_", title)[:60] or "compilation"
+    _export_safe_ep_env(code)
+
+    prod_bundle: dict = {}
+    if not a.no_post_prod:
+        prod_bundle = run_compilation_post_production(
+            out_mp4,
+            code=code,
+            title=title,
+            kept=kept,
+            indir=indir,
+            outdir=outdir,
+            chapters_path=chapters_p,
+            channel=a.channel,
+        )
+
     if os.environ.get("DHARMA_GAS_URL", "").strip():
         os.environ["DRIVE_SUBFOLDER"] = a.channel or os.environ.get("DRIVE_SUBFOLDER", "")
         from dharma_drive_sync import upload_mp4_to_drive
-        code = re.sub(r"\W+", "_", title)[:60] or "compilation"
         if not upload_mp4_to_drive(code, out_mp4):
             print("❌ อัปโหลด compilation ไม่สำเร็จ -> ไม่บันทึกประวัติ", flush=True)
             return 1
+        if prod_bundle and prod_bundle.get("enabled"):
+            try:
+                import production_delivery as _pd
+
+                _pd.deliver_companions_to_drive(code, prod_bundle, story_mode="AUTO_COMPILATION")
+            except Exception as _cd_ex:
+                print(f"⚠️ [Mode 92 Companion Drive] ข้ามชั่วคราว: {str(_cd_ex)[:120]}", flush=True)
+
+    yt_tok = os.environ.get("TG_YOUTUBE_BOT_TOKEN", "").strip()
+    yt_chat = os.environ.get("TG_YOUTUBE_CHAT_ID", "").strip()
+    main_tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    main_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    tg_tok, tg_chat = (yt_tok, yt_chat) if (yt_tok and yt_chat) else (main_tok, main_chat)
+    if prod_bundle and prod_bundle.get("enabled") and tg_tok and tg_chat:
+        try:
+            import production_delivery as _pd
+
+            _pd.deliver_companions_to_telegram(
+                code,
+                prod_bundle,
+                bot_token=tg_tok,
+                chat_id=tg_chat,
+                channel_label="Mode 92 Compilation",
+                title=title,
+            )
+        except Exception as _ct_ex:
+            print(f"⚠️ [Mode 92 Companion Telegram] ข้ามชั่วคราว: {str(_ct_ex)[:120]}", flush=True)
+
     for n, p in kept:
         done[n] = {"title": title, "duration": p["duration"]}
     hist_p.write_text(json.dumps(hist, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
