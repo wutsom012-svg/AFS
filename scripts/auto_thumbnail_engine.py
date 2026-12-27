@@ -4,7 +4,7 @@
 
 Cover resolution priority (strictly ordered):
   1. Custom cover in `assets/covers/<mode>/<episode>.png/.jpg/.jpeg`
-  2. Paid 16:9 cover generation via `PAID_IMAGE_API_KEY` (longform modes 01, 03, 09, 92 only)
+  2. Paid 16:9 cover generation via `GEMINI_IMAGE_PAID_KEY` (fallback: `PAID_IMAGE_API_KEY`; longform modes 01, 03, 09, 92 only)
   3. Sharpest frame extracted from `video_path` via FFmpeg / OpenCV
   4. Optional `default_cover.png/.jpg` or dark gradient fallback
 """
@@ -50,7 +50,8 @@ DEFAULT_PORTRAIT_SIZE: Tuple[int, int] = (1080, 1920)
 DEFAULT_INTRO_DURATION = 2.0
 DEFAULT_OUTRO_DURATION = 4.0
 
-PAID_IMAGE_ENV_VAR = "PAID_IMAGE_API_KEY"
+PAID_IMAGE_ENV_VAR = "GEMINI_IMAGE_PAID_KEY"
+PAID_IMAGE_FALLBACK_ENV_VAR = "PAID_IMAGE_API_KEY"
 PAID_IMAGE_MODELS: Tuple[str, ...] = (
     "gemini-2.5-flash-image",
     "gemini-3.1-flash-image",
@@ -253,6 +254,16 @@ def _save_fitted_image(
     return out_path.is_file() and out_path.stat().st_size > 0
 
 
+def _resolve_paid_image_api_key(explicit_key: Optional[str] = None) -> str:
+    """Resolve paid image API key: explicit arg -> GEMINI_IMAGE_PAID_KEY -> PAID_IMAGE_API_KEY."""
+    if explicit_key is not None:
+        return str(explicit_key).strip()
+    return (
+        str(os.getenv(PAID_IMAGE_ENV_VAR) or "").strip()
+        or str(os.getenv(PAID_IMAGE_FALLBACK_ENV_VAR) or "").strip()
+    )
+
+
 def generate_paid_cover_image(
     prompt: str,
     out_path: Union[str, Path],
@@ -260,10 +271,8 @@ def generate_paid_cover_image(
     size: Tuple[int, int] = DEFAULT_LANDSCAPE_SIZE,
     timeout: int = 65,
 ) -> bool:
-    """Generate a 16:9 background cover using ONLY `PAID_IMAGE_API_KEY` (never falls back to other paid keys)."""
-    eff_key = (
-        api_key if api_key is not None else os.environ.get(PAID_IMAGE_ENV_VAR, "")
-    ).strip()
+    """Generate a 16:9 background cover using `GEMINI_IMAGE_PAID_KEY` (fallback: `PAID_IMAGE_API_KEY`)."""
+    eff_key = _resolve_paid_image_api_key(api_key)
     if not eff_key:
         return False
 
@@ -570,10 +579,8 @@ def resolve_cover_image(
     out_base.mkdir(parents=True, exist_ok=True)
     safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(episode or "episode")).strip("_") or "episode"
 
-    # (2) Paid 16:9 generation for longform modes (01, 03, 09, 92) when PAID_IMAGE_API_KEY is set
-    eff_key = (
-        paid_api_key if paid_api_key is not None else os.environ.get(PAID_IMAGE_ENV_VAR, "")
-    ).strip()
+    # (2) Paid 16:9 generation for longform modes (01, 03, 09, 92) when GEMINI_IMAGE_PAID_KEY (or PAID_IMAGE_API_KEY) is set
+    eff_key = _resolve_paid_image_api_key(paid_api_key)
     if mode_code in LONGFORM_COVER_MODES and eff_key:
         prompt = build_paid_cover_prompt(mode_code, episode, title=title, scene_hint=scene_hint)
         paid_path = out_base / f"{safe_ep}_paid_bg.jpg"

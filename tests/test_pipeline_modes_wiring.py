@@ -103,7 +103,7 @@ class TestPipelineModesWiring(unittest.TestCase):
                 sp.write_bytes(b"SHORT")
                 return {"skipped": False, "output_path": sp, "mode": mode}
 
-            clean_env = {"PAID_IMAGE_API_KEY": "", "GEMINI_API_KEYS": "", "ENABLE_PRODUCTION_SUITE": ""}
+            clean_env = {"GEMINI_IMAGE_PAID_KEY": "", "PAID_IMAGE_API_KEY": "", "GEMINI_API_KEYS": "", "ENABLE_PRODUCTION_SUITE": ""}
             with (
                 mock.patch.dict(os.environ, clean_env, clear=False),
                 mock.patch("production_delivery.apply_branding_to_video", return_value={"branding_type": "intro_outro", "applied": True}) as m_brand,

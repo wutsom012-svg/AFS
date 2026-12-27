@@ -235,6 +235,7 @@ jobs:
         env:
           TG_YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
           TG_YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}
+          GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
           PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
           ENABLE_PRODUCTION_SUITE: 'true'
 

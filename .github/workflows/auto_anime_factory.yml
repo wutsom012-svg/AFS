@@ -300,6 +300,7 @@ jobs:
         EP_DIR: ${{ env.EP_DIR }}
         ASPECT_RATIO: ${{ needs.plan-and-script.outputs.aspect_ratio || '9:16' }}
         GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+        GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
         PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
         ENABLE_PRODUCTION_SUITE: 'true'
       run: python scripts/production_delivery.py

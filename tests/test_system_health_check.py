@@ -96,11 +96,16 @@ class TestSystemHealthCheck(unittest.TestCase):
         self.assertEqual(len(res["secrets"]), 9)
         self.assertTrue(res["core_ready"])
         self.assertEqual(res["secrets"]["GEMINI_API_KEYS"], "SET")
-        self.assertEqual(res["secrets"]["PAID_IMAGE_API_KEY"], "SET")
+        self.assertEqual(res["secrets"]["GEMINI_IMAGE_PAID_KEY"], "SET")
         self.assertEqual(res["secrets"]["PIXABAY_API_KEY"], "MISSING")
         self.assertEqual(res["secrets"]["FREESOUND_API_KEY"], "MISSING")
         self.assertEqual(res["secrets"]["YOUTUBE_CLIENT_ID"], "MISSING")
         self.assertEqual(res["missing_optional"], ["PIXABAY_API_KEY", "FREESOUND_API_KEY", "YOUTUBE_CLIENT_ID"])
+
+        res_primary = shc.check_secrets({"GEMINI_IMAGE_PAID_KEY": "PRIMARY_PAID_SECRET_XYZ"})
+        self.assertEqual(res_primary["secrets"]["GEMINI_IMAGE_PAID_KEY"], "SET")
+        res_empty = shc.check_secrets({"GEMINI_IMAGE_PAID_KEY": "  ", "PAID_IMAGE_API_KEY": ""})
+        self.assertEqual(res_empty["secrets"]["GEMINI_IMAGE_PAID_KEY"], "MISSING")
 
         dumped = json.dumps(res, ensure_ascii=False)
         for val in sentinels.values():

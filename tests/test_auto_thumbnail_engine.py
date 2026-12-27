@@ -163,11 +163,15 @@ class TestAutoThumbnailEngine(unittest.TestCase):
                 self.assertIsNone(chosen)
                 mock_post.assert_not_called()
 
-        # GEMINI_IMAGE_PAID_KEY alone must NEVER trigger paid cover generation
+        # GEMINI_IMAGE_PAID_KEY is primary and triggers paid cover generation (precedence over PAID_IMAGE_API_KEY)
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
-            with mock.patch.dict(os.environ, {"GEMINI_IMAGE_PAID_KEY": "legacy_paid_key"}, clear=True), mock.patch(
-                "auto_thumbnail_engine.requests.post"
+            with mock.patch.dict(
+                os.environ,
+                {"GEMINI_IMAGE_PAID_KEY": "primary_paid_key", "PAID_IMAGE_API_KEY": "fallback_paid_key"},
+                clear=True,
+            ), mock.patch(
+                "auto_thumbnail_engine.requests.post", return_value=_paid_api_ok_response(raw_png)
             ) as mock_post:
                 chosen, source = ate.resolve_cover_image(
                     "01",
@@ -175,9 +179,10 @@ class TestAutoThumbnailEngine(unittest.TestCase):
                     covers_dir=td_p / "covers",
                     work_dir=td_p / "work",
                 )
-            self.assertEqual(source, "fallback_gradient")
-            self.assertIsNone(chosen)
-            mock_post.assert_not_called()
+            self.assertEqual(source, "paid_api")
+            self.assertIsNotNone(chosen)
+            mock_post.assert_called_once()
+            self.assertIn("key=primary_paid_key", mock_post.call_args.args[0])
 
     def test_sharpness_score_prefers_crisp_over_blurred(self) -> None:
         sharp = _make_sharp_image((160, 90))

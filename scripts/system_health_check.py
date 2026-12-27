@@ -39,7 +39,7 @@ CORE_SECRETS: Tuple[str, ...] = (
     "DHARMA_GAS_URL",
 )
 OPTIONAL_SECRETS: Tuple[str, ...] = (
-    "PAID_IMAGE_API_KEY",
+    "GEMINI_IMAGE_PAID_KEY",
     "PIXABAY_API_KEY",
     "FREESOUND_API_KEY",
     "ELEVENLABS_API_KEY",
@@ -82,7 +82,14 @@ def check_secrets(env: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
         secrets[key] = status
 
     for key in OPTIONAL_SECRETS:
-        status = "SET" if str(source.get(key) or "").strip() else "MISSING"
+        if key == "GEMINI_IMAGE_PAID_KEY":
+            has_val = bool(
+                str(source.get("GEMINI_IMAGE_PAID_KEY") or "").strip()
+                or str(source.get("PAID_IMAGE_API_KEY") or "").strip()
+            )
+            status = "SET" if has_val else "MISSING"
+        else:
+            status = "SET" if str(source.get(key) or "").strip() else "MISSING"
         optional[key] = status
         secrets[key] = status
 
