@@ -1,0 +1,1424 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Auto thumbnail, 16:9 intro/outro card, and 9:16 watermark engine.
+
+Cover resolution priority (strictly ordered):
+  1. Custom cover in `assets/covers/<mode>/<episode>.png/.jpg/.jpeg`
+  2. Paid 16:9 cover generation via `PAID_IMAGE_API_KEY` (longform modes 01, 03, 09, 92 only)
+  3. Sharpest frame extracted from `video_path` via FFmpeg / OpenCV
+  4. Optional `default_cover.png/.jpg` or dark gradient fallback
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+import requests
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageStat
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from gemini_client import API_BASE_GEMINI, redact_key_error  # noqa: E402
+from shared_media_core import fit_cover_image, sanitize_positive_flux_prompt  # noqa: E402
+
+try:
+    import numpy as np
+except Exception:  # pragma: no cover - optional fallback
+    np = None  # type: ignore[assignment]
+
+try:
+    import cv2  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover - optional fallback
+    cv2 = None  # type: ignore[assignment]
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_COVERS_DIR = REPO_ROOT / "assets" / "covers"
+LONGFORM_COVER_MODES = frozenset({"01", "03", "09", "92"})
+DEFAULT_LANDSCAPE_SIZE: Tuple[int, int] = (1280, 720)
+DEFAULT_PORTRAIT_SIZE: Tuple[int, int] = (1080, 1920)
+DEFAULT_INTRO_DURATION = 2.0
+DEFAULT_OUTRO_DURATION = 4.0
+
+PAID_IMAGE_ENV_VAR = "PAID_IMAGE_API_KEY"
+PAID_IMAGE_MODELS: Tuple[str, ...] = (
+    "gemini-2.5-flash-image",
+    "gemini-3.1-flash-image",
+    "gemini-3.1-flash-lite-image",
+)
+
+MODE_ALIASES: Dict[str, str] = {
+    "AUDIOBOOK": "01",
+    "DUAL_MOM_SON": "01",
+    "BOOK_FILE": "01",
+    "TRIPITAKA_SERIES": "02",
+    "SUTTACENTRAL": "02",
+    "HISTORY_LONGFORM": "03",
+    "PROMPT_HISTORY": "03",
+    "AUTO_ANIME": "09",
+    "ANIME": "09",
+    "ANIME_MYSTERY_LEGEND": "09",
+    "AUTO_COMPILATION": "92",
+}
+
+_MODE_VISUAL_MOODS: Dict[str, str] = {
+    "01": "warm candlelit ancient Indian forest monastery atmosphere, serene wisdom ambiance",
+    "03": "epic historical documentary cinema atmosphere, golden-hour rim lighting, richly layered architecture",
+    "09": "Solo Leveling manhwa anime film still, crisp cel shading, mysterious dramatic rim lighting",
+    "92": "epic theatrical documentary compilation scene, deep moody lighting rays, layered depth",
+}
+
+_BOLD_FONT_NAMES: Tuple[str, ...] = (
+    "Kanit-Bold.ttf",
+    "NotoSansThai-Bold.ttf",
+    "Prompt-Bold.ttf",
+    "Sarabun-Bold.ttf",
+    "Kanit-SemiBold.ttf",
+    "Kanit-Medium.ttf",
+)
+
+_SYSTEM_FONT_CANDIDATES: Tuple[str, ...] = (
+    "/usr/share/fonts/truetype/noto/NotoSansThai-Bold.ttf",
+    "/usr/share/fonts/opentype/tlwg/Loma-Bold.otf",
+    "/usr/share/fonts/truetype/tlwg/Loma-Bold.ttf",
+    "/usr/share/fonts/opentype/tlwg/Garuda-Bold.otf",
+    "/usr/share/fonts/truetype/tlwg/Garuda-Bold.ttf",
+    "/usr/share/fonts/opentype/tlwg/Waree-Bold.otf",
+    "/usr/share/fonts/truetype/tlwg/Waree-Bold.ttf",
+    "/usr/share/fonts/opentype/tlwg/Loma.otf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+)
+
+_COVER_EXTS: Tuple[str, ...] = (".png", ".jpg", ".jpeg")
+
+
+def normalize_mode_code(mode: str) -> str:
+    """Normalize a channel mode alias or folder code into its `assets/covers/<mode>` directory name."""
+    raw = str(mode or "").strip()
+    if not raw:
+        return ""
+    up = raw.upper()
+    if up in MODE_ALIASES:
+        return MODE_ALIASES[up]
+    if raw.isdigit():
+        return raw.zfill(2) if len(raw) == 1 else raw
+    return raw
+
+
+def _episode_stem_candidates(episode: str) -> List[str]:
+    raw = str(episode or "").strip()
+    if not raw:
+        return []
+    stem = Path(raw).stem.strip() or raw
+    candidates: List[str] = [stem]
+    m = re.match(r"^ep[\s._-]*(\d+)$", stem, flags=re.IGNORECASE)
+    if m:
+        num = int(m.group(1))
+        for alt in (f"EP{num:02d}", f"EP{num}"):
+            if alt not in candidates:
+                candidates.append(alt)
+    return candidates
+
+
+def _resolve_covers_dir(covers_dir: Optional[Union[str, Path]] = None) -> Path:
+    return Path(covers_dir) if covers_dir is not None else DEFAULT_COVERS_DIR
+
+
+def find_custom_cover(
+    mode: str,
+    episode: str,
+    covers_dir: Optional[Union[str, Path]] = None,
+) -> Optional[Path]:
+    """Return the first existing custom cover `<covers_dir>/<mode>/<episode>.png/.jpg/.jpeg`."""
+    mode_code = normalize_mode_code(mode)
+    if not mode_code:
+        return None
+    mode_dir = _resolve_covers_dir(covers_dir) / mode_code
+    if not mode_dir.is_dir():
+        return None
+    for stem in _episode_stem_candidates(episode):
+        for ext in _COVER_EXTS:
+            cand = mode_dir / f"{stem}{ext}"
+            if cand.is_file() and cand.stat().st_size > 0:
+                return cand
+    return None
+
+
+def find_channel_logo(
+    mode: str,
+    covers_dir: Optional[Union[str, Path]] = None,
+) -> Optional[Path]:
+    """Return `<covers_dir>/<mode>/logo.png` when present and non-empty."""
+    mode_code = normalize_mode_code(mode)
+    if not mode_code:
+        return None
+    logo = _resolve_covers_dir(covers_dir) / mode_code / "logo.png"
+    if logo.is_file() and logo.stat().st_size > 0:
+        return logo
+    return None
+
+
+def _find_default_cover(
+    mode: str,
+    covers_dir: Optional[Union[str, Path]] = None,
+) -> Optional[Path]:
+    mode_code = normalize_mode_code(mode)
+    if not mode_code:
+        return None
+    mode_dir = _resolve_covers_dir(covers_dir) / mode_code
+    if not mode_dir.is_dir():
+        return None
+    for ext in _COVER_EXTS:
+        cand = mode_dir / f"default_cover{ext}"
+        if cand.is_file() and cand.stat().st_size > 0:
+            return cand
+    return None
+
+
+def build_paid_cover_prompt(
+    mode: str,
+    episode: str,
+    title: str = "",
+    scene_hint: str = "",
+) -> str:
+    """Build an English-only 16:9 cover background prompt free of Thai text and AI-slop tokens."""
+    mode_code = normalize_mode_code(mode)
+    mood = _MODE_VISUAL_MOODS.get(
+        mode_code,
+        "cinematic documentary film still, moody atmospheric depth",
+    )
+    parts: List[str] = [mood]
+    clean_hint = sanitize_positive_flux_prompt(scene_hint)
+    if clean_hint:
+        parts.append(clean_hint)
+    clean_title = sanitize_positive_flux_prompt(title)
+    if clean_title and clean_title.lower() not in clean_hint.lower():
+        parts.append(f"inspired by theme: {clean_title}")
+    elif not clean_hint:
+        clean_ep = sanitize_positive_flux_prompt(episode)
+        if clean_ep:
+            parts.append(f"atmospheric key visual for episode {clean_ep}")
+
+    parts.extend(
+        [
+            "dramatic lighting",
+            "clean negative space for headline",
+            "horizontal 16:9 widescreen composition",
+        ]
+    )
+    body = ", ".join(p.strip(" ,.") for p in parts if p.strip(" ,."))
+    # Strip any accidental trailing 'no text' duplicates before appending canonical guard.
+    body = re.sub(
+        r",?\s*(?:no text|no watermark|no letters)\b",
+        "",
+        body,
+        flags=re.IGNORECASE,
+    ).strip(" ,.")
+    return f"{body}, no text, no watermark, no letters"
+
+
+def _save_fitted_image(
+    raw_bytes: bytes,
+    out_path: Path,
+    size: Tuple[int, int] = DEFAULT_LANDSCAPE_SIZE,
+) -> bool:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(io.BytesIO(raw_bytes)) as im:
+        fitted = fit_cover_image(im, size[0], size[1], head_safe_landscape=True, mode="RGB")
+        if out_path.suffix.lower() in (".jpg", ".jpeg"):
+            fitted.save(out_path, format="JPEG", quality=92, optimize=True)
+        else:
+            fitted.save(out_path, format="PNG")
+    return out_path.is_file() and out_path.stat().st_size > 0
+
+
+def generate_paid_cover_image(
+    prompt: str,
+    out_path: Union[str, Path],
+    api_key: Optional[str] = None,
+    size: Tuple[int, int] = DEFAULT_LANDSCAPE_SIZE,
+    timeout: int = 65,
+) -> bool:
+    """Generate a 16:9 background cover using ONLY `PAID_IMAGE_API_KEY` (never falls back to other paid keys)."""
+    eff_key = (
+        api_key if api_key is not None else os.environ.get(PAID_IMAGE_ENV_VAR, "")
+    ).strip()
+    if not eff_key:
+        return False
+
+    pref_model = os.environ.get("PAID_IMAGE_MODEL", "").strip()
+    models_queue = list(dict.fromkeys([m for m in (pref_model, *PAID_IMAGE_MODELS) if m]))
+    ar_tag = "16:9" if size[0] >= size[1] else "9:16"
+    p_out = Path(out_path)
+
+    for mdl in models_queue:
+        for use_img_cfg in (True, False):
+            gen_cfg: Dict[str, Any] = {"responseModalities": ["IMAGE"]}
+            if use_img_cfg:
+                gen_cfg["imageConfig"] = {"aspectRatio": ar_tag}
+            try:
+                resp = requests.post(
+                    f"{API_BASE_GEMINI}/{mdl}:generateContent?key={eff_key}",
+                    json={
+                        "contents": [{"parts": [{"text": str(prompt or "").strip()}]}],
+                        "generationConfig": gen_cfg,
+                    },
+                    timeout=timeout,
+                )
+            except Exception as ex:
+                print(
+                    f"⚠️ [AutoCover] {mdl} request error: {redact_key_error(ex)}",
+                    flush=True,
+                )
+                break
+
+            if resp.status_code == 200:
+                try:
+                    payload = resp.json()
+                except Exception:
+                    break
+                img_b64: Optional[str] = None
+                for cand in payload.get("candidates") or []:
+                    for prt in ((cand or {}).get("content") or {}).get("parts") or []:
+                        if not isinstance(prt, dict) or prt.get("thought") is True:
+                            continue
+                        idata = prt.get("inlineData") or prt.get("inline_data") or {}
+                        data_val = idata.get("data")
+                        mime = str(idata.get("mimeType") or idata.get("mime_type") or "")
+                        if data_val and (not mime or mime.startswith("image/")):
+                            img_b64 = data_val
+                            break
+                    if img_b64:
+                        break
+                if img_b64:
+                    try:
+                        raw_bytes = base64.b64decode(img_b64)
+                        if _save_fitted_image(raw_bytes, p_out, size=size):
+                            return True
+                    except Exception as ex:
+                        print(
+                            f"⚠️ [AutoCover] failed saving image from {mdl}: {redact_key_error(ex)}",
+                            flush=True,
+                        )
+                break
+            if resp.status_code == 400 and use_img_cfg:
+                continue
+            print(
+                f"⚠️ [AutoCover] {mdl} HTTP {resp.status_code}: {redact_key_error(resp.text)}",
+                flush=True,
+            )
+            break
+    return False
+
+
+def compute_sharpness_score(image_or_path: Union[Image.Image, str, Path]) -> float:
+    """Compute a non-negative Laplacian-variance sharpness score for a PIL Image or image file path."""
+    if isinstance(image_or_path, Image.Image):
+        gray = image_or_path.convert("L")
+    else:
+        with Image.open(image_or_path) as im:
+            gray = im.convert("L")
+
+    if gray.width < 3 or gray.height < 3:
+        return 0.0
+
+    if cv2 is not None and np is not None:
+        arr_u8 = np.asarray(gray, dtype=np.uint8)
+        return max(0.0, float(cv2.Laplacian(arr_u8, cv2.CV_64F).var()))
+
+    if np is not None:
+        arr = np.asarray(gray, dtype=np.float64)
+        lap = (
+            arr[:-2, 1:-1]
+            + arr[2:, 1:-1]
+            + arr[1:-1, :-2]
+            + arr[1:-1, 2:]
+            - 4.0 * arr[1:-1, 1:-1]
+        )
+        return max(0.0, float(np.var(lap)))
+
+    kernel = ImageFilter.Kernel(
+        (3, 3),
+        (0, 1, 0, 1, -4, 1, 0, 1, 0),
+        scale=1,
+        offset=128,
+    )
+    lap_im = gray.filter(kernel)
+    return max(0.0, float(ImageStat.Stat(lap_im).var[0]))
+
+
+def _probe_video_duration(video_path: Path) -> float:
+    try:
+        r = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        txt = (r.stdout or "").strip()
+        if r.returncode == 0 and txt:
+            return max(0.0, float(txt))
+    except Exception:
+        pass
+    return 0.0
+
+
+def extract_sharpest_frame(
+    video_path: Union[str, Path],
+    out_path: Union[str, Path],
+    sample_count: int = 6,
+    size: Optional[Tuple[int, int]] = None,
+) -> Optional[Path]:
+    """Extract candidate frames via FFmpeg (or OpenCV fallback) and save the sharpest frame."""
+    v_path = Path(video_path)
+    if not v_path.is_file():
+        return None
+    p_out = Path(out_path)
+    count = max(1, int(sample_count))
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp_dir = Path(td)
+        duration = _probe_video_duration(v_path)
+        if duration > 0.2:
+            if count == 1:
+                timestamps = [round(duration * 0.5, 3)]
+            else:
+                start = duration * 0.10
+                span = duration * 0.80
+                timestamps = [
+                    round(start + span * (i / float(count - 1)), 3)
+                    for i in range(count)
+                ]
+        else:
+            timestamps = [round(0.5 + i * 1.5, 3) for i in range(count)]
+
+        candidates: List[Path] = []
+        for idx, ts in enumerate(timestamps, start=1):
+            frame_p = tmp_dir / f"cand_{idx:02d}.jpg"
+            try:
+                r = subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-v",
+                        "error",
+                        "-ss",
+                        f"{ts:.3f}",
+                        "-i",
+                        str(v_path),
+                        "-vframes",
+                        "1",
+                        "-q:v",
+                        "2",
+                        str(frame_p),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if r.returncode == 0 and frame_p.is_file() and frame_p.stat().st_size > 0:
+                    candidates.append(frame_p)
+            except Exception:
+                continue
+
+        if not candidates:
+            single_p = tmp_dir / "cand_single.jpg"
+            try:
+                r = subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-v",
+                        "error",
+                        "-ss",
+                        "1.0",
+                        "-i",
+                        str(v_path),
+                        "-vframes",
+                        "1",
+                        "-q:v",
+                        "2",
+                        str(single_p),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if r.returncode == 0 and single_p.is_file() and single_p.stat().st_size > 0:
+                    candidates.append(single_p)
+            except Exception:
+                pass
+
+        best_path: Optional[Path] = None
+        best_score = -1.0
+        for cand in candidates:
+            try:
+                score = compute_sharpness_score(cand)
+            except Exception:
+                continue
+            if score > best_score:
+                best_score = score
+                best_path = cand
+
+        if best_path is not None:
+            p_out.parent.mkdir(parents=True, exist_ok=True)
+            with Image.open(best_path) as im:
+                rgb = im.convert("RGB")
+                if size is not None:
+                    rgb = fit_cover_image(rgb, size[0], size[1], head_safe_landscape=True, mode="RGB")
+                if p_out.suffix.lower() in (".jpg", ".jpeg"):
+                    rgb.save(p_out, format="JPEG", quality=92, optimize=True)
+                else:
+                    rgb.save(p_out, format="PNG")
+            return p_out if p_out.is_file() else None
+
+        # Optional OpenCV fallback if FFmpeg could not extract any frames.
+        if cv2 is not None:
+            cap = cv2.VideoCapture(str(v_path))
+            try:
+                total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+                if total_frames > 0:
+                    indices = (
+                        [total_frames // 2]
+                        if count == 1
+                        else [
+                            int(round((total_frames - 1) * (0.10 + 0.80 * i / float(count - 1))))
+                            for i in range(count)
+                        ]
+                    )
+                    best_im: Optional[Image.Image] = None
+                    best_cv_score = -1.0
+                    for fi in indices:
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, fi))
+                        ok, frame = cap.read()
+                        if not ok or frame is None:
+                            continue
+                        rgb_arr = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                        pil_im = Image.fromarray(rgb_arr)
+                        sc = compute_sharpness_score(pil_im)
+                        if sc > best_cv_score:
+                            best_cv_score = sc
+                            best_im = pil_im
+                    if best_im is not None:
+                        p_out.parent.mkdir(parents=True, exist_ok=True)
+                        if size is not None:
+                            best_im = fit_cover_image(
+                                best_im, size[0], size[1], head_safe_landscape=True, mode="RGB"
+                            )
+                        if p_out.suffix.lower() in (".jpg", ".jpeg"):
+                            best_im.save(p_out, format="JPEG", quality=92, optimize=True)
+                        else:
+                            best_im.save(p_out, format="PNG")
+                        return p_out if p_out.is_file() else None
+            finally:
+                cap.release()
+
+    return None
+
+
+def resolve_cover_image(
+    mode: str,
+    episode: str,
+    *,
+    video_path: Optional[Union[str, Path]] = None,
+    title: str = "",
+    scene_hint: str = "",
+    covers_dir: Optional[Union[str, Path]] = None,
+    work_dir: Optional[Union[str, Path]] = None,
+    size: Tuple[int, int] = DEFAULT_LANDSCAPE_SIZE,
+    paid_api_key: Optional[str] = None,
+) -> Tuple[Optional[Path], str]:
+    """Resolve cover background following priority: custom -> paid API (longform) -> video frame -> default/gradient."""
+    mode_code = normalize_mode_code(mode)
+
+    # (1) Custom cover in assets/covers/<mode>/<episode>.png/.jpg/.jpeg
+    custom = find_custom_cover(mode_code, episode, covers_dir=covers_dir)
+    if custom is not None:
+        return custom, "custom_cover"
+
+    out_base = Path(work_dir) if work_dir is not None else Path(tempfile.gettempdir())
+    out_base.mkdir(parents=True, exist_ok=True)
+    safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(episode or "episode")).strip("_") or "episode"
+
+    # (2) Paid 16:9 generation for longform modes (01, 03, 09, 92) when PAID_IMAGE_API_KEY is set
+    eff_key = (
+        paid_api_key if paid_api_key is not None else os.environ.get(PAID_IMAGE_ENV_VAR, "")
+    ).strip()
+    if mode_code in LONGFORM_COVER_MODES and eff_key:
+        prompt = build_paid_cover_prompt(mode_code, episode, title=title, scene_hint=scene_hint)
+        paid_path = out_base / f"{safe_ep}_paid_bg.jpg"
+        if generate_paid_cover_image(prompt, paid_path, api_key=eff_key, size=size):
+            return paid_path, "paid_api"
+
+    # (3) Sharpest frame from video via FFmpeg / OpenCV
+    if video_path is not None and Path(video_path).is_file():
+        frame_path = out_base / f"{safe_ep}_frame_bg.jpg"
+        extracted = extract_sharpest_frame(video_path, frame_path, size=size)
+        if extracted is not None:
+            return extracted, "video_frame"
+
+    # (4) Graceful fallback: channel default_cover or gradient canvas
+    default_cover = _find_default_cover(mode_code, covers_dir=covers_dir)
+    if default_cover is not None:
+        return default_cover, "default_cover"
+    return None, "fallback_gradient"
+
+
+def find_thai_font(
+    font_path: Optional[Union[str, Path]] = None,
+    repo_root: Optional[Union[str, Path]] = None,
+) -> Optional[Path]:
+    """Locate a Thai-capable bold font file, prioritizing explicit path then repo fonts then system fonts."""
+    if font_path is not None:
+        fp = Path(font_path)
+        if fp.is_file():
+            return fp
+
+    root = Path(repo_root) if repo_root is not None else REPO_ROOT
+    for rel_dir in ("_fonts", "assets/fonts", "fonts"):
+        fdir = root / rel_dir
+        if not fdir.is_dir():
+            continue
+        for fname in _BOLD_FONT_NAMES:
+            cand = fdir / fname
+            if cand.is_file():
+                return cand
+        for pattern in ("*.ttf", "*.otf"):
+            matches = sorted(p for p in fdir.glob(pattern) if p.is_file())
+            if matches:
+                return matches[0]
+
+    local_fonts_dir = Path.home() / ".local" / "share" / "fonts"
+    for fname in ("Kanit-Bold.ttf", "Kanit-SemiBold.ttf", "NotoSansThai-Bold.ttf"):
+        cand = local_fonts_dir / fname
+        if cand.is_file():
+            return cand
+
+    for sys_fp in _SYSTEM_FONT_CANDIDATES:
+        cand = Path(sys_fp)
+        if cand.is_file():
+            return cand
+
+    return None
+
+
+def _load_font(
+    size: int,
+    font_path: Optional[Union[str, Path]] = None,
+    repo_root: Optional[Union[str, Path]] = None,
+) -> Union[ImageFont.FreeTypeFont, ImageFont.ImageFont]:
+    fp = find_thai_font(font_path=font_path, repo_root=repo_root)
+    if fp is not None:
+        try:
+            return ImageFont.truetype(str(fp), max(12, int(size)))
+        except Exception:
+            pass
+    return ImageFont.load_default()
+
+
+def compact_thai_headline(text: str, max_words: int = 5) -> str:
+    """Clean punctuation and shorten a headline to a punchy 3-5 word Thai thumbnail title."""
+    cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not cleaned:
+        return ""
+    cleaned = re.sub(r"[?？]{2,}", "?", cleaned)
+    cleaned = re.sub(r"[!！]{2,}", "!", cleaned)
+    stripped = re.sub(r"^EP\.?\s*\d+\s*[:\-–—|]\s*", "", cleaned, flags=re.IGNORECASE).strip()
+    if stripped:
+        cleaned = stripped
+    cap = max(1, int(max_words))
+    tokens = cleaned.split(" ")
+    if len(tokens) > cap:
+        cleaned = " ".join(tokens[:cap])
+    elif len(tokens) == 1 and len(cleaned) > 36:
+        cleaned = cleaned[:36].rstrip()
+    return cleaned.strip()
+
+
+def format_episode_label(episode: str, title: str = "") -> str:
+    """Format an intro card episode title like `EP.01 ...` without duplicating prefixes."""
+    raw_ep = str(episode or "").strip()
+    m = re.match(r"^ep\.?\s*(\d+)$", raw_ep, flags=re.IGNORECASE)
+    if m:
+        ep_label = f"EP.{int(m.group(1)):02d}"
+    else:
+        ep_label = raw_ep.upper() if raw_ep else "EP.01"
+
+    clean_title = re.sub(r"\s+", " ", str(title or "")).strip()
+    clean_title = re.sub(r"[?？]{2,}", "?", clean_title)
+    clean_title = re.sub(r"[!！]{2,}", "!", clean_title)
+    if not clean_title:
+        return ep_label
+    if re.match(r"^EP\.?\s*\d+\b", clean_title, flags=re.IGNORECASE):
+        return clean_title
+    return f"{ep_label} {clean_title}"
+
+
+def _make_gradient_bg(size: Tuple[int, int]) -> Image.Image:
+    w, h = int(size[0]), int(size[1])
+    img = Image.new("RGB", (w, h), (16, 18, 28))
+    dr = ImageDraw.Draw(img)
+    for y in range(h):
+        t = y / float(max(1, h - 1))
+        r = int(round(18 + 26 * t))
+        g = int(round(22 + 12 * (1.0 - t)))
+        b = int(round(40 - 16 * t))
+        dr.line([(0, y), (w, y)], fill=(r, g, b))
+    return img
+
+
+def _apply_bottom_scrim(base_rgba: Image.Image, start_ratio: float = 0.42, max_alpha: int = 195) -> Image.Image:
+    w, h = base_rgba.size
+    scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(scrim)
+    y_start = int(round(h * start_ratio))
+    span = max(1, h - y_start)
+    for y in range(y_start, h):
+        t = (y - y_start) / float(span)
+        alpha = int(round(max_alpha * (t ** 1.25)))
+        dr.line([(0, y), (w, y)], fill=(0, 0, 0, alpha))
+    return Image.alpha_composite(base_rgba, scrim)
+
+
+def _measure_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: Union[ImageFont.FreeTypeFont, ImageFont.ImageFont],
+    stroke_width: int = 0,
+) -> Tuple[int, int]:
+    bbox = draw.textbbox((0, 0), text, font=font, stroke_width=stroke_width)
+    return max(0, bbox[2] - bbox[0]), max(0, bbox[3] - bbox[1])
+
+
+def _wrap_headline_lines(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: Union[ImageFont.FreeTypeFont, ImageFont.ImageFont],
+    max_width: int,
+    stroke_width: int,
+    max_lines: int = 2,
+) -> List[str]:
+    clean = str(text or "").strip()
+    if not clean:
+        return []
+    tw, _ = _measure_text(draw, clean, font, stroke_width)
+    if tw <= max_width or max_lines <= 1:
+        return [clean]
+
+    words = clean.split(" ")
+    if len(words) >= 2:
+        lines: List[str] = []
+        cur = ""
+        for word in words:
+            trial = f"{cur} {word}".strip()
+            if cur and _measure_text(draw, trial, font, stroke_width)[0] > max_width and len(lines) < max_lines - 1:
+                lines.append(cur)
+                cur = word
+            else:
+                cur = trial
+        if cur:
+            lines.append(cur)
+        return lines[:max_lines]
+
+    # Spaceless Thai fallback: split cleanly near the midpoint.
+    mid = len(clean) // 2
+    return [clean[:mid].strip(), clean[mid:].strip()]
+
+
+def _draw_styled_text_lines(
+    canvas_rgba: Image.Image,
+    lines: Sequence[str],
+    center_y: int,
+    font: Union[ImageFont.FreeTypeFont, ImageFont.ImageFont],
+    fill: Tuple[int, int, int, int] = (255, 246, 214, 255),
+    stroke_width: int = 6,
+    shadow_offset: Tuple[int, int] = (4, 6),
+    shadow_blur: int = 6,
+) -> Image.Image:
+    if not lines:
+        return canvas_rgba
+    w, h = canvas_rgba.size
+    probe = ImageDraw.Draw(canvas_rgba)
+    line_metrics = [_measure_text(probe, ln, font, stroke_width) for ln in lines]
+    line_gap = max(8, int(round(max((mh for _, mh in line_metrics), default=40) * 0.22)))
+    total_h = sum(mh for _, mh in line_metrics) + line_gap * max(0, len(lines) - 1)
+    y_start = max(12, min(h - total_h - 12, center_y - total_h // 2))
+
+    # Blurred drop shadow layer
+    shadow_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sdr = ImageDraw.Draw(shadow_layer)
+    y_cur = y_start
+    for ln, (lw, lh) in zip(lines, line_metrics):
+        x_cur = (w - lw) // 2
+        sdr.text(
+            (x_cur + shadow_offset[0], y_cur + shadow_offset[1]),
+            ln,
+            font=font,
+            fill=(0, 0, 0, 215),
+            stroke_width=stroke_width,
+            stroke_fill=(0, 0, 0, 215),
+        )
+        y_cur += lh + line_gap
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=max(1, shadow_blur)))
+    out = Image.alpha_composite(canvas_rgba, shadow_layer)
+
+    # Foreground bold text with thick black stroke
+    fg_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    fdr = ImageDraw.Draw(fg_layer)
+    y_cur = y_start
+    for ln, (lw, lh) in zip(lines, line_metrics):
+        x_cur = (w - lw) // 2
+        fdr.text(
+            (x_cur, y_cur),
+            ln,
+            font=font,
+            fill=fill,
+            stroke_width=stroke_width,
+            stroke_fill=(0, 0, 0, 255),
+        )
+        y_cur += lh + line_gap
+    return Image.alpha_composite(out, fg_layer)
+
+
+def _paste_logo(
+    canvas_rgba: Image.Image,
+    logo_path: Optional[Union[str, Path]],
+    *,
+    position: str = "top_right",
+    max_w_ratio: float = 0.16,
+    max_h_ratio: float = 0.16,
+    margin: int = 28,
+) -> Image.Image:
+    if logo_path is None:
+        return canvas_rgba
+    lp = Path(logo_path)
+    if not lp.is_file():
+        return canvas_rgba
+    try:
+        with Image.open(lp) as im_lg:
+            lg = im_lg.convert("RGBA")
+    except Exception as ex:
+        print(f"⚠️ [AutoCover] unreadable logo {lp}: {ex}", flush=True)
+        return canvas_rgba
+
+    cw, ch = canvas_rgba.size
+    max_w = max(32, int(round(cw * max_w_ratio)))
+    max_h = max(32, int(round(ch * max_h_ratio)))
+    scale = min(max_w / float(max(1, lg.width)), max_h / float(max(1, lg.height)))
+    nw = max(1, int(round(lg.width * scale)))
+    nh = max(1, int(round(lg.height * scale)))
+    lg = lg.resize((nw, nh), Image.Resampling.LANCZOS)
+
+    if position == "top_left":
+        pos = (margin, margin)
+    elif position == "top_center":
+        pos = ((cw - nw) // 2, margin)
+    elif position == "bottom_left":
+        pos = (margin, ch - nh - margin)
+    elif position == "bottom_right":
+        pos = (cw - nw - margin, ch - nh - margin)
+    else:
+        pos = (cw - nw - margin, margin)
+
+    layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    layer.paste(lg, pos, lg)
+    return Image.alpha_composite(canvas_rgba, layer)
+
+
+def _fit_headline_font_and_lines(
+    draw: ImageDraw.ImageDraw,
+    headline: str,
+    canvas_w: int,
+    base_size: int,
+    min_size: int,
+    stroke_ratio: float = 0.09,
+    max_lines: int = 2,
+    font_path: Optional[Union[str, Path]] = None,
+    repo_root: Optional[Union[str, Path]] = None,
+) -> Tuple[Union[ImageFont.FreeTypeFont, ImageFont.ImageFont], List[str], int]:
+    max_w = int(round(canvas_w * 0.86))
+    size = base_size
+    best_font = _load_font(size, font_path=font_path, repo_root=repo_root)
+    best_lines = [headline] if headline else []
+    best_stroke = max(3, int(round(size * stroke_ratio)))
+
+    while size >= min_size:
+        font = _load_font(size, font_path=font_path, repo_root=repo_root)
+        stroke_w = max(3, int(round(size * stroke_ratio)))
+        lines = _wrap_headline_lines(draw, headline, font, max_w, stroke_w, max_lines=max_lines)
+        fits = all(_measure_text(draw, ln, font, stroke_w)[0] <= max_w for ln in lines)
+        best_font, best_lines, best_stroke = font, lines, stroke_w
+        if fits:
+            break
+        size -= 4
+    return best_font, best_lines, best_stroke
+
+
+def render_thumbnail(
+    bg_image_path: Optional[Union[str, Path]],
+    headline: str,
+    out_path: Union[str, Path],
+    *,
+    logo_path: Optional[Union[str, Path]] = None,
+    size: Tuple[int, int] = DEFAULT_LANDSCAPE_SIZE,
+    font_path: Optional[Union[str, Path]] = None,
+    repo_root: Optional[Union[str, Path]] = None,
+) -> Path:
+    """Render a bold Thai thumbnail JPEG with black stroke, drop shadow, and optional channel logo."""
+    w, h = int(size[0]), int(size[1])
+    base_rgb: Optional[Image.Image] = None
+    if bg_image_path is not None and Path(bg_image_path).is_file():
+        try:
+            with Image.open(bg_image_path) as im_bg:
+                base_rgb = fit_cover_image(im_bg, w, h, head_safe_landscape=True, mode="RGB")
+        except Exception as ex:
+            print(f"⚠️ [AutoCover] unreadable background {bg_image_path}: {ex}", flush=True)
+    if base_rgb is None:
+        base_rgb = _make_gradient_bg((w, h))
+
+    canvas = _apply_bottom_scrim(base_rgb.convert("RGBA"), start_ratio=0.38, max_alpha=205)
+    canvas = _paste_logo(canvas, logo_path, position="top_right", max_w_ratio=0.16, max_h_ratio=0.16, margin=max(20, int(w * 0.025)))
+
+    short_headline = compact_thai_headline(headline, max_words=5)
+    if short_headline:
+        base_sz = int(round(h * (0.125 if w >= h else 0.068)))
+        min_sz = int(round(h * (0.060 if w >= h else 0.036)))
+        probe = ImageDraw.Draw(canvas)
+        font, lines, stroke_w = _fit_headline_font_and_lines(
+            probe,
+            short_headline,
+            w,
+            base_size=max(32, base_sz),
+            min_size=max(20, min_sz),
+            stroke_ratio=0.095,
+            max_lines=2,
+            font_path=font_path,
+            repo_root=repo_root,
+        )
+        center_y = int(round(h * (0.76 if w >= h else 0.72)))
+        canvas = _draw_styled_text_lines(
+            canvas,
+            lines,
+            center_y=center_y,
+            font=font,
+            fill=(255, 246, 214, 255),
+            stroke_width=stroke_w,
+            shadow_offset=(max(3, stroke_w // 2), max(4, stroke_w)),
+            shadow_blur=max(4, stroke_w),
+        )
+
+    p_out = Path(out_path)
+    p_out.parent.mkdir(parents=True, exist_ok=True)
+    canvas.convert("RGB").save(p_out, format="JPEG", quality=92, optimize=True)
+    return p_out
+
+
+def create_episode_thumbnail(
+    mode: str,
+    episode: str,
+    headline: str,
+    output_dir: Union[str, Path],
+    *,
+    video_path: Optional[Union[str, Path]] = None,
+    scene_hint: str = "",
+    covers_dir: Optional[Union[str, Path]] = None,
+    aspect_ratio: str = "16:9",
+    font_path: Optional[Union[str, Path]] = None,
+    paid_api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Resolve background cover, composite Thai headline + logo, and save `<episode>_thumb.jpg`."""
+    mode_code = normalize_mode_code(mode)
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    size = DEFAULT_PORTRAIT_SIZE if str(aspect_ratio).strip() == "9:16" else DEFAULT_LANDSCAPE_SIZE
+    short_headline = compact_thai_headline(headline, max_words=5)
+
+    cover_path, cover_source = resolve_cover_image(
+        mode_code,
+        episode,
+        video_path=video_path,
+        title=headline,
+        scene_hint=scene_hint,
+        covers_dir=covers_dir,
+        work_dir=out_dir,
+        size=size,
+        paid_api_key=paid_api_key,
+    )
+    logo_path = find_channel_logo(mode_code, covers_dir=covers_dir)
+    safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(episode or "episode")).strip("_") or "episode"
+    thumb_path = out_dir / f"{safe_ep}_thumb.jpg"
+
+    render_thumbnail(
+        cover_path,
+        short_headline,
+        thumb_path,
+        logo_path=logo_path,
+        size=size,
+        font_path=font_path,
+    )
+    return {
+        "thumb_path": thumb_path,
+        "cover_path": cover_path,
+        "cover_source": cover_source,
+        "logo_path": logo_path,
+        "headline": short_headline,
+        "aspect_ratio": "9:16" if size == DEFAULT_PORTRAIT_SIZE else "16:9",
+        "mode": mode_code,
+    }
+
+
+def _assert_landscape(aspect_ratio: str, width: int, height: int, fn_name: str) -> None:
+    if str(aspect_ratio).strip() == "9:16" or int(height) >= int(width):
+        raise ValueError(
+            f"Static {fn_name} is disabled for 9:16 vertical shorts; use overlay_watermark() instead."
+        )
+
+
+def build_intro_card(
+    cover_path: Optional[Union[str, Path]],
+    output_path: Union[str, Path],
+    *,
+    episode: str = "EP01",
+    title: str = "",
+    logo_path: Optional[Union[str, Path]] = None,
+    duration: float = DEFAULT_INTRO_DURATION,
+    width: int = DEFAULT_LANDSCAPE_SIZE[0],
+    height: int = DEFAULT_LANDSCAPE_SIZE[1],
+    fps: int = 30,
+    aspect_ratio: str = "16:9",
+    font_path: Optional[Union[str, Path]] = None,
+    sample_rate: int = 44100,
+) -> Path:
+    """Render a 2.0s 16:9 intro video with gentle Ken Burns zoom, logo, and episode label."""
+    _assert_landscape(aspect_ratio, width, height, "intro card")
+    dur = max(0.5, float(duration))
+    w, h = int(width), int(height)
+    frames = max(1, int(round(dur * int(fps))))
+    p_out = Path(output_path)
+    p_out.parent.mkdir(parents=True, exist_ok=True)
+    ep_label = format_episode_label(episode, title=title)
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        bg_png = tmp / "intro_bg.png"
+        ov_png = tmp / "intro_overlay.png"
+
+        base_rgb: Optional[Image.Image] = None
+        if cover_path is not None and Path(cover_path).is_file():
+            try:
+                with Image.open(cover_path) as im_cov:
+                    base_rgb = fit_cover_image(im_cov, w, h, head_safe_landscape=True, mode="RGB")
+            except Exception as ex:
+                print(f"⚠️ [IntroCard] unreadable cover {cover_path}: {ex}", flush=True)
+        if base_rgb is None:
+            base_rgb = _make_gradient_bg((w, h))
+        base_rgb.save(bg_png, format="PNG")
+
+        overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        overlay = _apply_bottom_scrim(overlay, start_ratio=0.45, max_alpha=185)
+        overlay = _paste_logo(overlay, logo_path, position="top_center", max_w_ratio=0.16, max_h_ratio=0.18, margin=max(24, int(h * 0.06)))
+        probe = ImageDraw.Draw(overlay)
+        font, lines, stroke_w = _fit_headline_font_and_lines(
+            probe,
+            ep_label,
+            w,
+            base_size=max(30, int(round(h * 0.088))),
+            min_size=max(20, int(round(h * 0.048))),
+            stroke_ratio=0.09,
+            max_lines=2,
+            font_path=font_path,
+        )
+        overlay = _draw_styled_text_lines(
+            overlay,
+            lines,
+            center_y=int(round(h * 0.72)),
+            font=font,
+            fill=(255, 246, 214, 255),
+            stroke_width=stroke_w,
+            shadow_offset=(3, 5),
+            shadow_blur=6,
+        )
+        overlay.save(ov_png, format="PNG")
+
+        fade_d = min(0.35, dur * 0.25)
+        fade_out_st = max(0.0, dur - fade_d)
+        vf = (
+            f"[0:v]scale={w}:{h},zoompan=z='min(zoom+0.0015,1.08)':d={frames}:"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps={int(fps)}[bg];"
+            f"[bg][1:v]overlay=0:0:shortest=1,"
+            f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f}[v]"
+        )
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                str(bg_png),
+                "-loop",
+                "1",
+                "-t",
+                f"{dur:.2f}",
+                "-i",
+                str(ov_png),
+                "-f",
+                "lavfi",
+                "-t",
+                f"{dur:.2f}",
+                "-i",
+                f"anullsrc=channel_layout=stereo:sample_rate={int(sample_rate)}",
+                "-filter_complex",
+                vf,
+                "-map",
+                "[v]",
+                "-map",
+                "2:a",
+                "-t",
+                f"{dur:.2f}",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+                str(p_out),
+            ],
+            check=True,
+        )
+    return p_out
+
+
+def build_outro_card_image(
+    out_path: Union[str, Path],
+    *,
+    logo_path: Optional[Union[str, Path]] = None,
+    cover_path: Optional[Union[str, Path]] = None,
+    cta_text: str = "ขอบคุณที่รับชม • กดติดตามเพื่อไม่พลาดตอนต่อไป",
+    channel_name: str = "",
+    size: Tuple[int, int] = DEFAULT_LANDSCAPE_SIZE,
+    font_path: Optional[Union[str, Path]] = None,
+) -> Path:
+    """Create a 16:9 outro PNG with top branding strip (~28%) and unobstructed End Screen space (~68%)."""
+    w, h = int(size[0]), int(size[1])
+    bg: Optional[Image.Image] = None
+    if cover_path is not None and Path(cover_path).is_file():
+        try:
+            with Image.open(cover_path) as im_cov:
+                fitted = fit_cover_image(im_cov, w, h, head_safe_landscape=True, mode="RGB")
+                blurred = fitted.filter(ImageFilter.GaussianBlur(radius=22)).convert("RGBA")
+                dim = Image.new("RGBA", (w, h), (10, 12, 20, 210))
+                bg = Image.alpha_composite(blurred, dim)
+        except Exception as ex:
+            print(f"⚠️ [OutroCard] unreadable cover {cover_path}: {ex}", flush=True)
+    if bg is None:
+        bg = _make_gradient_bg((w, h)).convert("RGBA")
+
+    # Keep branding strictly within the upper ~28% strip so YouTube End Screen cards stay clear.
+    band_h = int(round(h * 0.28))
+    band = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    bdr = ImageDraw.Draw(band)
+    bdr.rectangle((0, 0, w, band_h), fill=(8, 10, 18, 165))
+    bdr.line([(int(w * 0.08), band_h), (int(w * 0.92), band_h)], fill=(255, 224, 140, 110), width=2)
+    bg = Image.alpha_composite(bg, band)
+
+    margin = max(24, int(round(w * 0.03)))
+    bg = _paste_logo(
+        bg,
+        logo_path,
+        position="top_left",
+        max_w_ratio=0.12,
+        max_h_ratio=0.18,
+        margin=margin,
+    )
+
+    clean_cta = re.sub(r"\s+", " ", str(cta_text or "")).strip()
+    clean_ch = re.sub(r"\s+", " ", str(channel_name or "")).strip()
+    header_lines = [ln for ln in (clean_ch, clean_cta) if ln]
+    if header_lines:
+        probe = ImageDraw.Draw(bg)
+        max_text_w = int(round(w * 0.66))
+        size_px = max(24, int(round(h * 0.048)))
+        min_px = max(16, int(round(h * 0.026)))
+        chosen_font = _load_font(size_px, font_path=font_path)
+        chosen_stroke = max(2, int(round(size_px * 0.04)))
+        while size_px >= min_px:
+            cand_font = _load_font(size_px, font_path=font_path)
+            cand_stroke = max(2, int(round(size_px * 0.04)))
+            if all(_measure_text(probe, ln, cand_font, cand_stroke)[0] <= max_text_w for ln in header_lines):
+                chosen_font, chosen_stroke = cand_font, cand_stroke
+                break
+            chosen_font, chosen_stroke = cand_font, cand_stroke
+            size_px -= 2
+        bg = _draw_styled_text_lines(
+            bg,
+            header_lines,
+            center_y=band_h // 2,
+            font=chosen_font,
+            fill=(255, 246, 214, 255),
+            stroke_width=chosen_stroke,
+            shadow_offset=(2, 3),
+            shadow_blur=4,
+        )
+
+    p_out = Path(out_path)
+    p_out.parent.mkdir(parents=True, exist_ok=True)
+    bg.convert("RGB").save(p_out, format="PNG")
+    return p_out
+
+
+def build_outro_card(
+    output_path: Union[str, Path],
+    *,
+    logo_path: Optional[Union[str, Path]] = None,
+    cover_path: Optional[Union[str, Path]] = None,
+    cta_text: str = "ขอบคุณที่รับชม • กดติดตามเพื่อไม่พลาดตอนต่อไป",
+    channel_name: str = "",
+    duration: float = DEFAULT_OUTRO_DURATION,
+    width: int = DEFAULT_LANDSCAPE_SIZE[0],
+    height: int = DEFAULT_LANDSCAPE_SIZE[1],
+    fps: int = 30,
+    aspect_ratio: str = "16:9",
+    font_path: Optional[Union[str, Path]] = None,
+    sample_rate: int = 44100,
+) -> Path:
+    """Render a 4.0s 16:9 outro video with channel logo and clean space for YouTube End Screen."""
+    _assert_landscape(aspect_ratio, width, height, "outro card")
+    dur = max(0.5, float(duration))
+    w, h = int(width), int(height)
+    p_out = Path(output_path)
+    p_out.parent.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory() as td:
+        outro_png = Path(td) / "outro_card.png"
+        build_outro_card_image(
+            outro_png,
+            logo_path=logo_path,
+            cover_path=cover_path,
+            cta_text=cta_text,
+            channel_name=channel_name,
+            size=(w, h),
+            font_path=font_path,
+        )
+        fade_d = min(0.45, dur * 0.25)
+        fade_out_st = max(0.0, dur - fade_d)
+        vf = f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f}"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-v",
+                "error",
+                "-loop",
+                "1",
+                "-t",
+                f"{dur:.2f}",
+                "-i",
+                str(outro_png),
+                "-f",
+                "lavfi",
+                "-t",
+                f"{dur:.2f}",
+                "-i",
+                f"anullsrc=channel_layout=stereo:sample_rate={int(sample_rate)}",
+                "-vf",
+                vf,
+                "-r",
+                str(int(fps)),
+                "-t",
+                f"{dur:.2f}",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+                str(p_out),
+            ],
+            check=True,
+        )
+    return p_out
+
+
+def overlay_watermark(
+    video_path: Union[str, Path],
+    output_path: Union[str, Path],
+    *,
+    logo_path: Optional[Union[str, Path]] = None,
+    mode: str = "",
+    covers_dir: Optional[Union[str, Path]] = None,
+    opacity: float = 0.45,
+    position: str = "top_right",
+    scale_ratio: float = 0.14,
+    margin: int = 36,
+    video_width: Optional[int] = None,
+) -> Path:
+    """Overlay a translucent corner logo watermark onto a video (primary branding path for 9:16 shorts)."""
+    v_in = Path(video_path)
+    v_out = Path(output_path)
+    v_out.parent.mkdir(parents=True, exist_ok=True)
+
+    resolved_logo: Optional[Path] = Path(logo_path) if logo_path is not None else None
+    if resolved_logo is None and mode:
+        resolved_logo = find_channel_logo(mode, covers_dir=covers_dir)
+
+    logo_ok = False
+    if resolved_logo is not None and resolved_logo.is_file():
+        try:
+            with Image.open(resolved_logo) as im_lg:
+                logo_ok = im_lg.width > 0 and im_lg.height > 0
+        except Exception as ex:
+            print(f"⚠️ [Watermark] unreadable logo {resolved_logo}: {ex}", flush=True)
+
+    if not logo_ok or resolved_logo is None:
+        print(
+            f"⚠️ [Watermark] logo missing/unreadable for mode={mode or '-'} -> passing video through without watermark",
+            flush=True,
+        )
+        if v_in.is_file() and v_in.resolve() != v_out.resolve():
+            shutil.copy2(v_in, v_out)
+        return v_out
+
+    alpha = max(0.05, min(1.0, float(opacity)))
+    base_w = int(video_width) if video_width is not None else DEFAULT_PORTRAIT_SIZE[0]
+    logo_w = max(48, int(round(base_w * float(scale_ratio))))
+    m = max(0, int(margin))
+
+    pos_map = {
+        "top_right": f"W-w-{m}:{m}",
+        "top_left": f"{m}:{m}",
+        "bottom_right": f"W-w-{m}:H-h-{m}",
+        "bottom_left": f"{m}:H-h-{m}",
+    }
+    overlay_expr = pos_map.get(str(position or "").strip().lower(), pos_map["top_right"])
+    fc = (
+        f"[1:v]format=rgba,colorchannelmixer=aa={alpha:.2f},scale={logo_w}:-1[wm];"
+        f"[0:v][wm]overlay={overlay_expr}[v]"
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(v_in),
+            "-i",
+            str(resolved_logo),
+            "-filter_complex",
+            fc,
+            "-map",
+            "[v]",
+            "-map",
+            "0:a?",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(v_out),
+        ],
+        check=True,
+    )
+    return v_out
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Generate Thai episode thumbnails, 16:9 intro/outro cards, or 9:16 watermarked clips."
+    )
+    parser.add_argument("--mode", required=True, help="Channel mode code (e.g. 01, 02, 03, 09, 92) or alias.")
+    parser.add_argument("--episode", required=True, help="Episode identifier (e.g. EP01).")
+    parser.add_argument("--headline", default="", help="Thai headline for thumbnail (3-5 words).")
+    parser.add_argument("--output-dir", default=".", help="Output directory.")
+    parser.add_argument("--video", default="", help="Optional video path for sharpest-frame fallback or watermark.")
+    parser.add_argument("--covers-dir", default="", help="Optional override for assets/covers directory.")
+    parser.add_argument("--aspect-ratio", default="16:9", choices=("16:9", "9:16"))
+    parser.add_argument("--scene-hint", default="", help="Optional English visual hint for paid cover generation.")
+    parser.add_argument("--build-intro", action="store_true", help="Also build 2.0s 16:9 intro card.")
+    parser.add_argument("--build-outro", action="store_true", help="Also build 4.0s 16:9 outro card.")
+    parser.add_argument("--watermark", action="store_true", help="Apply corner watermark to --video.")
+    args = parser.parse_args(argv)
+
+    out_dir = Path(args.output_dir)
+    covers_dir = Path(args.covers_dir) if args.covers_dir else None
+    video_p = Path(args.video) if args.video else None
+    headline = args.headline or format_episode_label(args.episode)
+
+    res = create_episode_thumbnail(
+        args.mode,
+        args.episode,
+        headline,
+        out_dir,
+        video_path=video_p,
+        scene_hint=args.scene_hint,
+        covers_dir=covers_dir,
+        aspect_ratio=args.aspect_ratio,
+    )
+    print(f"✅ Thumbnail: {res['thumb_path']} (source={res['cover_source']})", flush=True)
+
+    safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", args.episode).strip("_") or "episode"
+    if args.build_intro and args.aspect_ratio == "16:9":
+        intro_p = build_intro_card(
+            res["cover_path"],
+            out_dir / f"{safe_ep}_intro.mp4",
+            episode=args.episode,
+            title=args.headline,
+            logo_path=res["logo_path"],
+            aspect_ratio=args.aspect_ratio,
+        )
+        print(f"✅ Intro card: {intro_p}", flush=True)
+
+    if args.build_outro and args.aspect_ratio == "16:9":
+        outro_p = build_outro_card(
+            out_dir / f"{safe_ep}_outro.mp4",
+            logo_path=res["logo_path"],
+            cover_path=res["cover_path"],
+            aspect_ratio=args.aspect_ratio,
+        )
+        print(f"✅ Outro card: {outro_p}", flush=True)
+
+    if args.watermark and video_p is not None:
+        wm_p = overlay_watermark(
+            video_p,
+            out_dir / f"{safe_ep}_wm.mp4",
+            logo_path=res["logo_path"],
+            mode=args.mode,
+            covers_dir=covers_dir,
+        )
+        print(f"✅ Watermarked video: {wm_p}", flush=True)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
