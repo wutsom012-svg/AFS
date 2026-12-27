@@ -1,6 +1,12 @@
 # -*- coding: utf-8 -*-
 # Thai TTS Pronunciation & Naturalness Normalizer (V12.3)
+import json
 import re
+from pathlib import Path
+from typing import Dict, Optional, Union
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DICT_PATH = REPO_ROOT / "config" / "thai_pronunciation.json"
 
 COMMON_TTS_MAP = {
     "ทว่า": "ทะว่า",
@@ -95,7 +101,42 @@ DHARMA_TTS_MAP = {
 }
 
 
-def normalize_for_tts(text: str, mode: str = "ANIME") -> str:
+def load_pronunciation_dict(dict_path: Optional[Union[str, Path]] = None) -> Dict[str, str]:
+    """Load pronunciation mappings from JSON without failing TTS pipelines on missing/bad files."""
+    path = Path(dict_path) if dict_path is not None else DEFAULT_DICT_PATH
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    result: Dict[str, str] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            continue
+        term = k.strip()
+        if not term or term.startswith("_"):
+            continue
+        result[term] = v
+    return result
+
+
+def _apply_mapping_single_pass(text: str, mapping: Dict[str, str]) -> str:
+    keys = sorted((k for k in mapping if k), key=len, reverse=True)
+    if not keys:
+        return text
+    pattern = re.compile("|".join(re.escape(k) for k in keys))
+    return pattern.sub(lambda m: mapping[m.group(0)], text)
+
+
+def normalize_for_tts(
+    text: str,
+    dict_path: Optional[Union[str, Path]] = None,
+    mode: str = "ANIME",
+) -> str:
+    """Return a TTS-friendly copy of ``text`` without mutating subtitle/display strings."""
     if not text:
         return ""
     s = str(text).strip()
@@ -125,10 +166,10 @@ def normalize_for_tts(text: str, mode: str = "ANIME") -> str:
         mapping.update(DHARMA_TTS_MAP)
     else:
         mapping.update(ANIME_TTS_MAP)
+    # Apply JSON pronunciation dictionary on top so Pali/Buddhist/history terms work in every mode.
+    mapping.update(load_pronunciation_dict(dict_path))
 
-    for src_w in sorted(mapping.keys(), key=len, reverse=True):
-        if src_w in s:
-            s = s.replace(src_w, mapping[src_w])
+    s = _apply_mapping_single_pass(s, mapping)
 
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s
