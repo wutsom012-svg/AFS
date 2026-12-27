@@ -696,6 +696,15 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
             capture_output=True, text=True,
         )
         if r.returncode == 0 and master_wav.exists() and master_wav.stat().st_size > 4000:
+            if not chosen_txt.exists():
+                try:
+                    try:
+                        rel_bgm = bgm_path.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
+                    except ValueError:
+                        rel_bgm = str(bgm_path.resolve())
+                    chosen_txt.write_text(rel_bgm, encoding="utf-8")
+                except Exception:
+                    pass
             print(f"🔊 [Master WAV] มิกซ์เสียงพากย์ + BGM ({bgm_path.name}, vol={bgm_vol}) -> {master_wav.name}", flush=True)
             return master_wav
 
@@ -815,6 +824,7 @@ def build_pure_dharma_bundle(script: Dict[str, Any], out_dir: Path) -> Path:
                 shot_ok[gi] = False
 
     timings: List[Dict[str, Any]] = []
+    cache_segments: List[Dict[str, Any]] = []
     shot_html_blocks: List[str] = []
     sub_html_blocks: List[str] = []
     t_cur = 0.0
@@ -830,10 +840,13 @@ def build_pure_dharma_bundle(script: Dict[str, Any], out_dir: Path) -> Path:
         n_sh = len(sc_shots)
         shot_spans, sc_subs = _build_shot_locked_timings_and_subs(ap, texts[sc_i - 1], st_sc, dur, n_sh)
 
+        first_scene_img = ""
         for (gi, _, _, _, mo), (sh_st, sh_en) in zip(sc_shots, shot_spans):
             img_file = out_dir / f"shot_{gi:02d}.jpg"
             if shot_ok.get(gi, False) and img_file.exists():
                 ok_img_count += 1
+                if not first_scene_img:
+                    first_scene_img = str(img_file)
                 bg_css = f"background-image:url('data:image/jpeg;base64,{base64.b64encode(img_file.read_bytes()).decode('ascii')}');"
             else:
                 bg_css = "background:radial-gradient(circle at 50% 35%, #24304c 0%, #0a0e1a 100%);"
@@ -843,6 +856,19 @@ def build_pure_dharma_bundle(script: Dict[str, Any], out_dir: Path) -> Path:
                 f'  <div class="kb-bg" style="{bg_css}"></div>\n'
                 f'</section>'
             )
+
+        raw_disp = texts[sc_i - 1]
+        cache_segments.append(
+            {
+                "line_id": sc_i,
+                "text_display": raw_disp,
+                "text_tts": _normalize_dharma_tts_text(raw_disp),
+                "audio_path": str(ap),
+                "scene_image_path": first_scene_img,
+                "start_sec": st_sc,
+                "end_sec": en_sc,
+            }
+        )
 
         for sub_idx, sb in enumerate(sc_subs, start=1):
             formatted = _format_two_line_thai(sb["text"])
@@ -1030,20 +1056,61 @@ def build_pure_dharma_bundle(script: Dict[str, Any], out_dir: Path) -> Path:
         from datetime import datetime as _dt, timedelta as _td, timezone as _tz
         ep_code = "PURE-" + _dt.now(_tz(_td(hours=7))).strftime("%m%d-%H%M")
         script["episode_id"] = ep_code
+    _story_mode_val = str(script.get("story_mode") or "DHARMA_60S_PURE")
+    _mode_code = "02" if _story_mode_val.strip().upper() == "TRIPITAKA_SERIES" else ""
+    _srt_path_str = ""
+    _bgm_path_str = ""
+    try:
+        import segment_cache as _sc
+
+        _safe_ep = _sc.safe_episode_slug(ep_code)
+        _chosen_bgm_f = out_dir / "chosen_bgm.txt"
+        if _chosen_bgm_f.is_file():
+            _bgm_path_str = _chosen_bgm_f.read_text(encoding="utf-8", errors="ignore").strip()
+        if cache_segments:
+            _srt_p = out_dir / f"{_safe_ep}.srt"
+            _sc.write_srt_from_manifest({"segments": cache_segments}, _srt_p)
+            _srt_path_str = str(_srt_p.resolve())
+            if _mode_code:
+                _sc.save_segment_cache(
+                    REPO_ROOT / "_segment_cache",
+                    mode=_mode_code,
+                    episode_id=ep_code,
+                    segments=cache_segments,
+                    bgm_path=_bgm_path_str,
+                    title=title_txt,
+                    aspect_ratio="9:16",
+                    width=1080,
+                    height=1920,
+                    fps=int(os.environ.get("FPS", "24") or "24"),
+                    voice_name=voice_name,
+                    voice_speed=0.97,
+                    bgm_volume=0.16,
+                )
+        _gh_env = os.environ.get("GITHUB_ENV", "").strip()
+        if _gh_env:
+            with open(_gh_env, "a", encoding="utf-8") as _ef:
+                _ef.write(f"SAFE_EP={_safe_ep}\n")
+    except Exception as _sc_ex:
+        print(f"⚠️ [SegmentCache] บันทึกแคชข้ามชั่วคราว: {str(_sc_ex)[:120]}", flush=True)
     meta_obj = {
         "episode_id": ep_code,
         "episode_code": ep_code,
+        "mode_code": _mode_code,
+        "aspect_ratio": "9:16",
         "title": title_txt,
         "dharma_principle": str(script.get("principle") or ""),
         "sutta_ref": str(script.get("sutta_ref") or ""),
         "hashtags": "#ธรรมะ60วิ #ข้อคิดชีวิต #ธรรมะ #พัฒนาตนเอง",
-        "story_mode": str(script.get("story_mode") or "DHARMA_60S_PURE"),
+        "story_mode": _story_mode_val,
         "duration": total_dur,
         "duration_sec": total_dur,
         "total_duration": total_dur,
         "fps": int(os.environ.get("FPS", "24") or "24"),
         "audio_wav": str(master_wav_path.resolve()),
         "final_mp4": str((REPO_ROOT / f"dharma_{ep_code.lower()}.mp4").resolve()),
+        "srt_path": _srt_path_str,
+        "bgm_path": _bgm_path_str,
         "width": 1080,
         "height": 1920,
         "audio_master": "audio/episode_voice_master.wav",

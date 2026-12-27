@@ -37,9 +37,9 @@ def find_latest_mp4():
     now = time.time()
     cands = []
     for p in Path(".").rglob("*.mp4"):
-        if any(part in p.parts for part in (".git", "node_modules", "_v292_tmp", "_phys_tmp")):
+        if any(part in p.parts for part in (".git", "node_modules", "_v292_tmp", "_phys_tmp", "_delivery_out", "_segment_cache", "_patch_out", "_patch_cache")):
             continue
-        if p.name.endswith("_tgcomp.mp4") or p.name.endswith("_v292mix.mp4"):
+        if p.name.endswith(("_tgcomp.mp4", "_v292mix.mp4", "_SHORT.mp4", "_intro.mp4", "_outro.mp4", "_wm.mp4")):
             continue
         try:
             st = p.stat()
@@ -203,6 +203,27 @@ def main():
     finally:
         if send_path != mp4_path:
             send_path.unlink(missing_ok=True)
+
+    try:
+        import sys as _pd_sys
+
+        _sc_dir = str(Path(__file__).resolve().parent)
+        if _sc_dir not in _pd_sys.path:
+            _pd_sys.path.insert(0, _sc_dir)
+        import production_delivery as _pd
+
+        bundle = _pd.load_delivery_bundle()
+        if bundle:
+            _pd.deliver_companions_to_telegram(
+                EP_NUMBER or mp4_path.stem,
+                bundle,
+                bot_token=bot_token,
+                chat_id=chat_id,
+                channel_label=group_label,
+                title=str(bundle.get("title") or EP_NUMBER or mp4_path.stem),
+            )
+    except Exception as _ce:
+        print(f"⚠️ [Companion Telegram] ข้ามชั่วคราว: {str(_ce)[:100]}", flush=True)
 
 
 if __name__ == "__main__":

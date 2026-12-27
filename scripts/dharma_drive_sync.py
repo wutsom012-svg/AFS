@@ -323,6 +323,71 @@ def upload_mp4_to_drive(episode_code: str, mp4_path: str | Path, story_mode: str
     return ""
 
 
+def upload_companion_file_to_drive(
+    episode_code: str,
+    file_path: str | Path,
+    story_mode: str = "",
+    filename: str = "",
+) -> str:
+    """Upload companion delivery files (_thumb.jpg, _caption.txt, _SHORT.mp4) to Drive safely."""
+    p = Path(file_path)
+    if not p.is_file():
+        return ""
+    target_name = str(filename or p.name).strip()
+    ext = p.suffix.lower()
+    if ext == ".mp4":
+        return upload_mp4_to_drive(Path(target_name).stem, p, story_mode=story_mode)
+
+    gas_url = os.environ.get("DHARMA_GAS_URL", "").strip()
+    if not gas_url:
+        return ""
+
+    mime_map = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".txt": "text/plain; charset=utf-8",
+        ".srt": "text/plain; charset=utf-8",
+        ".json": "application/json",
+    }
+    mime = mime_map.get(ext, "application/octet-stream")
+    b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+    payload = {
+        "action": "upload_episode_image",
+        "episode_code": episode_code,
+        "story_mode": story_mode or os.environ.get("STORY_MODE", ""),
+        "subfolder": resolve_drive_subfolder(story_mode, episode_code),
+        "filename": target_name,
+        "mime_type": mime,
+        "base64": b64,
+    }
+    retry_backoffs = (5, 15)
+    max_attempts = 1 + len(retry_backoffs)
+    for attempt in range(1, max_attempts + 1):
+        try:
+            r = requests.post(gas_url, json=payload, timeout=(20, 90))
+            if r.status_code == 200:
+                j = r.json()
+                if j.get("ok"):
+                    url = j.get("file_url") or j.get("folder_url") or ""
+                    print(f"☁️ อัปโหลดไฟล์เสริม {target_name} ขึ้น Drive สำเร็จ: {url}", flush=True)
+                    return url
+                print(f"⚠️ GAS ตอบกลับตอนอัปโหลด {target_name}: {j}", flush=True)
+                break
+            print(f"⚠️ อัปโหลดไฟล์เสริม {target_name} HTTP {r.status_code}: {r.text[:120]}", flush=True)
+            break
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, TimeoutError) as ex:
+            print(f"⚠️ อัปโหลด {target_name} timeout/connection (รอบ {attempt}/{max_attempts}): {str(ex)[:100]}", flush=True)
+            if attempt <= len(retry_backoffs):
+                time.sleep(retry_backoffs[attempt - 1])
+                continue
+        except Exception as ex:
+            print(f"⚠️ อัปโหลดไฟล์เสริม {target_name} error: {str(ex)[:100]}", flush=True)
+            break
+    return ""
+
+
 def sync_episode_to_sheet_v7(
     script_data: dict,
     story_mode: str = "",

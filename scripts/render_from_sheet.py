@@ -514,8 +514,14 @@ def main():
 
     scenes = parse_scenes(ep)
     pron_rules = load_pronunciation_dict(sheet_data.get("glossary", []))
+    try:
+        from thai_tts_normalizer import normalize_for_tts as _norm_tts_anime
+    except Exception:
+        _norm_tts_anime = None
     for sc in scenes:
-        sc["tts_text"] = normalize_thai_for_tts(sc.get("narration", ""), pron_rules)
+        raw_nar = sc.get("narration", "")
+        pre_norm = _norm_tts_anime(raw_nar, mode="ANIME") if _norm_tts_anime else raw_nar
+        sc["tts_text"] = normalize_thai_for_tts(pre_norm, pron_rules)
 
     ep_dir_name = ep_folder_name(ep_label)
     ep_dir = Path("episodes") / ep_dir_name
@@ -586,6 +592,69 @@ def main():
     # === [V9.2 STEP_C KARAOKE_MAP_SYNC END] ===
     html_out = build_v27_cf_html(ep_dir_name.lower(), ep_label, ep_title, scenes, timings, bp)
     (ep_dir / "index.html").write_text(html_out, encoding="utf-8")
+
+    # === [ROUND4 SEGMENT_CACHE & DELIVERY_META START] ===
+    try:
+        import json as _r4_json
+        import segment_cache as _r4_sc
+
+        _safe_ep = _r4_sc.safe_episode_slug(ep_label)
+        _r4_aspect = str(os.getenv("ASPECT_RATIO", "9:16") or "9:16").strip()
+        _r4_w, _r4_h = (1280, 720) if _r4_aspect == "16:9" else (1080, 1920)
+        _r4_segs = []
+        for _idx, (_sc_d, _tm) in enumerate(zip(scenes, timings), start=1):
+            _st = float(_tm.get("start", 0.0))
+            _dur = max(0.1, float(_tm.get("duration", 1.0)))
+            _aud_rel = str(_tm.get("audio_file") or f"audio/s{_idx:02d}.mp3")
+            _aud_p = ep_dir / _aud_rel
+            _img_rel = str(_sc_d.get("image_file") or "")
+            _img_p = str(ep_dir / _img_rel) if _img_rel else ""
+            _disp = str(_sc_d.get("narration") or "").strip()
+            _tts = str(_sc_d.get("tts_text") or _disp).strip()
+            _r4_segs.append(
+                {
+                    "line_id": _idx,
+                    "text_display": _disp,
+                    "text_tts": _tts,
+                    "audio_path": str(_aud_p),
+                    "scene_image_path": _img_p,
+                    "start_sec": round(_st, 3),
+                    "end_sec": round(_st + _dur, 3),
+                }
+            )
+        _srt_p = ep_dir / f"{ep_dir_name}.srt"
+        _r4_sc.write_srt_from_manifest({"segments": _r4_segs}, _srt_p)
+        _dm_obj = {
+            "mode": "09",
+            "episode_id": ep_label,
+            "ep_dir": ep_dir_name,
+            "title": ep_title,
+            "aspect_ratio": _r4_aspect,
+            "srt_path": str(_srt_p.resolve()),
+        }
+        (ep_dir / "delivery_meta.json").write_text(_r4_json.dumps(_dm_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+        if _r4_segs:
+            _r4_sc.save_segment_cache(
+                Path("_segment_cache"),
+                mode="09",
+                episode_id=ep_label,
+                segments=_r4_segs,
+                bgm_path="",
+                title=ep_title,
+                aspect_ratio=_r4_aspect,
+                width=_r4_w,
+                height=_r4_h,
+                fps=24,
+                voice_gender=VOICE_GENDER,
+                voice_speed=spd_val,
+            )
+        if gh_env:
+            with open(gh_env, "a", encoding="utf-8") as _f:
+                _f.write(f"SAFE_EP={_safe_ep}\n")
+    except Exception as _r4_ex:
+        print(f"⚠️ [Round4 SegmentCache] skip: {str(_r4_ex)[:120]}", flush=True)
+    # === [ROUND4 SEGMENT_CACHE & DELIVERY_META END] ===
+
     print(f"✅ พร้อมเรนเดอร์ V27.5 Cloudflare FLUX: episodes/{ep_dir_name}/index.html ({len(scenes)} ซีน, {sum(t['duration'] for t in timings):.2f}s)", flush=True)
 
 

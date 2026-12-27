@@ -195,6 +195,9 @@ def parallel_race_text(
     return None, remaining_keys
 
 
+LAST_PICKED_BGM_PATH = ""
+
+
 def pick_local_bgm(out_path, duration_sec: float = 60.0, category: str = "dharma") -> bool:
     try:
         bgm_root = Path(__file__).resolve().parent.parent / "assets" / "bgm"
@@ -237,6 +240,12 @@ def pick_local_bgm(out_path, duration_sec: float = 60.0, category: str = "dharma
             capture_output=True, text=True, timeout=45,
         )
         if ff.returncode == 0 and p_out.exists() and p_out.stat().st_size > 4000:
+            global LAST_PICKED_BGM_PATH
+            try:
+                _repo = Path(__file__).resolve().parent.parent.resolve()
+                LAST_PICKED_BGM_PATH = pick.resolve().relative_to(_repo).as_posix()
+            except ValueError:
+                LAST_PICKED_BGM_PATH = str(pick.resolve())
             print(f"🎵 [Local BGM Pool ({cat})] ใช้เพลงตรงบีทจาก Repo: {pick.name} (0 API Quota!)", flush=True)
             return True
     except Exception as ex:

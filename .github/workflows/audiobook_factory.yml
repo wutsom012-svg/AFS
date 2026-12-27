@@ -282,6 +282,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Upload Segment Cache Artifact (14d)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: segment-cache-01-${{ env.SAFE_EP || github.run_number }}
+          path: _segment_cache/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload to Google Drive & Send Telegram
         env:
           PIPELINE_MODE: ${{ steps.resolve.outputs.mode }}

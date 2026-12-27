@@ -293,6 +293,24 @@ jobs:
         CINEMA_FX_BGM: 'BGM_ONLY'
         ENABLE_TRANSITION_SFX: 'false'
       run: python scripts/mix_bgm_sfx.py
+    - name: Post-Production Suite (Branding, -14 LUFS, QC, Thumb, SEO, Short)
+      env:
+        MODE_CODE: '09'
+        EP_NUMBER: ${{ needs.plan-and-script.outputs.ep_number || '' }}
+        EP_DIR: ${{ env.EP_DIR }}
+        ASPECT_RATIO: ${{ needs.plan-and-script.outputs.aspect_ratio || '9:16' }}
+        GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+        PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
+        ENABLE_PRODUCTION_SUITE: 'true'
+      run: python scripts/production_delivery.py
+    - name: Upload Segment Cache Artifact (14d)
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: segment-cache-09-${{ env.SAFE_EP || env.EP_DIR }}
+        path: _segment_cache/
+        if-no-files-found: ignore
+        retention-days: 14
     - name: Upload MP4 Artifact
       uses: actions/upload-artifact@v4
       with:

@@ -3066,19 +3066,85 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         flush=True,
     )
 
-    # 5) เขียน meta.json + SKIP_HF_RENDER=true เพื่อให้ deliver_tripitaka_clip.py ส่ง Telegram/Drive ต่อทันที
+    # 5) เขียน SRT + Segment Cache (สำหรับโหมด 01/02/03) + meta.json + SKIP_HF_RENDER=true
     if cfg["source_mode"] == "BOOK_FILE":
         hashtags_val = "#หนังสือเสียงธรรมะ #พระไตรปิฎก #ธรรมะ"
         eff_meta_mode = pipeline_mode
+        _mode_code = "01"
     elif is_history_mode:
         hashtags_val = "#ประวัติศาสตร์ #สารคดีประวัติศาสตร์ #เล่าประวัติศาสตร์"
         eff_meta_mode = "DRAFT" if (cfg["exec_stage"] == "DRAFT" or cfg.get("explicit_pipeline_mode") == "DRAFT") else "FULL"
+        _mode_code = "03"
     elif is_en_ab_mode:
         hashtags_val = f"#EnglishConversation #LearnEnglish #EnglishListening #CEFR{cfg.get('cefr_level', 'B1')}"
         eff_meta_mode = "DRAFT" if (cfg["exec_stage"] == "DRAFT" or cfg.get("explicit_pipeline_mode") == "DRAFT") else "FULL"
+        _mode_code = "04"
     else:
         hashtags_val = "#พระไตรปิฎก #อ่านตรงฉบับ #SuttaCentral"
         eff_meta_mode = "DRAFT" if (cfg["exec_stage"] == "DRAFT" or cfg.get("explicit_pipeline_mode") == "DRAFT") else "FULL"
+        _mode_code = "02"
+
+    _safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(ep_code or "episode")).strip("_.") or "episode"
+    _srt_path_str = ""
+    _bgm_path_str = ""
+    try:
+        import segment_cache as _sc
+
+        _safe_ep = _sc.safe_episode_slug(ep_code)
+        _chosen_bgm_f = HF_PROJECT_DIR / "chosen_bgm.txt"
+        if _chosen_bgm_f.is_file():
+            _bgm_path_str = _chosen_bgm_f.read_text(encoding="utf-8", errors="ignore").strip()
+
+        _n_shots = max(1, len(shot_jpgs))
+        _slot_dur = (total_dur / float(_n_shots)) if total_dur > 0 else 1.0
+        _cache_segs: List[Dict[str, Any]] = []
+        _cur_t = 0.0
+        _norm_fn = pure_engine._normalize_dharma_tts_text
+        for _idx, (_seg_txt, _seg_dur, _seg_wav) in enumerate(zip(segments, seg_durs, seg_wavs), start=1):
+            _st = round(_cur_t, 3)
+            _en = round(_cur_t + max(0.05, float(_seg_dur)), 3)
+            _mid = (_st + _en) * 0.5
+            _img_i = min(_n_shots - 1, int(_mid / max(1e-6, _slot_dur))) if shot_jpgs else -1
+            _img_p = str(shot_jpgs[_img_i]) if (_img_i >= 0 and _img_i < len(shot_jpgs)) else ""
+            try:
+                _tts_t = _norm_fn(_seg_txt) if _mode_code != "04" else _seg_txt
+            except Exception:
+                _tts_t = _seg_txt
+            _cache_segs.append(
+                {
+                    "line_id": _idx,
+                    "text_display": str(_seg_txt).strip(),
+                    "text_tts": str(_tts_t).strip(),
+                    "audio_path": str(_seg_wav),
+                    "scene_image_path": _img_p,
+                    "start_sec": _st,
+                    "end_sec": _en,
+                }
+            )
+            _cur_t = _en
+
+        _srt_file = HF_PROJECT_DIR / f"{_safe_ep}.srt"
+        _sc.write_srt_from_manifest({"segments": _cache_segs}, _srt_file)
+        _srt_path_str = str(_srt_file.resolve())
+
+        if _mode_code in ("01", "02", "03"):
+            _sc.save_segment_cache(
+                REPO_ROOT / "_segment_cache",
+                mode=_mode_code,
+                episode_id=ep_code,
+                segments=_cache_segs,
+                bgm_path=_bgm_path_str,
+                title=title,
+                aspect_ratio=str(cfg.get("aspect_ratio") or "16:9"),
+                width=width,
+                height=height,
+                fps=int(cfg["fps"]),
+                voice_name=str(cfg.get("voice_name") or "Charon"),
+                voice_speed=float(cfg.get("voice_speed") or 1.0),
+                bgm_volume=float(cfg.get("bgm_volume") or 0.25),
+            )
+    except Exception as _sc_ex:
+        print(f"⚠️ [SegmentCache] บันทึกแคชไม่สำเร็จ (ข้ามไม่ให้เรนเดอร์พัง): {str(_sc_ex)[:120]}", flush=True)
 
     meta_obj = {
         "pipeline_mode": eff_meta_mode,
@@ -3087,6 +3153,8 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         "audio_source": audio_source,
         "episode_id": ep_code,
         "episode_code": ep_code,
+        "mode_code": _mode_code,
+        "aspect_ratio": str(cfg.get("aspect_ratio") or "16:9"),
         "title": title,
         "dharma_principle": principle,
         "sutta_ref": sutta_ref,
@@ -3101,9 +3169,13 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         "height": height,
         "audio_wav": str(master_audio_wav.resolve()),
         "final_mp4": str(final_mp4.resolve()),
+        "srt_path": _srt_path_str,
+        "bgm_path": _bgm_path_str,
+        "has_branding_intro": bool(branding_assets.get("prepared_intro_jpg")),
         "already_rendered": True,
     }
     (HF_PROJECT_DIR / "meta.json").write_text(json.dumps(meta_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_gh_env("SAFE_EP", _safe_ep)
     _write_gh_env("SKIP_HF_RENDER", "true")
 
     # 6) บันทึก Cursor แยกตามโหมด

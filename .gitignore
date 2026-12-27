@@ -11,3 +11,7 @@ episodes/*/qa_frames/
 node_modules/
 __pycache__/
 .env
+_segment_cache/
+_delivery_out/
+_patch_cache/
+_patch_out/

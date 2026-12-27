@@ -527,6 +527,14 @@ def try_generate_lyria_bgm(*args, **kwargs):
         _dur = next((_am[k] for k in _am if any(w in k.lower() for w in ("dur", "sec", "len"))), 60.0)
         _tone = next((_am[k] for k in _am if any(w in k.lower() for w in ("theme", "tone", "mood", "cat", "style", "prompt"))), "anime")
         if _ap and _v904_pick_local_bgm(_ap, float(_dur or 60.0), category=str(_tone or "anime")):
+            try:
+                import v896_free_router as _v896_r
+
+                _picked_rel = str(getattr(_v896_r, "LAST_PICKED_BGM_PATH", "") or "").strip()
+                if _picked_rel:
+                    (_v904_Path(__file__).resolve().parent.parent / "_v292_chosen_bgm.txt").write_text(_picked_rel, encoding="utf-8")
+            except Exception:
+                pass
             return True
     except Exception as _be:
         print(f"⚠️ [V9.0.4 Local BGM] {str(_be)[:90]}", flush=True)

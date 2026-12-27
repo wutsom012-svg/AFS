@@ -141,6 +141,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Upload Segment Cache Artifact (14d)
+        if: always() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'
+        uses: actions/upload-artifact@v4
+        with:
+          name: segment-cache-03-${{ env.SAFE_EP || github.run_number }}
+          path: _segment_cache/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Deliver MP4 to Google Drive & Telegram
         if: success() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW' && env.SKIP_HF_RENDER == 'true'
         run: python scripts/deliver_tripitaka_clip.py
@@ -151,6 +160,8 @@ jobs:
           TG_TRIPITAKA_CHAT_ID: ${{ secrets.TG_TRIPITAKA_CHAT_ID }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
+          ENABLE_PRODUCTION_SUITE: 'true'
 
       - name: Commit Cursor (only after successful delivery)
         if: success()

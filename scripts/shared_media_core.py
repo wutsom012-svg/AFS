@@ -561,3 +561,83 @@ def send_telegram_video(
             thumb_path.unlink(missing_ok=True)
         if send_mp4 != mp4_path and send_mp4.exists():
             send_mp4.unlink(missing_ok=True)
+
+
+def send_telegram_photo(
+    photo_path: Path,
+    caption: str,
+    bot_token: str,
+    chat_id: str,
+    channel_label: str = "Telegram",
+) -> bool:
+    """Send an image (e.g. ``<ep>_thumb.jpg``) to Telegram with retries; never raises."""
+    p = Path(photo_path)
+    if not (bot_token and chat_id and p.is_file()):
+        print(f"⚠️ [Core TG Photo] ข้อมูลไม่ครบหรือไม่พบไฟล์ {p}", flush=True)
+        return False
+    retry_backoffs = (5, 15)
+    max_attempts = 1 + len(retry_backoffs)
+    mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
+    for attempt in range(1, max_attempts + 1):
+        try:
+            with open(p, "rb") as pf:
+                r = requests.post(
+                    f"https://api.telegram.org/bot{bot_token}/sendPhoto",
+                    data={"chat_id": chat_id, "caption": str(caption or "")[:1000]},
+                    files={"photo": (p.name, pf, mime)},
+                    timeout=(20, 90),
+                )
+            print(f"🖼️ [{channel_label}] sendPhoto HTTP {r.status_code}: {r.text[:160]}", flush=True)
+            return r.status_code == 200
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, TimeoutError) as ex:
+            print(f"⚠️ [{channel_label}] sendPhoto timeout/connection (รอบ {attempt}/{max_attempts}): {str(ex)[:120]}", flush=True)
+            if attempt <= len(retry_backoffs):
+                time.sleep(retry_backoffs[attempt - 1])
+                continue
+            return False
+        except Exception as ex:
+            print(f"⚠️ [{channel_label}] sendPhoto error: {str(ex)[:120]}", flush=True)
+            return False
+    return False
+
+
+def send_telegram_document(
+    doc_path: Path,
+    caption: str,
+    bot_token: str,
+    chat_id: str,
+    filename: Optional[str] = None,
+    channel_label: str = "Telegram",
+) -> bool:
+    """Send a document (e.g. ``<ep>_caption.txt``) to Telegram with retries; never raises."""
+    p = Path(doc_path)
+    if not (bot_token and chat_id and p.is_file()):
+        print(f"⚠️ [Core TG Doc] ข้อมูลไม่ครบหรือไม่พบไฟล์ {p}", flush=True)
+        return False
+    fname = filename or p.name
+    ext = p.suffix.lower()
+    mime = "application/json" if ext == ".json" else ("text/plain; charset=utf-8" if ext in (".txt", ".srt", ".md") else "application/octet-stream")
+    retry_backoffs = (5, 15)
+    max_attempts = 1 + len(retry_backoffs)
+    for attempt in range(1, max_attempts + 1):
+        try:
+            with open(p, "rb") as df:
+                r = requests.post(
+                    f"https://api.telegram.org/bot{bot_token}/sendDocument",
+                    data={"chat_id": chat_id, "caption": str(caption or "")[:1000]},
+                    files={"document": (fname, df, mime)},
+                    timeout=(20, 90),
+                )
+            print(f"📄 [{channel_label}] sendDocument HTTP {r.status_code}: {r.text[:160]}", flush=True)
+            return r.status_code == 200
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, TimeoutError) as ex:
+            print(f"⚠️ [{channel_label}] sendDocument timeout/connection (รอบ {attempt}/{max_attempts}): {str(ex)[:120]}", flush=True)
+            if attempt <= len(retry_backoffs):
+                time.sleep(retry_backoffs[attempt - 1])
+                continue
+            return False
+        except Exception as ex:
+            print(f"⚠️ [{channel_label}] sendDocument error: {str(ex)[:120]}", flush=True)
+            return False
+    return False
+

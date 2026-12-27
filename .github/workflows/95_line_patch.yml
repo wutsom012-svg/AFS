@@ -1,0 +1,137 @@
+name: '95 🔧 แก้ไขเสียง/ซับเฉพาะประโยค (Surgical Line Patch)'
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '1. โหมดของตอนที่ต้องการแก้ (01/02/03/09)'
+        type: choice
+        required: true
+        default: '02'
+        options:
+          - '01'
+          - '02'
+          - '03'
+          - '09'
+      episode_id:
+        description: '2. รหัสตอน (episode_id เช่น EP01, ud1.1)'
+        type: string
+        required: true
+        default: ''
+      artifact_run_id:
+        description: '3. GitHub Run ID ที่มี Segment Cache Artifact ของตอนนั้น'
+        type: string
+        required: true
+        default: ''
+      line_numbers:
+        description: '4. เลขบรรทัดที่ต้องการแก้ คั่นด้วยจุลภาค เช่น 3,7'
+        type: string
+        required: true
+        default: ''
+      new_texts:
+        description: '5. ข้อความใหม่ คั่นด้วย || ให้ตรงจำนวนเลขบรรทัด'
+        type: string
+        required: true
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  patch-lines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Validate Line Patch Inputs (Fail-Fast)
+        env:
+          IN_MODE: ${{ inputs.mode }}
+          IN_EP: ${{ inputs.episode_id }}
+          IN_RUN_ID: ${{ inputs.artifact_run_id }}
+          IN_LINES: ${{ inputs.line_numbers }}
+          IN_TEXTS: ${{ inputs.new_texts }}
+        run: |
+          if [ -z "${IN_EP}" ]; then
+            echo "::error::กรุณาระบุ episode_id"
+            exit 1
+          fi
+          if [ -z "${IN_RUN_ID}" ] || ! echo "${IN_RUN_ID}" | grep -Eq '^[0-9]+$'; then
+            echo "::error::artifact_run_id ต้องเป็นตัวเลข GitHub Run ID เท่านั้น"
+            exit 1
+          fi
+          if [ -z "${IN_LINES}" ] || [ -z "${IN_TEXTS}" ]; then
+            echo "::error::กรุณาระบุ line_numbers และ new_texts ให้ครบ"
+            exit 1
+          fi
+          SAFE_EP=$(echo "${IN_EP}" | tr -cs 'A-Za-z0-9._-' '_' | sed 's/^_*//;s/_*$//')
+          echo "SAFE_EP=${SAFE_EP:-episode}" >> "$GITHUB_ENV"
+          echo "🔧 [Line Patch] mode=${IN_MODE} | ep=${IN_EP} | run_id=${IN_RUN_ID} | lines=${IN_LINES}"
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download Segment Cache Artifact
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: segment-cache-*
+          path: _patch_cache
+          merge-multiple: true
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg, Thai Fonts & Python Deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fontconfig >/dev/null
+          mkdir -p ~/.local/share/fonts
+          curl -sL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o ~/.local/share/fonts/Kanit-Bold.ttf || true
+          fc-cache -f >/dev/null 2>&1 || true
+          pip install -q pyyaml requests pillow numpy edge-tts gTTS pythainlp
+
+      - name: Patch Lines, Re-mux (-14 LUFS), Run QC & Deliver
+        env:
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+          TG_YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
+          TG_YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}
+          TG_TRIPITAKA_BOT_TOKEN: ${{ secrets.TG_TRIPITAKA_BOT_TOKEN }}
+          TG_TRIPITAKA_CHAT_ID: ${{ secrets.TG_TRIPITAKA_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python scripts/patch_episode_line.py \
+            --mode "${{ inputs.mode }}" \
+            --episode-id "${{ inputs.episode_id }}" \
+            --cache-dir _patch_cache \
+            --line-numbers "${{ inputs.line_numbers }}" \
+            --new-texts "${{ inputs.new_texts }}" \
+            --output-dir _patch_out
+
+      - name: Upload Patched MP4 Artifact (7d)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: patched-mp4-${{ inputs.mode }}-${{ env.SAFE_EP }}-${{ github.run_number }}
+          path: |
+            _patch_out/*.mp4
+            _patch_out/*.srt
+            _patch_out/*_patch_report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Refreshed Segment Cache Artifact (14d)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: segment-cache-${{ inputs.mode }}-${{ env.SAFE_EP }}
+          path: _patch_out/segment_cache/
+          if-no-files-found: ignore
+          retention-days: 14

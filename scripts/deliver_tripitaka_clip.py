@@ -45,7 +45,11 @@ def main() -> None:
 
     mp4_cand = Path(str(meta.get("final_mp4") or ""))
     if not mp4_cand.exists():
-        cands = sorted(REPO_ROOT.glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True)
+        skip_sfx = ("_SHORT.mp4", "_tgcomp.mp4", "_intro.mp4", "_outro.mp4", "_wm.mp4")
+        cands = [
+            p for p in sorted(REPO_ROOT.glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True)
+            if not p.name.endswith(skip_sfx)
+        ]
         mp4_cand = cands[0] if cands else (REPO_ROOT / "dharma_hf_out.mp4")
 
     assert mp4_cand.exists(), f"ไม่พบไฟล์ MP4 ที่เรนเดอร์แล้ว: {mp4_cand}"
@@ -63,14 +67,53 @@ def main() -> None:
     is_draft = pipeline_mode == "DRAFT"
     is_final = pipeline_mode == "FINAL"
 
-    drive_url = ""
     story_mode = str(meta.get("story_mode") or "TRIPITAKA_SERIES").strip()
+    mode_code = str(meta.get("mode_code") or "").strip()
+    if not mode_code:
+        sm_up = story_mode.upper()
+        if "HISTORY" in sm_up:
+            mode_code = "03"
+        elif "AUDIOBOOK" in sm_up or "BOOK_FILE" in sm_up or "DUAL_MOM" in sm_up:
+            mode_code = "01"
+        else:
+            mode_code = "02"
+
+    prod_bundle: dict = {}
+    if not is_draft:
+        try:
+            import production_delivery as _pd
+
+            prod_bundle = _pd.run_delivery_production_suite(
+                mp4_cand,
+                mode=mode_code,
+                episode_id=ep_code,
+                title=title,
+                aspect_ratio=str(meta.get("aspect_ratio") or ("16:9" if int(meta.get("width") or 1280) >= int(meta.get("height") or 720) else "9:16")),
+                srt_path=meta.get("srt_path") or None,
+                script_path=meta.get("script_path") or None,
+                reference=sutta,
+                already_has_bgm=True,
+                bgm_path=meta.get("bgm_path") or None,
+                skip_branding=bool(meta.get("has_branding_intro")),
+            )
+        except Exception as _pd_ex:
+            print(f"⚠️ [ProdSuite] ข้ามชั่วคราว (ไม่ทำให้ส่งคลิปเดิมพัง): {str(_pd_ex)[:140]}", flush=True)
+            prod_bundle = {}
+
+    drive_url = ""
     drive_ep_code = f"{ep_code}_DRAFT_{run_id}" if (is_draft and run_id) else (f"{ep_code}_DRAFT" if is_draft else ep_code)
     sub_folder = resolve_drive_subfolder(story_mode, drive_ep_code)
     if str(cfg.get("upload_drive_mode", "MP4_AND_IMAGES")).upper() != "OFF":
         drive_url = upload_mp4_to_drive(drive_ep_code, mp4_cand, story_mode=story_mode)
         if drive_url and not is_draft:
             _update_sheet_mp4_link(ep_code, title, drive_url)
+        if prod_bundle and not is_draft:
+            try:
+                import production_delivery as _pd
+
+                _pd.deliver_companions_to_drive(drive_ep_code, prod_bundle, story_mode=story_mode)
+            except Exception as _cd_ex:
+                print(f"⚠️ [Companion Drive] ข้ามชั่วคราว: {str(_cd_ex)[:120]}", flush=True)
 
     # === [V12.4_TG_TARGET_ROUTE START] ===
     tg_target = (os.environ.get("TG_TARGET") or os.environ.get("INPUT_TG_TARGET") or "TRIPITAKA").strip().upper()
@@ -97,6 +140,10 @@ def main() -> None:
 
     head_prefix = "📝 [DRAFT PREVIEW] " if is_draft else ("🎬 [FINAL] " if is_final else "")
     lines = [f"{head_prefix}📖 {title}", f"🪷 หลักธรรม: {principle[:200]}", f"📚 อ้างอิง: {sutta[:240]}"]
+    if prod_bundle.get("qc_passed") is True:
+        lines.append("✅ QC Gate: PASS")
+    elif prod_bundle.get("qc_passed") is False:
+        lines.append(f"⚠️ QC Gate: {len(prod_bundle.get('qc_issues') or [])} issues")
     if is_draft and run_id:
         lines.append(f"🆔 Draft Run ID: {run_id}")
         lines.append("▶️ นำเลข Run ID นี้ไปใส่ช่อง draft_run_id ในโหมด FINAL ได้เลย")
@@ -130,6 +177,21 @@ def main() -> None:
             )
         except Exception as _ex:
             print(f"⚠️ แจ้งเตือนข้อความสำรองไม่สำเร็จ: {type(_ex).__name__}", flush=True)
+
+    if prod_bundle and not is_draft and bot_tok and chat_id:
+        try:
+            import production_delivery as _pd
+
+            _pd.deliver_companions_to_telegram(
+                ep_code,
+                prod_bundle,
+                bot_token=bot_tok,
+                chat_id=chat_id,
+                channel_label=channel_lbl,
+                title=title,
+            )
+        except Exception as _ct_ex:
+            print(f"⚠️ [Companion Telegram] ข้ามชั่วคราว: {str(_ct_ex)[:120]}", flush=True)
 
 
 if __name__ == "__main__":
