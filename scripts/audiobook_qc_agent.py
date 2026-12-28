@@ -253,16 +253,16 @@ def _vision_inspect_grid(
     prof = str(qc_profile or "").strip().upper()
     if prof == "HISTORY":
         style_rule = (
-            "1) HISTORICAL ILLUSTRATION STYLE: Must look like an atmospheric historical documentary / storybook illustration "
-            "in warm oil pastel, soft wax crayon, and painterly oil-painting texture (visible expressive brushstrokes, dramatic period lighting, "
-            "authentic historical architecture, ships, ancient cities, palaces, maps, artifacts, or landscapes). "
+            "1) HISTORICAL ILLUSTRATION STYLE: Must look like a serious cinematic historical documentary illustration "
+            "with dramatic chiaroscuro lighting, rich realistic textures, authentic historical architecture, ships, ancient cities, palaces, maps, artifacts, or landscapes "
+            "(no oil pastel, no wax crayon). "
             "Non-Buddhist world & Thai historical settings (European palaces, ancient Rome, Silk Road, Ayutthaya, samurai Japan, sailing ships, period attire/armor) are EXPECTED and ALLOWED. "
-            "REJECT if it looks like a modern smartphone photograph, harsh plastic 3D CGI, sci-fi neon, or severely distorted image.\n"
+            "REJECT if it looks like oil pastel/wax crayon cartoon, a modern smartphone photograph, harsh plastic 3D CGI, sci-fi neon, or severely distorted image.\n"
             "2) PERIOD AUTHENTICITY & ANATOMY: Period-dressed historical figures, diplomats, scholars, soldiers, or crowds are ALLOWED (pure historical architecture/landscapes without people are ALSO ALLOWED — DO NOT fail images for lacking characters). "
             "REJECT obvious modern anachronisms (smartphones, modern cars, modern streetwear) unless matched to modern narration, and REJECT melted faces, extra/missing limbs, or deformed hands.\n"
         )
         retry_hint = (
-            "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, wide panoramic historical landscape, period architecture, antique map, or sailing ship oil-pastel/oil-painting scene with generous headroom so figure/limb errors cannot recur.\n"
+            "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, wide panoramic historical landscape, period architecture, antique map, or sailing ship cinematic historical documentary illustration scene with generous headroom so figure/limb errors cannot recur.\n"
             if rnd >= 2 else ""
         )
         prompt = (
@@ -271,13 +271,13 @@ def _vision_inspect_grid(
             f"{style_rule}"
             f"3) COMPOSITION & PERSPECTIVE: REJECT meaningless/floating blobs, broken perspective, or awkwardly cropped heads.\n"
             f"4) CLEANLINESS: REJECT readable text, garbled text, gibberish letters, logos, or watermarks.\n"
-            f"5) HISTORICAL RELEVANCE: PASS atmospheric historical illustrations that fit the era/mood of the narration excerpt below.\n"
+            f"5) HISTORICAL RELEVANCE: PASS atmospheric historical documentary illustrations that fit the era/mood of the narration excerpt below.\n"
             f"{retry_hint}\n"
             f"Historical narration per shot:\n{ctx_lines}\n\n"
             f"Return ONLY a JSON array for shots that FAILED (return [] ONLY if ALL panels truly pass every rule!).\n"
-            f"IMPORTANT for fix_prompt: Describe ONLY positive historical visual details in English oil pastel and painterly oil painting style with wide scenic framing and generous headroom.\n"
+            f"IMPORTANT for fix_prompt: Describe ONLY positive historical visual details in English cinematic historical documentary illustration style with dramatic chiaroscuro lighting, rich realistic textures, wide scenic framing, and generous headroom.\n"
             f"Each failed item must be:\n"
-            f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<positive English historical oil-pastel and oil-painting scene prompt>"}}'
+            f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<positive English cinematic historical documentary illustration scene prompt>"}}'
         )
     elif is_luktham_nature or prof == "ENGLISH_DIALOGUE":
         nar_lbl = "English dialogue" if prof == "ENGLISH_DIALOGUE" else "Thai narration"
@@ -473,11 +473,13 @@ def qc_and_repair_shots_vision(
     prof = str(qc_profile or "").strip().upper()
     if prof == "HISTORY":
         style_prefix = (
-            "warm painterly oil pastel and historical oil painting illustration on textured canvas, "
-            "soft crayon grain, visible expressive brushstrokes, authentic historical atmosphere"
+            "cinematic historical documentary illustration, dramatic chiaroscuro lighting, "
+            "rich realistic textures, no oil pastel, no wax crayon"
         )
-    elif is_luktham_nature or prof == "ENGLISH_DIALOGUE":
+    elif is_luktham_nature:
         style_prefix = "oil pastel and oil painting illustration, soft crayon texture, visible gentle brushstrokes, warm comforting storybook atmosphere, soft natural lighting"
+    elif prof == "ENGLISH_DIALOGUE":
+        style_prefix = "clean modern editorial watercolor and gouache ambient illustration, soft natural daylight, calm everyday atmosphere"
     elif is_book:
         style_prefix = "flat hand-drawn pastel wax crayon and colored pencil picture-book illustration on textured cream cotton sketchbook paper"
     else:

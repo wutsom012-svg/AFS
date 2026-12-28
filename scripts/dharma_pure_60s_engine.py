@@ -688,12 +688,18 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
         print("ℹ️ [Master WAV] ไม่พบไฟล์ BGM จริงใน assets/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
 
     if voice_src.exists() and bgm_path and bgm_path.exists():
-        fade_out_st = max(0.5, float(total_dur) - 2.0)
+        dur = max(0.5, float(total_dur))
+        fade_in_d = min(2.0, max(0.5, dur * 0.15))
+        fade_out_d = min(3.0, max(0.8, dur * 0.15))
+        fade_out_st = max(0.0, dur - fade_out_d)
         fc = (
-            f"[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=1.08[v];"
+            f"[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=1.08,asplit=2[v_main][v_sc];"
             f"[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
-            f"volume={bgm_vol:.2f},afade=t=in:st=0:d=1.5,afade=t=out:st={fade_out_st:.2f}:d=2.0[b];"
-            f"[v][b]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[out]"
+            f"atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d={fade_in_d:.2f},afade=t=out:st={fade_out_st:.3f}:d={fade_out_d:.2f},"
+            f"volume={float(bgm_vol):.3f}[b];"
+            f"[b][v_sc]sidechaincompress=threshold=0.025:ratio=2.8:attack=35:release=650:makeup=1[b_duck];"
+            f"[v_main][b_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.89[out]"
         )
         r = subprocess.run(
             ["ffmpeg", "-y", "-i", str(voice_src), "-stream_loop", "-1", "-i", str(bgm_path),

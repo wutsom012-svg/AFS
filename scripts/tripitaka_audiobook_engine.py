@@ -44,6 +44,8 @@ BOOK_CURSOR_PATH = REPO_ROOT / "episodes" / "tripitaka_book_cursor.json"
 HISTORY_CURSOR_PATH = REPO_ROOT / "episodes" / "history_topics_cursor.json"
 ENGLISH_CURSOR_PATH = REPO_ROOT / "episodes" / "english_dialogue_cursor.json"
 
+MODE_02_DEFAULT_BGM_VOLUME = 0.08
+
 DEFAULT_CFG: Dict[str, Any] = {
     'source_mode': 'BOOK_FILE',
     'book_file': '',
@@ -340,6 +342,15 @@ def resolve_runtime_cfg(cli_argv: Optional[List[str]] = None) -> Dict[str, Any]:
         cfg["audio_source"] = "free"
 
     cfg["branding_dir"] = ovr.get("branding_dir") or _read_input("branding_dir", "BRANDING_DIR", default=cfg["branding_dir"], overrides=ovr)
+
+    if cfg["source_mode"] in ("SUTTACENTRAL_VERBATIM", "SUTTACENTRAL"):
+        cfg["bgm_volume"] = MODE_02_DEFAULT_BGM_VOLUME
+    raw_bgm_vol = (os.environ.get("TRIPITAKA_BGM_VOLUME") or os.environ.get("BGM_VOLUME") or "").strip()
+    if raw_bgm_vol:
+        try:
+            cfg["bgm_volume"] = max(0.0, min(0.5, float(raw_bgm_vol)))
+        except Exception:
+            pass
     return cfg
 
 
@@ -872,7 +883,8 @@ def _synthesize_audiobook_segments(
     edge_hits = 0
 
     for idx, raw_seg in enumerate(segments, start=1):
-        tts_txt = pure_engine._normalize_dharma_tts_text(raw_seg)
+        clean_seg = sanitize_narration_for_tts_and_srt(raw_seg) or raw_seg
+        tts_txt = pure_engine._normalize_dharma_tts_text(clean_seg)
         out_wav = audio_dir / f"s{idx:03d}.wav"
         raw_wav = audio_dir / f"_raw_{idx:03d}.wav"
         pad_tail = 1.25 if idx == len(segments) else 0.50
@@ -1371,7 +1383,8 @@ def _render_long_video_ffmpeg(
     cue_html_all: List[str] = []
     if cfg.get("subtitles_enabled", True):
         for s_idx, (txt, dur) in enumerate(zip(seg_texts, seg_durs)):
-            cues = _split_sub_cues(txt, max_cue_chars, pure_engine)
+            clean_txt = sanitize_narration_for_tts_and_srt(txt) if cfg.get("source_mode") != "DUAL_EN_AB" else txt
+            cues = _split_sub_cues(clean_txt or txt, max_cue_chars, pure_engine)
             wav_p = seg_wavs[s_idx] if (seg_wavs and s_idx < len(seg_wavs)) else None
             spans = _align_segment_cues_to_wav(cues, dur, pure_engine, wav_path=wav_p)
             seg_cues: List[Tuple[float, float, int]] = []
@@ -1698,6 +1711,173 @@ def _load_external_master_audio(
     return seg_wavs, seg_durs, voice_master_wav, f"External Master Audio ({src_label})"
 
 
+# -------------------- JSON Leak Extractor & Narration Sanitizer --------------------
+
+_JSON_STORY_KEYS: Tuple[str, ...] = (
+    "story",
+    "narration",
+    "script",
+    "text",
+    "content",
+    "body",
+    "spoken_text",
+    "thai_story",
+    "thai_narration",
+    "passage",
+    "message",
+)
+
+_JSON_PREFIX_RE = re.compile(
+    r'^\s*\{?\s*["\']?(?:story|narration|script|text|content|body|spoken_text|thai_story|thai_narration|result)["\']?\s*:\s*["\']?',
+    flags=re.IGNORECASE,
+)
+
+_JSON_WRAPPER_LINE_RE = re.compile(r'^\s*(?:\{|\}|\[|\]|",|"\}|"\s*,?|[\}\]]\s*,?)\s*$')
+
+
+def _strip_json_code_fence(raw_text: str) -> str:
+    txt = str(raw_text or "").strip()
+    if not txt:
+        return ""
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)```", txt, flags=re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    txt = re.sub(r"^```(?:json)?\s*\n?", "", txt, flags=re.IGNORECASE).strip()
+    txt = re.sub(r"\n?```\s*$", "", txt, flags=re.IGNORECASE).strip()
+    return txt
+
+
+def _extract_str_from_json_obj(obj: Any, _depth: int = 0) -> str:
+    if _depth > 2 or obj is None:
+        return ""
+    if isinstance(obj, str):
+        s = obj.strip()
+        if s.startswith(("{", "[")):
+            try:
+                nested = json.loads(s)
+                if isinstance(nested, (dict, list)):
+                    unwrapped = _extract_str_from_json_obj(nested, _depth + 1)
+                    if unwrapped:
+                        return unwrapped
+            except Exception:
+                pass
+        return s
+    if isinstance(obj, dict):
+        for k in _JSON_STORY_KEYS:
+            if k in obj and obj[k] is not None:
+                val = obj[k]
+                if isinstance(val, str) and val.strip():
+                    return _extract_str_from_json_obj(val, _depth + 1)
+                if isinstance(val, list):
+                    joined = _extract_str_from_json_obj(val, _depth + 1)
+                    if joined:
+                        return joined
+        for list_key in ("scenes", "segments", "paragraphs"):
+            val = obj.get(list_key)
+            if isinstance(val, list):
+                joined = _extract_str_from_json_obj(val, _depth + 1)
+                if joined:
+                    return joined
+        str_vals = [v.strip() for v in obj.values() if isinstance(v, str) and v.strip()]
+        if str_vals:
+            return max(str_vals, key=len)
+        return ""
+    if isinstance(obj, list):
+        parts: List[str] = []
+        for item in obj:
+            if isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+            elif isinstance(item, dict):
+                sub = _extract_str_from_json_obj(item, _depth + 1)
+                if sub:
+                    parts.append(sub)
+        return "\n\n".join(parts).strip()
+    return ""
+
+
+def _unescape_json_fragment(text: str) -> str:
+    s = text.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "")
+    s = s.replace("\\t", " ").replace('\\"', '"').replace("\\'", "'")
+    s = s.replace("\\\\", "\\")
+    return s
+
+
+def extract_text_from_json_leak(raw_text: str) -> str:
+    """Extract clean narration prose if Gemini leaked a JSON object/array, code fence, or naked `"story": "..."` wrapper."""
+    raw = str(raw_text or "").strip()
+    if not raw:
+        return ""
+    stripped = _strip_json_code_fence(raw)
+    if not stripped:
+        return ""
+
+    had_fence = stripped != raw
+    looks_json = stripped.startswith(("{", "[")) or had_fence
+
+    if looks_json:
+        # 1) Strict json.loads first
+        try:
+            parsed = json.loads(stripped)
+            if isinstance(parsed, (dict, list, str)):
+                extracted = _extract_str_from_json_obj(parsed)
+                if extracted:
+                    return extracted
+        except Exception:
+            pass
+
+        # 2) Lenient JSON parser (handles trailing commas or wrapper prose around JSON)
+        try:
+            from gemini_client import parse_json_lenient
+
+            parsed_l, ok_l = parse_json_lenient(stripped, expect="any")
+            if ok_l and isinstance(parsed_l, (dict, list)):
+                extracted = _extract_str_from_json_obj(parsed_l)
+                if extracted:
+                    return extracted
+        except Exception:
+            pass
+
+    # 3) Fallback for truncated/malformed JSON or naked key-value prefix like `"story": "..."`
+    m_pref = _JSON_PREFIX_RE.match(stripped)
+    if m_pref:
+        had_open_brace = stripped.lstrip().startswith("{")
+        body = stripped[m_pref.end() :]
+        # Strip trailing JSON closing quote/brace artifacts
+        body = re.sub(r'["\']\s*,?\s*\}?\s*$', "", body)
+        if had_open_brace:
+            body = re.sub(r"\s*\}\s*$", "", body)
+        body = _unescape_json_fragment(body)
+        return body.strip()
+
+    # If the input had a code fence wrapping prose, return the unfenced text; otherwise preserve original prose untouched
+    if had_fence:
+        return stripped
+    return raw
+
+
+def sanitize_narration_for_tts_and_srt(text: str) -> str:
+    """Remove any leaked JSON wrappers, keys, or orphaned braces/quotes before TTS, subtitles, and SRT."""
+    txt = extract_text_from_json_leak(text)
+    if not txt:
+        return ""
+    cleaned_lines: List[str] = []
+    for ln in txt.splitlines():
+        if _JSON_WRAPPER_LINE_RE.match(ln):
+            continue
+        s = ln.strip()
+        if _JSON_PREFIX_RE.match(s):
+            s = _JSON_PREFIX_RE.sub("", s, count=1)
+            s = re.sub(r'["\']\s*,?\s*\}?\s*$', "", s)
+            s = _unescape_json_fragment(s).strip()
+        if s and not _JSON_WRAPPER_LINE_RE.match(s):
+            cleaned_lines.append(s)
+        elif not s:
+            cleaned_lines.append("")
+    out = "\n".join(cleaned_lines)
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    return out
+
+
 # -------------------- Grounded SuttaCentral Storytelling --------------------
 
 def _build_grounded_sutta_storytelling(
@@ -1755,8 +1935,7 @@ def _build_grounded_sutta_storytelling(
     )
 
     def _clean_spoken_thai(raw_out: str) -> str:
-        txt = str(raw_out or "").strip()
-        txt = re.sub(r"^```[a-zA-Z0-9_-]*\s*|\s*```$", "", txt, flags=re.IGNORECASE).strip()
+        txt = sanitize_narration_for_tts_and_srt(raw_out)
         lines: List[str] = []
         for ln in txt.splitlines():
             s = ln.strip()
@@ -1798,6 +1977,7 @@ def _build_grounded_sutta_storytelling(
         keys=keys,
         temperature=0.55,
         max_output_tokens=4096,
+        response_mime_type=None,
         timeout=55,
         max_keys_per_model=4,
         max_transient_per_model=2,
@@ -1826,8 +2006,13 @@ def _build_grounded_sutta_storytelling(
 # -------------------- Long-Form History & English Dialogue A/B Channels --------------------
 
 HISTORY_STYLE_PREFIX = (
-    "warm painterly oil pastel and historical oil painting illustration on textured canvas, "
-    "soft wax crayon grain, visible expressive brushstrokes, dramatic historical atmosphere"
+    "cinematic historical documentary illustration, dramatic chiaroscuro lighting, "
+    "rich realistic textures, no oil pastel, no wax crayon"
+)
+
+ENGLISH_AMBIENT_STYLE_PREFIX = (
+    "clean modern editorial watercolor and gouache ambient illustration, "
+    "soft natural daylight, calm everyday atmosphere"
 )
 
 HISTORY_FALLBACK_VISUAL_PROMPTS = [
@@ -2027,8 +2212,7 @@ def advance_and_save_channel_cursor(
 
 
 def _clean_history_spoken_thai(raw_out: str) -> str:
-    txt = str(raw_out or "").strip()
-    txt = re.sub(r"^```[a-zA-Z0-9_-]*\s*|\s*```$", "", txt, flags=re.IGNORECASE).strip()
+    txt = sanitize_narration_for_tts_and_srt(raw_out)
     lines: List[str] = []
     for ln in txt.splitlines():
         s = ln.strip()
@@ -2728,6 +2912,8 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         return
 
     # 1) เตรียมท่อนเสียงตามโหมดและ audio_source (free / elevenlabs / external_url)
+    if cfg["source_mode"] != "DUAL_EN_AB":
+        narration_text = sanitize_narration_for_tts_and_srt(narration_text)
     HF_PROJECT_DIR.mkdir(parents=True, exist_ok=True)
     audio_dir = HF_PROJECT_DIR / "audio"
     qa_chunk_cap = min(int(cfg["max_tts_chunk_chars"]), 480) if _is_dual_qa_mode(cfg) else int(cfg["max_tts_chunk_chars"])
@@ -2828,7 +3014,8 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
             f"({width}x{height}) สำหรับคลิปยาว {total_dur / 60.0:.2f} นาที...",
             flush=True,
         )
-        _is_luktham_nature = _is_dual_qa_mode(cfg) or is_en_ab_mode
+        _is_luktham_nature = _is_dual_qa_mode(cfg)
+        _visual_profile = "HISTORY" if is_history_mode else ("ENGLISH_DIALOGUE" if is_en_ab_mode else "")
         prompts = _v126_plan_scene_matched_prompts(
             segments,
             seg_durs,
@@ -2837,18 +3024,23 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
             is_landscape=is_land,
             is_book=(cfg["source_mode"] == "BOOK_FILE"),
             is_luktham_nature=_is_luktham_nature,
-            visual_profile=("HISTORY" if is_history_mode else ""),
+            visual_profile=_visual_profile,
         )
         shots_dir = HF_PROJECT_DIR / "shots"
         shots_dir.mkdir(parents=True, exist_ok=True)
         _fb_frame = (
             ("wide 16:9 panoramic landscape composition with balanced horizon" if is_land else "vertical 9:16 portrait landscape illustration with balanced margins")
-            if _is_luktham_nature else
+            if (_is_luktham_nature or is_en_ab_mode) else
             ("wide 16:9 horizontal storybook illustration with generous headroom" if is_land else "vertical 9:16 portrait storybook illustration")
         )
         if _is_luktham_nature:
             safe_fallback_p = (
                 f"{LUKTHAM_NATURE_STYLE_PREFIX}, peaceful sunlit wildflower meadow and misty morning hills in gentle breeze, "
+                f"{_fb_frame}, {LUKTHAM_NATURE_HARD_EXCLUSION}"
+            )
+        elif is_en_ab_mode:
+            safe_fallback_p = (
+                f"{ENGLISH_AMBIENT_STYLE_PREFIX}, calm sunlit park bench and peaceful tree-lined morning pathway, "
                 f"{_fb_frame}, {LUKTHAM_NATURE_HARD_EXCLUSION}"
             )
         elif is_history_mode:
@@ -3006,7 +3198,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                     _qc_fb = safe_fallback_p
                 elif is_history_mode:
                     _qc_frame = "wide 16:9 panoramic historical composition with generous headroom" if is_land else "vertical 9:16 portrait historical illustration"
-                    _qc_style = f"painterly oil pastel and historical oil painting texture, authentic period architecture and lighting, {_qc_frame}, no text, no watermark, no letters"
+                    _qc_style = f"cinematic historical documentary illustration, dramatic chiaroscuro lighting, rich realistic textures, authentic period architecture and lighting, {_qc_frame}, no text, no watermark, no letters"
                     _qc_fb = safe_fallback_p
                 else:
                     _qc_frame = "wide 16:9 horizontal storybook illustration with generous headroom" if is_land else "vertical 9:16 portrait storybook illustration"
@@ -3024,7 +3216,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                     is_book=_qc_is_book,
                     width=width, height=height,
                     keys=_qc_keys, smc=smc, max_rounds=3, max_repairs_per_round=15,
-                    is_luktham_nature=(_qc_is_dual_qa or is_en_ab_mode),
+                    is_luktham_nature=_qc_is_dual_qa,
                     qc_profile=active_qc_profile,
                 )
                 (HF_PROJECT_DIR / "qc_report.json").write_text(
@@ -3150,14 +3342,15 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
             _mid = (_st + _en) * 0.5
             _img_i = min(_n_shots - 1, int(_mid / max(1e-6, _slot_dur))) if shot_jpgs else -1
             _img_p = str(shot_jpgs[_img_i]) if (_img_i >= 0 and _img_i < len(shot_jpgs)) else ""
+            _seg_clean = sanitize_narration_for_tts_and_srt(_seg_txt) if _mode_code != "04" else str(_seg_txt)
             try:
-                _tts_t = _norm_fn(_seg_txt) if _mode_code != "04" else _seg_txt
+                _tts_t = _norm_fn(_seg_clean) if _mode_code != "04" else _seg_clean
             except Exception:
-                _tts_t = _seg_txt
+                _tts_t = _seg_clean
             _cache_segs.append(
                 {
                     "line_id": _idx,
-                    "text_display": str(_seg_txt).strip(),
+                    "text_display": str(_seg_clean).strip(),
                     "text_tts": str(_tts_t).strip(),
                     "audio_path": str(_seg_wav),
                     "scene_image_path": _img_p,
@@ -3185,7 +3378,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                 fps=int(cfg["fps"]),
                 voice_name=str(cfg.get("voice_name") or "Charon"),
                 voice_speed=float(cfg.get("voice_speed") or 1.0),
-                bgm_volume=float(cfg.get("bgm_volume") or 0.25),
+                bgm_volume=(float(cfg["bgm_volume"]) if cfg.get("bgm_volume") is not None else MODE_02_DEFAULT_BGM_VOLUME),
             )
     except Exception as _sc_ex:
         print(f"⚠️ [SegmentCache] บันทึกแคชไม่สำเร็จ (ข้ามไม่ให้เรนเดอร์พัง): {str(_sc_ex)[:120]}", flush=True)
@@ -3213,6 +3406,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         "height": height,
         "audio_wav": str(master_audio_wav.resolve()),
         "final_mp4": str(final_mp4.resolve()),
+        "scene_images": [str(Path(p).resolve()) for p in shot_jpgs if Path(p).is_file()],
         "srt_path": _srt_path_str,
         "bgm_path": _bgm_path_str,
         "has_branding_intro": bool(branding_assets.get("prepared_intro_jpg")),
@@ -3814,7 +4008,9 @@ def _v126_plan_scene_matched_prompts(
 
     # ใช้ Gemini API Key คิดพรอมพ์ภาพอังกฤษทีละ batch (10 ฉาก/รอบ) ตามช่วงวินาทีจริง ส่งต่อ CF FLUX (ไม่แก้บทพูดเลย!)
     n_images = max(2, int(n_images))
-    is_history = str(visual_profile or "").strip().upper() == "HISTORY" and not is_luktham_nature
+    vp_up = str(visual_profile or "").strip().upper()
+    is_history = vp_up == "HISTORY" and not is_luktham_nature
+    is_en_ambient = vp_up == "ENGLISH_DIALOGUE" and not is_luktham_nature
     if is_history:
         frame_tag = (
             "wide 16:9 panoramic historical composition with generous headroom"
@@ -3824,7 +4020,20 @@ def _v126_plan_scene_matched_prompts(
         style_prefix = HISTORY_STYLE_PREFIX
         style_suffix = f"authentic period architecture and historical atmosphere, {frame_tag}, no text, no watermark, no letters"
         fallback_pool = list(HISTORY_FALLBACK_VISUAL_PROMPTS)
-        theme_hint = "historical documentary in oil pastel and oil painting style (world and Thai history: ancient cities, harbors, palaces, battlefields, trade routes, period architecture)"
+        theme_hint = "cinematic historical documentary illustration with dramatic chiaroscuro lighting and rich realistic textures (world and Thai history: ancient cities, harbors, palaces, battlefields, trade routes, period architecture)"
+    elif is_en_ambient:
+        frame_tag = (
+            "wide 16:9 panoramic landscape composition with balanced horizon"
+            if is_landscape else
+            "vertical 9:16 portrait landscape illustration with balanced margins"
+        )
+        style_prefix = ENGLISH_AMBIENT_STYLE_PREFIX
+        style_suffix = f"{frame_tag}, {LUKTHAM_NATURE_HARD_EXCLUSION}"
+        fallback_pool = list(LUKTHAM_NATURE_VISUAL_PROMPTS)
+        theme_hint = (
+            "clean modern editorial watercolor and gouache ambient background scenes with soft natural daylight "
+            "(quiet park bench, sunlit cafe terrace, misty hills, calm pond, garden path, warm sunset sky — strictly ZERO humans and ZERO animals)"
+        )
     elif is_luktham_nature:
         frame_tag = (
             "wide 16:9 panoramic landscape composition with balanced horizon"
@@ -3885,16 +4094,28 @@ def _v126_plan_scene_matched_prompts(
             )
             if is_history:
                 prompt = (
-                    f"You are a historical illustrator creating {need} English oil pastel and oil painting illustration prompts for Cloudflare FLUX (scene {st + 1}-{en} of {n_images}).\n"
+                    f"You are a historical documentary illustrator creating {need} English cinematic historical documentary illustration prompts for Cloudflare FLUX (scene {st + 1}-{en} of {n_images}).\n"
                     f"Theme: {theme_hint}\n"
                     f"Read each numbered Thai narration excerpt and create 1 distinct, concrete historical scene prompt per number.\n"
                     f"Rules:\n"
-                    f"1. Every scene is an oil pastel and oil painting illustration with soft crayon texture and visible brushstrokes.\n"
+                    f"1. Every scene is a cinematic historical documentary illustration with dramatic chiaroscuro lighting and rich realistic textures.\n"
                     f"2. Match the era, place, architecture, and landscape in the excerpt (world or Thai history); period attire is allowed.\n"
                     f"3. Use wide scenic or medium-wide framing with generous headroom above any figure; no tight close-ups of faces or hands.\n"
                     f"4. Write ONLY positive visual descriptions; never camera/photo terms and never negative phrases.\n"
                     f'Return ONLY a JSON array of exactly {need} concise English strings (25-45 words each): ["prompt 1", "prompt 2", ...]\n\n'
                     f"Narration excerpts:\n{scene_lines}"
+                )
+            elif is_en_ambient:
+                prompt = (
+                    f"You are a modern editorial illustrator creating {need} English watercolor and gouache ambient landscape prompts for Cloudflare FLUX (scene {st + 1}-{en} of {n_images}).\n"
+                    f"Theme: {theme_hint}\n"
+                    f"Read each numbered English dialogue excerpt and translate its mood into 1 calm EMPTY ambient scenery prompt per number.\n"
+                    f"Rules:\n"
+                    f"1. Every scene uses clean modern editorial watercolor and gouache illustration with soft natural daylight.\n"
+                    f"2. STRICTLY ZERO HUMANS & ZERO ANIMALS: never depict people, silhouettes, hands, faces, animals, birds, pets, or insects.\n"
+                    f"3. Write ONLY positive visual descriptions; never camera/photo terms.\n"
+                    f'Return ONLY a JSON array of exactly {need} concise English scene strings (25-45 words each): ["prompt 1", "prompt 2", ...]\n\n'
+                    f"Dialogue excerpts:\n{scene_lines}"
                 )
             elif is_luktham_nature:
                 prompt = (

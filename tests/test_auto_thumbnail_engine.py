@@ -117,7 +117,7 @@ class TestAutoThumbnailEngine(unittest.TestCase):
 
     def test_cover_priority_2_paid_api_for_longform_modes_only(self) -> None:
         raw_png = _png_bytes((640, 360), (40, 70, 120))
-        for mode in ("01", "03", "09", "92"):
+        for mode in ("01", "02", "03", "09", "92"):
             with self.subTest(longform_mode=mode), tempfile.TemporaryDirectory() as td:
                 td_p = Path(td)
                 with mock.patch.dict(os.environ, {"PAID_IMAGE_API_KEY": "paid_secret_123"}, clear=True), mock.patch(
@@ -146,9 +146,9 @@ class TestAutoThumbnailEngine(unittest.TestCase):
                 for slop in ("8k", "4k", "masterpiece", "ultra detailed"):
                     self.assertNotIn(slop, prompt_text.lower())
 
-        # Non-longform modes must NEVER call paid API even if PAID_IMAGE_API_KEY is set
-        for mode in ("02", "05"):
-            with self.subTest(non_longform_mode=mode), tempfile.TemporaryDirectory() as td:
+        # Non-longform modes and 9:16 portrait must NEVER call paid API even if PAID_IMAGE_API_KEY is set
+        for mode, sz in (("05", (1280, 720)), ("02", (1080, 1920))):
+            with self.subTest(non_paid_case=(mode, sz)), tempfile.TemporaryDirectory() as td:
                 td_p = Path(td)
                 with mock.patch.dict(os.environ, {"PAID_IMAGE_API_KEY": "paid_secret_123"}, clear=True), mock.patch(
                     "auto_thumbnail_engine.requests.post"
@@ -158,6 +158,7 @@ class TestAutoThumbnailEngine(unittest.TestCase):
                         "EP01",
                         covers_dir=td_p / "covers",
                         work_dir=td_p / "work",
+                        size=sz,
                     )
                 self.assertEqual(source, "fallback_gradient")
                 self.assertIsNone(chosen)

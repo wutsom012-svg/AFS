@@ -10,9 +10,11 @@ Preserves the repository's Zero-Drone BGM policy:
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import random
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -21,13 +23,20 @@ TARGET_LUFS = -14.0
 TARGET_TRUE_PEAK_DB = -1.5
 TARGET_LRA = 11.0
 
-DEFAULT_BGM_VOLUME = 0.25
-DEFAULT_DUCK_THRESHOLD = 0.04
-DEFAULT_DUCK_RATIO = 3.0
-DEFAULT_DUCK_ATTACK_MS = 20.0
-DEFAULT_DUCK_RELEASE_MS = 220.0
-DEFAULT_FADE_IN_SEC = 1.2
-DEFAULT_FADE_OUT_SEC = 2.0
+DEFAULT_BGM_VOLUME = 0.14
+MODE_DEFAULT_BGM_VOLUMES: Dict[str, float] = {
+    "01": 0.10,
+    "02": 0.08,
+    "03": 0.10,
+    "09": 0.18,
+    "92": 0.10,
+}
+DEFAULT_DUCK_THRESHOLD = 0.025
+DEFAULT_DUCK_RATIO = 4.0
+DEFAULT_DUCK_ATTACK_MS = 35.0
+DEFAULT_DUCK_RELEASE_MS = 600.0
+DEFAULT_FADE_IN_SEC = 2.0
+DEFAULT_FADE_OUT_SEC = 2.5
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BGM_ROOT = REPO_ROOT / "assets" / "bgm"
@@ -45,6 +54,23 @@ _DHARMA_CATEGORY_HINTS: Tuple[str, ...] = (
     "02",
     "audiobook",
 )
+
+
+def get_default_bgm_volume(mode_or_category: str = "") -> float:
+    """Return gentle default BGM gain for a channel mode code or category."""
+    raw = str(mode_or_category or "").strip()
+    if not raw:
+        return DEFAULT_BGM_VOLUME
+    if raw.isdigit() and len(raw) == 1:
+        raw = raw.zfill(2)
+    if raw in MODE_DEFAULT_BGM_VOLUMES:
+        return MODE_DEFAULT_BGM_VOLUMES[raw]
+    low = raw.lower()
+    if low == "anime" or "anime" in low:
+        return MODE_DEFAULT_BGM_VOLUMES["09"]
+    if any(hint in low for hint in _DHARMA_CATEGORY_HINTS):
+        return 0.09
+    return DEFAULT_BGM_VOLUME
 
 
 def _fmt_num(val: float) -> str:
@@ -137,13 +163,76 @@ def build_loudnorm_filter(
     target_lufs: float = TARGET_LUFS,
     true_peak_db: float = TARGET_TRUE_PEAK_DB,
     lra: float = TARGET_LRA,
+    measured: Optional[Dict[str, float]] = None,
+    linear: bool = True,
 ) -> str:
-    """Build the canonical FFmpeg `loudnorm` filter string."""
-    return (
+    """Build the canonical FFmpeg `loudnorm` filter string (single-pass or 2-pass linear)."""
+    base = (
         f"loudnorm=I={_fmt_num(target_lufs)}"
         f":TP={_fmt_num(true_peak_db)}"
         f":LRA={_fmt_num(lra)}"
     )
+    if measured:
+        req_keys = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+        if all(k in measured and math.isfinite(float(measured[k])) for k in req_keys):
+            lin_str = "true" if linear else "false"
+            return (
+                f"{base}"
+                f":measured_I={float(measured['input_i']):.2f}"
+                f":measured_TP={float(measured['input_tp']):.2f}"
+                f":measured_LRA={float(measured['input_lra']):.2f}"
+                f":measured_thresh={float(measured['input_thresh']):.2f}"
+                f":offset={float(measured['target_offset']):.2f}"
+                f":linear={lin_str}"
+            )
+    return base
+
+
+def _measure_loudnorm_stats(
+    input_path: Path,
+    target_lufs: float = TARGET_LUFS,
+    true_peak_db: float = TARGET_TRUE_PEAK_DB,
+    lra: float = TARGET_LRA,
+    timeout: int = 120,
+) -> Optional[Dict[str, float]]:
+    """Run FFmpeg loudnorm pass 1 to measure program loudness stats for non-pumping linear gain."""
+    probe_af = f"{build_loudnorm_filter(target_lufs=target_lufs, true_peak_db=true_peak_db, lra=lra)}:print_format=json"
+    try:
+        r = subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(input_path),
+                "-vn",
+                "-af",
+                probe_af,
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if r.returncode != 0:
+            return None
+        stderr_txt = str(r.stderr or "")
+        blocks = re.findall(r"\{[^{}]*\"input_i\"[^{}]*\}", stderr_txt, flags=re.DOTALL)
+        if not blocks:
+            return None
+        data = json.loads(blocks[-1])
+        stats: Dict[str, float] = {}
+        for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset"):
+            val = float(data[k])
+            if not math.isfinite(val):
+                return None
+            stats[k] = val
+        if stats["input_i"] <= -70.0:
+            return None
+        return stats
+    except Exception:
+        return None
 
 
 def build_ducking_and_master_filter(
@@ -161,11 +250,12 @@ def build_ducking_and_master_filter(
     fade_out_sec: float = DEFAULT_FADE_OUT_SEC,
     sample_rate: int = 44100,
 ) -> str:
-    """Build FFmpeg filter_complex performing sidechaincompress BGM ducking and -14 LUFS loudnorm."""
+    """Build FFmpeg filter_complex normalizing voice BEFORE mixing BGM so silent pauses never pump BGM up."""
     sr = int(sample_rate)
     dur = float(duration_sec) if (duration_sec and math.isfinite(duration_sec) and duration_sec > 0) else 0.0
     trim_part = f"atrim=0:{dur:.3f},asetpts=PTS-STARTPTS," if dur > 0 else ""
-    fade_in_part = f"afade=t=in:st=0:d={max(0.0, float(fade_in_sec)):.2f}"
+    fade_in_d = min(float(fade_in_sec), dur * 0.4) if dur > 0 else max(0.0, float(fade_in_sec))
+    fade_in_part = f"afade=t=in:st=0:d={max(0.0, fade_in_d):.2f}"
     fade_out_part = ""
     if dur > 0 and fade_out_sec > 0:
         fade_out_d = min(float(fade_out_sec), dur * 0.5)
@@ -178,7 +268,7 @@ def build_ducking_and_master_filter(
         lra=lra,
     )
     return (
-        f"[0:a]aformat=sample_fmts=fltp:sample_rates={sr}:channel_layouts=stereo,asplit=2[v_main][v_sc];"
+        f"[0:a]aformat=sample_fmts=fltp:sample_rates={sr}:channel_layouts=stereo,{loudnorm},asplit=2[v_main][v_sc];"
         f"[1:a]aformat=sample_fmts=fltp:sample_rates={sr}:channel_layouts=stereo,"
         f"{trim_part}{fade_in_part}{fade_out_part},volume={float(bgm_volume):.3f}[bgm_pre];"
         f"[bgm_pre][v_sc]sidechaincompress="
@@ -187,7 +277,7 @@ def build_ducking_and_master_filter(
         f":attack={float(duck_attack_ms):.1f}"
         f":release={float(duck_release_ms):.1f}"
         f":makeup=1[bgm_duck];"
-        f"[v_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,{loudnorm}[aout]"
+        f"[v_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.841[aout]"
     )
 
 
@@ -222,12 +312,15 @@ def normalize_and_duck_audio(
     fade_out_sec: float = DEFAULT_FADE_OUT_SEC,
     audio_bitrate: str = "192k",
     sample_rate: int = 44100,
+    two_pass_linear: bool = False,
     timeout: int = 300,
 ) -> Dict[str, Any]:
     """Master audio/video to -14 LUFS (TP=-1.5) with optional sidechaincompress BGM auto-ducking.
 
     Follows the Zero-Drone BGM policy: if no real BGM file is provided or found,
-    normalizes voice-only audio to -14 LUFS without synthesizing any drone/sine bed.
+    normalizes voice-only (or premixed) audio to -14 LUFS without synthesizing any drone/sine bed.
+    When `two_pass_linear=True` and `bgm_path`/auto-pick is disabled, applies 2-pass linear loudnorm
+    so premixed BGM is never dynamically pumped during silent pauses.
     """
     in_p = Path(input_path)
     out_p = Path(output_path)
@@ -246,6 +339,7 @@ def normalize_and_duck_audio(
     )
     is_video = in_p.suffix.lower() in VIDEO_EXTS or out_p.suffix.lower() in VIDEO_EXTS
     codec_args = _audio_codec_args(out_p, audio_bitrate=audio_bitrate, sample_rate=sample_rate)
+    measured_stats: Optional[Dict[str, float]] = None
 
     if resolved_bgm is not None:
         dur = _probe_duration(in_p)
@@ -289,10 +383,20 @@ def normalize_and_duck_audio(
         zero_drone_fallback = False
         ducking_enabled = True
     else:
+        if two_pass_linear:
+            measured_stats = _measure_loudnorm_stats(
+                in_p,
+                target_lufs=target_lufs,
+                true_peak_db=true_peak_db,
+                lra=lra,
+                timeout=min(timeout, 120),
+            )
         af = build_loudnorm_filter(
             target_lufs=target_lufs,
             true_peak_db=true_peak_db,
             lra=lra,
+            measured=measured_stats,
+            linear=True,
         )
         cmd = [
             "ffmpeg",
@@ -337,6 +441,7 @@ def normalize_and_duck_audio(
         "true_peak_db": float(true_peak_db),
         "lra": float(lra),
         "ducking_enabled": ducking_enabled,
+        "linear_loudnorm": bool(measured_stats is not None),
         "command": cmd,
     }
 

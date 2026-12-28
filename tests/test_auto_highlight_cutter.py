@@ -58,9 +58,9 @@ SAMPLE_SRT = """1
 
 class TestAutoHighlightCutter(unittest.TestCase):
     def test_longform_mode_filtering_and_skip(self) -> None:
-        for mode in ("01", "1", "03", "09", "AUDIOBOOK", "HISTORY_LONGFORM", "AUTO_ANIME"):
+        for mode in ("01", "1", "02", "03", "09", "AUDIOBOOK", "TRIPITAKA_SERIES", "HISTORY_LONGFORM", "AUTO_ANIME"):
             self.assertTrue(ahc.is_longform_mode(mode), msg=f"Expected longform: {mode}")
-        for mode in ("02", "05", "TRIPITAKA_SERIES", "92"):
+        for mode in ("05", "07", "92"):
             self.assertFalse(ahc.is_longform_mode(mode), msg=f"Expected non-longform: {mode}")
 
         with tempfile.TemporaryDirectory() as td:
@@ -74,8 +74,8 @@ class TestAutoHighlightCutter(unittest.TestCase):
                     vid,
                     None,
                     td_p / "out",
-                    episode="EP02",
-                    mode="02",
+                    episode="EP05",
+                    mode="05",
                 )
             self.assertTrue(res["skipped"])
             self.assertIsNone(res["output_path"])
@@ -123,12 +123,12 @@ class TestAutoHighlightCutter(unittest.TestCase):
 
         mock_post.assert_called_once()
         called_url = mock_post.call_args.args[0]
-        self.assertIn("gemini-2.5-flash", called_url)
+        self.assertIn(ahc.HIGHLIGHT_GEMINI_MODEL, called_url)
         self.assertIn("AIzaFreeHighlight111", called_url)
         self.assertNotIn("NOXA", called_url)
         self.assertNotIn("AIzaPaidKey999", called_url)
 
-        self.assertEqual(hl["source"], "gemini:gemini-2.5-flash")
+        self.assertEqual(hl["source"], f"gemini:{ahc.HIGHLIGHT_GEMINI_MODEL}")
         self.assertEqual(hl["start_sec"], 35.0)
         self.assertEqual(hl["end_sec"], 80.0)
         self.assertGreaterEqual(hl["duration_sec"], 35.0)

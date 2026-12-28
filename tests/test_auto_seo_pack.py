@@ -126,7 +126,7 @@ class TestAutoSeoPack(unittest.TestCase):
             self.assertFalse(res["used_fallback"])
             mock_post.assert_called_once()
             called_url = mock_post.call_args.args[0]
-            self.assertIn("gemini-2.5-flash", called_url)
+            self.assertIn(seo.SEO_GEMINI_MODEL, called_url)
             self.assertIn("AIzaFreeTestKey111111", called_url)
             self.assertNotIn("NOXA", called_url)
             self.assertNotIn("AIzaPaidImgKey999999", called_url)
@@ -137,7 +137,7 @@ class TestAutoSeoPack(unittest.TestCase):
             self.assertTrue(cap_path.is_file())
 
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            self.assertEqual(meta["source"], "gemini:gemini-2.5-flash")
+            self.assertEqual(meta["source"], f"gemini:{seo.SEO_GEMINI_MODEL}")
             self.assertEqual(len(meta["youtube"]["titles"]), 3)
             for t in meta["youtube"]["titles"]:
                 self.assertLessEqual(len(t), 65)

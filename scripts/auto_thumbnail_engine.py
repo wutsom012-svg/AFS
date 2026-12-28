@@ -45,7 +45,7 @@ except Exception:  # pragma: no cover - optional fallback
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_COVERS_DIR = REPO_ROOT / "assets" / "covers"
-LONGFORM_COVER_MODES = frozenset({"01", "03", "09", "92"})
+LONGFORM_COVER_MODES = frozenset({"01", "02", "03", "09", "92"})
 DEFAULT_LANDSCAPE_SIZE: Tuple[int, int] = (1280, 720)
 DEFAULT_PORTRAIT_SIZE: Tuple[int, int] = (1080, 1920)
 DEFAULT_INTRO_DURATION = 2.0
@@ -85,6 +85,7 @@ MODE_ALIASES: Dict[str, str] = {
 
 _MODE_VISUAL_MOODS: Dict[str, str] = {
     "01": "warm candlelit ancient Indian forest monastery atmosphere, serene wisdom ambiance",
+    "02": "serene ancient Indian forest monastery at twilight, sacred Bodhi tree and glowing earthen oil lamps beside tranquil lotus pond, warm amber and dusty indigo atmosphere",
     "03": "epic historical documentary cinema atmosphere, golden-hour rim lighting, richly layered architecture",
     "09": "Solo Leveling manhwa anime film still, crisp cel shading, mysterious dramatic rim lighting",
     "92": "epic theatrical documentary compilation scene, deep moody lighting rays, layered depth",
@@ -215,6 +216,9 @@ def build_paid_cover_prompt(
     if clean_hint:
         parts.append(clean_hint)
     clean_title = sanitize_positive_flux_prompt(title)
+    clean_title = re.sub(r"\([^)]*\)", " ", clean_title)
+    clean_title = re.sub(r"\b(?:EP\.?\s*\d+|TIPITAKA[-_A-Z0-9.]+|HIST[-_A-Z0-9]+|BOOK[-_A-Z0-9]+|(?:UD|MN|DN|SN|AN|ITI)\s*\d+(?:\.\d+)?(?:-P\d+)?)\b", " ", clean_title, flags=re.IGNORECASE)
+    clean_title = re.sub(r"\s+", " ", clean_title).strip(" ,.-—–|:")
     if clean_title and clean_title.lower() not in clean_hint.lower():
         parts.append(f"inspired by theme: {clean_title}")
     elif not clean_hint:
@@ -592,11 +596,79 @@ def extract_sharpest_frame(
     return None
 
 
+_RAW_IMAGE_EXTS: Tuple[str, ...] = (".jpg", ".jpeg", ".png", ".webp")
+_EXCLUDED_RAW_IMAGE_TOKENS: Tuple[str, ...] = (
+    "_subs",
+    "sub_",
+    "_vignette",
+    "_thumb",
+    "logo",
+    "contact_sheet",
+    "intro_overlay",
+    "outro_card",
+    "_prep_",
+)
+
+
+def _is_clean_raw_image_path(path_obj: Path) -> bool:
+    if not path_obj.is_file() or path_obj.suffix.lower() not in _RAW_IMAGE_EXTS:
+        return False
+    try:
+        if path_obj.stat().st_size <= 0:
+            return False
+    except OSError:
+        return False
+    name_low = path_obj.name.lower()
+    parts_low = {p.lower() for p in path_obj.parts}
+    if "_subs" in parts_low:
+        return False
+    return not any(tok in name_low for tok in _EXCLUDED_RAW_IMAGE_TOKENS)
+
+
+def select_sharpest_raw_image(
+    image_paths: Sequence[Union[str, Path]],
+    out_path: Optional[Union[str, Path]] = None,
+    size: Optional[Tuple[int, int]] = None,
+) -> Optional[Path]:
+    """Select the sharpest clean raw scene image (ignoring subtitle/overlay/thumb files)."""
+    best_path: Optional[Path] = None
+    best_score = -1.0
+    for raw_p in image_paths or ():
+        if raw_p is None or not str(raw_p).strip():
+            continue
+        cand = Path(raw_p)
+        if not _is_clean_raw_image_path(cand):
+            continue
+        try:
+            score = compute_sharpness_score(cand)
+        except Exception:
+            continue
+        if score > best_score:
+            best_score = score
+            best_path = cand
+
+    if best_path is None:
+        return None
+    if out_path is not None and size is not None:
+        p_out = Path(out_path)
+        p_out.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(best_path) as im:
+            rgb = fit_cover_image(im.convert("RGB"), size[0], size[1], head_safe_landscape=True, mode="RGB")
+            if p_out.suffix.lower() in (".jpg", ".jpeg"):
+                rgb.save(p_out, format="JPEG", quality=92, optimize=True)
+            else:
+                rgb.save(p_out, format="PNG")
+        return p_out if p_out.is_file() else best_path
+    return best_path
+
+
 def resolve_cover_image(
     mode: str,
     episode: str,
     *,
     video_path: Optional[Union[str, Path]] = None,
+    raw_scene_images: Optional[Sequence[Union[str, Path]]] = None,
+    has_burned_subtitles: bool = False,
     title: str = "",
     scene_hint: str = "",
     covers_dir: Optional[Union[str, Path]] = None,
@@ -604,7 +676,7 @@ def resolve_cover_image(
     size: Tuple[int, int] = DEFAULT_LANDSCAPE_SIZE,
     paid_api_key: Optional[str] = None,
 ) -> Tuple[Optional[Path], str]:
-    """Resolve cover background following priority: custom -> paid API (longform) -> video frame -> default/gradient."""
+    """Resolve cover background: custom -> paid 16:9 API (longform) -> raw scene image -> clean video frame -> default/gradient."""
     mode_code = normalize_mode_code(mode)
 
     # (1) Custom cover in assets/covers/<mode>/<episode>.png/.jpg/.jpeg
@@ -616,22 +688,30 @@ def resolve_cover_image(
     out_base.mkdir(parents=True, exist_ok=True)
     safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(episode or "episode")).strip("_") or "episode"
 
-    # (2) Paid 16:9 generation for longform modes (01, 03, 09, 92) when GEMINI_IMAGE_PAID_KEY (or PAID_IMAGE_API_KEY) is set
+    # (2) Paid 16:9 generation for longform modes (01, 02, 03, 09, 92) when GEMINI_IMAGE_PAID_KEY (or PAID_IMAGE_API_KEY) is set
+    is_landscape = int(size[0]) >= int(size[1])
     eff_key = _resolve_paid_image_api_key(paid_api_key)
-    if mode_code in LONGFORM_COVER_MODES and eff_key:
+    if mode_code in LONGFORM_COVER_MODES and is_landscape and eff_key:
         prompt = build_paid_cover_prompt(mode_code, episode, title=title, scene_hint=scene_hint)
         paid_path = out_base / f"{safe_ep}_paid_bg.jpg"
         if generate_paid_cover_image(prompt, paid_path, api_key=eff_key, size=size):
             return paid_path, "paid_api"
 
-    # (3) Sharpest frame from video via FFmpeg / OpenCV
-    if video_path is not None and Path(video_path).is_file():
+    # (3) Clean raw scene image (pre-subtitle burn-in)
+    if raw_scene_images:
+        raw_out = out_base / f"{safe_ep}_raw_bg.jpg"
+        picked = select_sharpest_raw_image(raw_scene_images, out_path=raw_out, size=size)
+        if picked is not None:
+            return picked, "raw_scene_image"
+
+    # (4) Sharpest frame from video ONLY when subtitles are not burned into video_path
+    if not has_burned_subtitles and video_path is not None and Path(video_path).is_file():
         frame_path = out_base / f"{safe_ep}_frame_bg.jpg"
         extracted = extract_sharpest_frame(video_path, frame_path, size=size)
         if extracted is not None:
             return extracted, "video_frame"
 
-    # (4) Graceful fallback: channel default_cover or gradient canvas
+    # (5) Graceful fallback: channel default_cover or gradient canvas
     default_cover = _find_default_cover(mode_code, covers_dir=covers_dir)
     if default_cover is not None:
         return default_cover, "default_cover"
@@ -690,23 +770,156 @@ def _load_font(
     return ImageFont.load_default()
 
 
-def compact_thai_headline(text: str, max_words: int = 5) -> str:
-    """Clean punctuation and shorten a headline to a punchy 3-5 word Thai thumbnail title."""
-    cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+_GENERIC_SERIES_PREFIXES = (
+    "พระไตรปิฎก",
+    "สารคดีประวัติศาสตร์",
+    "หนังสือเสียงธรรมะ",
+    "หนังสือเสียง",
+)
+
+_MODE_FALLBACK_HEADLINES: Dict[str, str] = {
+    "01": "ข้อคิดธรรมะ ลูกถาม แม่ตอบ",
+    "02": "พุทธพจน์ แห่ง ปัญญา พระไตรปิฎก",
+    "03": "เจาะลึก ประวัติศาสตร์ โลกและไทย",
+    "09": "ตำนาน ลึกลับ ตอนใหม่",
+}
+
+_TRAILING_THAI_CONNECTORS = frozenset(
+    {"ที่", "ของ", "และ", "กับ", "ใน", "จาก", "เพื่อ", "โดย", "แห่ง", "ซึ่ง"}
+)
+
+_LATIN_OR_PALI_RE = re.compile(r"[A-Za-z\u0100-\u024F\u1E00-\u1EFF]")
+_THAI_CHAR_RE = re.compile(r"[\u0E00-\u0E7F]")
+_THAI_COMBINING_RE = re.compile(r"[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]")
+
+
+def _extract_thai_only_phrase(raw: str) -> str:
+    cleaned = re.sub(r"\s+", " ", str(raw or "")).strip()
     if not cleaned:
         return ""
     cleaned = re.sub(r"[?？]{2,}", "?", cleaned)
     cleaned = re.sub(r"[!！]{2,}", "!", cleaned)
-    stripped = re.sub(r"^EP\.?\s*\d+\s*[:\-–—|]\s*", "", cleaned, flags=re.IGNORECASE).strip()
-    if stripped:
-        cleaned = stripped
+    cleaned = re.sub(r"^EP\.?\s*\d+\s*[:\-–—|]\s*", "", cleaned, flags=re.IGNORECASE).strip()
+
+    # Strip parenthetical/bracketed episode or English/Pali tags
+    cleaned = re.sub(r"\([^)]*[A-Za-z\u0100-\u024F\u1E00-\u1EFF][^)]*\)", " ", cleaned)
+    cleaned = re.sub(r"\[[^\]]*\]", " ", cleaned)
+    cleaned = re.sub(r"\(\s*ตอนที่\s*\d+(?:/\d+)?\s*\)", " ", cleaned)
+    cleaned = re.sub(r"\(\s*\d+(?:st|nd|rd|th)?\s*\)", " ", cleaned, flags=re.IGNORECASE)
+
+    # Prefer the subtitle right side of `—` / `–` / `|` when the left side is a generic series prefix
+    if re.search(r"[—–|]", cleaned):
+        parts = [p.strip() for p in re.split(r"[—–|]", cleaned) if p.strip()]
+        if len(parts) >= 2:
+            left_th = _THAI_CHAR_RE.findall(parts[0])
+            right_raw = " ".join(parts[1:])
+            right_no_en = re.sub(r"[A-Za-z\u0100-\u024F\u1E00-\u1EFF0-9()]+", " ", right_raw).strip()
+            right_th = _THAI_CHAR_RE.findall(right_no_en)
+            if (
+                any(parts[0].startswith(gp) for gp in _GENERIC_SERIES_PREFIXES)
+                and (len(right_no_en.split()) >= 2 or len(right_th) >= 8)
+                and len(left_th) > 0
+            ):
+                cleaned = right_raw
+
+    # Strip episode/sutta codes and Latin/Pali tokens
+    cleaned = re.sub(
+        r"\b(?:TIPITAKA|HIST|BOOK|ENAB)[-_A-Za-z0-9.]+\b|\bEP\.?\s*\d+\b|\b(?:UD|MN|DN|SN|AN|ITI)\s*\d+(?:\.\d+)?(?:-P\d+)?\b",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"[—–|:;/()]+", " ", cleaned)
+    raw_tokens = [t.strip(" ,.-_'\"") for t in cleaned.split(" ") if t.strip(" ,.-_'\"")]
+    thai_tokens: List[str] = []
+    for tok in raw_tokens:
+        if _LATIN_OR_PALI_RE.search(tok):
+            continue
+        if re.fullmatch(r"\d+(?:st|nd|rd|th)", tok, flags=re.IGNORECASE):
+            continue
+        if not _THAI_CHAR_RE.search(tok) and not re.fullmatch(r"\d+", tok):
+            continue
+        thai_tokens.append(tok)
+
+    # Remove bare lone episode digits orphaned at start/end (keep numbers after 'ที่', e.g. 'โพธิสูตรที่ 1')
+    while thai_tokens and re.fullmatch(r"\d+", thai_tokens[0]):
+        thai_tokens.pop(0)
+    while thai_tokens and re.fullmatch(r"\d+", thai_tokens[-1]):
+        if len(thai_tokens) >= 2 and thai_tokens[-2].endswith("ที่"):
+            break
+        thai_tokens.pop()
+
+    return re.sub(r"\s+", " ", " ".join(thai_tokens)).strip(" ,.-—–|:")
+
+
+def _is_generic_only_phrase(phrase: str) -> bool:
+    p = phrase.strip()
+    if not p:
+        return True
+    return p in _GENERIC_SERIES_PREFIXES
+
+
+def _trim_spaceless_thai(text: str, max_chars: int = 32) -> str:
+    s = text.strip()
+    if len(s) <= max_chars:
+        return s
+    try:
+        from pythainlp.tokenize import word_tokenize  # type: ignore[import-not-found]
+
+        words = [w for w in word_tokenize(s, keep_whitespace=False) if w.strip()]
+        picked: List[str] = []
+        total = 0
+        for w in words:
+            if picked and total + len(w) > max_chars:
+                break
+            picked.append(w)
+            total += len(w)
+        while len(picked) >= 3 and picked[-1] in _TRAILING_THAI_CONNECTORS:
+            picked.pop()
+        if picked:
+            return "".join(picked).strip()
+    except Exception:
+        pass
+    cut = max_chars
+    while cut > 1 and _THAI_COMBINING_RE.match(s[cut]):
+        cut -= 1
+    return s[:cut].rstrip()
+
+
+def compact_thai_headline(
+    text: str,
+    max_words: int = 5,
+    *,
+    mode: str = "",
+    fallback_text: str = "",
+) -> str:
+    """Clean punctuation, remove episode/English codes, and shorten to a punchy 3-5 word Thai-only thumbnail title."""
+    raw_in = str(text or "").strip()
+    raw_fb = str(fallback_text or "").strip()
+    if not raw_in and not raw_fb:
+        return ""
+
+    cleaned = _extract_thai_only_phrase(raw_in)
+    if _is_generic_only_phrase(cleaned) or len(_THAI_CHAR_RE.findall(cleaned)) < 4:
+        fb_clean = _extract_thai_only_phrase(raw_fb)
+        if not _is_generic_only_phrase(fb_clean) and len(_THAI_CHAR_RE.findall(fb_clean)) >= 6:
+            cleaned = fb_clean
+        else:
+            mode_code = normalize_mode_code(mode)
+            cleaned = _MODE_FALLBACK_HEADLINES.get(mode_code, "ธรรมะ นำทาง ชีวิต")
+
     cap = max(1, int(max_words))
     tokens = cleaned.split(" ")
     if len(tokens) > cap:
-        cleaned = " ".join(tokens[:cap])
-    elif len(tokens) == 1 and len(cleaned) > 36:
-        cleaned = cleaned[:36].rstrip()
-    return cleaned.strip()
+        tokens = tokens[:cap]
+        while len(tokens) >= 3 and tokens[-1] in _TRAILING_THAI_CONNECTORS:
+            tokens.pop()
+        cleaned = " ".join(tokens)
+    elif len(tokens) == 1 and len(cleaned) > 32:
+        cleaned = _trim_spaceless_thai(cleaned, max_chars=32)
+
+    cleaned = re.sub(r"[A-Za-z]+", "", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip(" ,.-—–|:")
 
 
 def format_episode_label(episode: str, title: str = "") -> str:
@@ -994,30 +1207,50 @@ def create_episode_thumbnail(
     output_dir: Union[str, Path],
     *,
     video_path: Optional[Union[str, Path]] = None,
+    raw_scene_images: Optional[Sequence[Union[str, Path]]] = None,
+    has_burned_subtitles: bool = False,
+    fallback_headline: str = "",
+    pre_resolved_cover: Optional[Tuple[Optional[Union[str, Path]], str]] = None,
     scene_hint: str = "",
     covers_dir: Optional[Union[str, Path]] = None,
     aspect_ratio: str = "16:9",
     font_path: Optional[Union[str, Path]] = None,
     paid_api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Resolve background cover, composite Thai headline + logo, and save `<episode>_thumb.jpg`."""
+    """Resolve background cover, composite Thai-only headline + logo, and save `<episode>_thumb.jpg`."""
     mode_code = normalize_mode_code(mode)
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     size = DEFAULT_PORTRAIT_SIZE if str(aspect_ratio).strip() == "9:16" else DEFAULT_LANDSCAPE_SIZE
-    short_headline = compact_thai_headline(headline, max_words=5)
-
-    cover_path, cover_source = resolve_cover_image(
-        mode_code,
-        episode,
-        video_path=video_path,
-        title=headline,
-        scene_hint=scene_hint,
-        covers_dir=covers_dir,
-        work_dir=out_dir,
-        size=size,
-        paid_api_key=paid_api_key,
+    short_headline = compact_thai_headline(
+        headline,
+        max_words=5,
+        mode=mode_code,
+        fallback_text=fallback_headline,
     )
+
+    cover_path: Optional[Path] = None
+    cover_source = ""
+    if pre_resolved_cover is not None:
+        cand_p, cand_src = pre_resolved_cover
+        if cand_p is not None and Path(cand_p).is_file():
+            cover_path = Path(cand_p)
+            cover_source = str(cand_src or "custom_cover")
+
+    if cover_path is None:
+        cover_path, cover_source = resolve_cover_image(
+            mode_code,
+            episode,
+            video_path=video_path,
+            raw_scene_images=raw_scene_images,
+            has_burned_subtitles=has_burned_subtitles,
+            title=short_headline or headline,
+            scene_hint=scene_hint,
+            covers_dir=covers_dir,
+            work_dir=out_dir,
+            size=size,
+            paid_api_key=paid_api_key,
+        )
     logo_path = find_channel_logo(mode_code, covers_dir=covers_dir)
     safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(episode or "episode")).strip("_") or "episode"
     thumb_path = out_dir / f"{safe_ep}_thumb.jpg"

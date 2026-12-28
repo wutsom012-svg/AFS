@@ -8,7 +8,7 @@ Wires together (without breaking existing pipelines if keys or cover assets are 
   3. QC Gate: ``qc_gate.run_qc_gate``
   4. Thumbnail: ``auto_thumbnail_engine.create_episode_thumbnail`` -> ``<ep>_thumb.jpg``
   5. 3-Platform SEO Pack: ``auto_seo_pack.generate_seo_pack`` -> ``<ep>_caption.txt`` + ``<ep>_meta.json``
-  6. 9:16 Highlight Short (ONLY longform modes 03, 09): ``auto_highlight_cutter.cut_highlight_short`` -> ``<ep>_SHORT.mp4``
+  6. 9:16 Highlight Short (longform modes 01, 02, 03, 09): ``auto_highlight_cutter.cut_highlight_short`` -> ``<ep>_SHORT.mp4``
   7. Companion delivery helpers for Google Drive & Telegram.
 """
 from __future__ import annotations
@@ -41,7 +41,7 @@ import shared_media_core  # noqa: E402
 DEFAULT_DELIVERY_DIR = REPO_ROOT / "_delivery_out"
 BUNDLE_FILENAME = "_delivery_bundle.json"
 DEFAULT_ENABLED_MODES = frozenset({"01", "02", "03", "05", "07", "08", "09", "92"})
-HIGHLIGHT_LONGFORM_MODES = frozenset({"01", "03", "09"})
+HIGHLIGHT_LONGFORM_MODES = frozenset({"01", "02", "03", "09"})
 SHORTFORM_WATERMARK_MODES = frozenset({"05", "07", "08"})
 PAID_IMAGE_ENV_VAR = "GEMINI_IMAGE_PAID_KEY"
 PAID_IMAGE_FALLBACK_ENV_VAR = "PAID_IMAGE_API_KEY"
@@ -133,12 +133,12 @@ def _mix_bgm_onto_card(
     duration_sec: float,
     out_mp4: Path,
     *,
-    bgm_volume: float = 0.22,
+    bgm_volume: float = 0.10,
     sample_rate: int = 44100,
 ) -> Path:
     """Lay a gentle real BGM bed onto an intro/outro card (Zero-Drone compliant)."""
     dur = max(0.5, float(duration_sec))
-    fade_d = min(0.4, dur * 0.3)
+    fade_d = min(0.6, dur * 0.3)
     fade_out_st = max(0.0, dur - fade_d)
     af = (
         f"aformat=sample_fmts=fltp:sample_rates={int(sample_rate)}:channel_layouts=stereo,"
@@ -180,6 +180,57 @@ def _mix_bgm_onto_card(
     return out_mp4
 
 
+def _discover_clean_raw_scene_images(
+    raw_scene_images: Optional[Sequence[Union[str, Path]]],
+    video_path: Optional[Path] = None,
+    srt_path: Optional[Path] = None,
+    ep_dir_name: str = "",
+) -> List[Path]:
+    """Collect valid clean raw scene image paths without subtitle/overlay/thumbnail artifacts."""
+    found: List[Path] = []
+    seen = set()
+
+    def _try_add(cand_p: Path) -> None:
+        try:
+            key = str(cand_p.resolve())
+        except Exception:
+            key = str(cand_p)
+        if key in seen:
+            return
+        if auto_thumbnail_engine._is_clean_raw_image_path(cand_p):
+            seen.add(key)
+            found.append(cand_p)
+
+    for raw_p in raw_scene_images or ():
+        if raw_p is None or not str(raw_p).strip():
+            continue
+        _try_add(Path(raw_p))
+
+    if found:
+        return found
+
+    search_dirs: List[Path] = []
+    if srt_path is not None:
+        srt_parent = Path(srt_path).parent
+        for sub in ("shots", "images", "scenes"):
+            search_dirs.append(srt_parent / sub)
+    if video_path is not None:
+        v_parent = Path(video_path).parent
+        for sub in ("shots", "images", "scenes"):
+            search_dirs.append(v_parent / sub)
+    if ep_dir_name:
+        search_dirs.append(REPO_ROOT / "episodes" / ep_dir_name / "images")
+
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for p in sorted(d.iterdir()):
+            _try_add(p)
+        if found:
+            break
+    return found
+
+
 def apply_branding_to_video(
     video_path: Union[str, Path],
     *,
@@ -192,6 +243,9 @@ def apply_branding_to_video(
     covers_dir: Optional[Union[str, Path]] = None,
     bgm_path: Optional[Union[str, Path]] = None,
     paid_api_key: Optional[str] = None,
+    raw_scene_images: Optional[Sequence[Union[str, Path]]] = None,
+    has_burned_subtitles: bool = True,
+    cover_cache_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Attach Intro/Outro cards (16:9) or overlay corner watermark (9:16) safely."""
     v_path = Path(video_path)
@@ -226,7 +280,9 @@ def apply_branding_to_video(
 
         eff_paid_key = resolve_paid_image_api_key(paid_api_key)
         cover_kwargs: Dict[str, Any] = {
-            "video_path": v_path,
+            "video_path": None if has_burned_subtitles else v_path,
+            "raw_scene_images": raw_scene_images,
+            "has_burned_subtitles": has_burned_subtitles,
             "title": title or episode_id,
             "covers_dir": covers_dir,
             "work_dir": w_dir,
@@ -239,6 +295,12 @@ def apply_branding_to_video(
             episode_id,
             **cover_kwargs,
         )
+        cached_cover_str = ""
+        if cover_path is not None and Path(cover_path).is_file() and cover_cache_path is not None and cover_source == "paid_api":
+            cc_p = Path(cover_cache_path)
+            cc_p.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(cover_path, cc_p)
+            cached_cover_str = str(cc_p)
         logo_path = auto_thumbnail_engine.find_channel_logo(mc, covers_dir=covers_dir)
 
         # QC silence safeguard: real BGM allows full 4.0s outro; silence-only outro is capped at 2.5s (<= 3.0s).
@@ -249,6 +311,7 @@ def apply_branding_to_video(
         )
         intro_dur = float(auto_thumbnail_engine.DEFAULT_INTRO_DURATION)
         outro_dur = float(auto_thumbnail_engine.DEFAULT_OUTRO_DURATION) if bgm_file is not None else 2.5
+        card_bgm_vol = 0.08 if mc == "02" else (0.12 if _bgm_category_for_mode(mc) == "dharma" else 0.18)
 
         intro_raw = auto_thumbnail_engine.build_intro_card(
             cover_path,
@@ -276,8 +339,8 @@ def apply_branding_to_video(
         intro_mp4 = intro_raw
         outro_mp4 = outro_raw
         if bgm_file is not None:
-            intro_mp4 = _mix_bgm_onto_card(intro_raw, bgm_file, intro_dur, w_dir / "intro_bgm.mp4")
-            outro_mp4 = _mix_bgm_onto_card(outro_raw, bgm_file, outro_dur, w_dir / "outro_bgm.mp4")
+            intro_mp4 = _mix_bgm_onto_card(intro_raw, bgm_file, intro_dur, w_dir / "intro_bgm.mp4", bgm_volume=card_bgm_vol)
+            outro_mp4 = _mix_bgm_onto_card(outro_raw, bgm_file, outro_dur, w_dir / "outro_bgm.mp4", bgm_volume=card_bgm_vol)
 
         branded_tmp = w_dir / f"{v_path.stem}_branded.mp4"
         fc = (
@@ -333,6 +396,7 @@ def apply_branding_to_video(
                 "branding_type": "intro_outro",
                 "applied": True,
                 "cover_source": cover_source,
+                "cover_path": cached_cover_str,
                 "bgm_used": bgm_file is not None,
                 "intro_duration": intro_dur,
                 "outro_duration": outro_dur,
@@ -378,8 +442,10 @@ def run_delivery_production_suite(
     covers_dir: Optional[Union[str, Path]] = None,
     skip_branding: bool = False,
     paid_api_key: Optional[str] = None,
+    raw_scene_images: Optional[Sequence[Union[str, Path]]] = None,
+    has_burned_subtitles: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Run branding, -14 LUFS mastering, QC gate, thumbnail, SEO pack, and optional 9:16 highlight Short."""
+    """Run branding, -14 LUFS mastering, QC gate, SEO pack, clean thumbnail, and optional 9:16 highlight Short."""
     v_path = Path(video_path)
     mc = segment_cache.normalize_mode_code(mode)
     if not is_production_suite_enabled(mc):
@@ -403,6 +469,14 @@ def run_delivery_production_suite(
     eff_srt = Path(srt_path) if (srt_path is not None and str(srt_path).strip()) else None
     eff_script = Path(script_path) if (script_path is not None and str(script_path).strip()) else None
     eff_paid_key = resolve_paid_image_api_key(paid_api_key)
+    eff_burned_subs = (
+        bool(has_burned_subtitles)
+        if has_burned_subtitles is not None
+        else bool((eff_srt is not None and eff_srt.is_file()) or mc in {"01", "02", "03", "05", "07", "09"})
+    )
+    clean_scene_imgs = _discover_clean_raw_scene_images(raw_scene_images, v_path, eff_srt)
+    safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(episode_id or "episode")).strip("_") or "episode"
+    cover_cache_p = out_dir / f"{safe_ep}_cover_bg.jpg"
     errors: List[str] = []
     branding_info: Dict[str, Any] = {"branding_type": "skipped", "applied": False}
 
@@ -417,6 +491,9 @@ def run_delivery_production_suite(
                 "srt_path": eff_srt,
                 "covers_dir": covers_dir,
                 "bgm_path": bgm_path,
+                "raw_scene_images": clean_scene_imgs,
+                "has_burned_subtitles": eff_burned_subs,
+                "cover_cache_path": cover_cache_p,
             }
             if eff_paid_key or paid_api_key is not None:
                 brand_kwargs["paid_api_key"] = eff_paid_key
@@ -430,7 +507,7 @@ def run_delivery_production_suite(
             errors.append(msg)
             print(f"⚠️ [ProdSuite] {msg}", flush=True)
 
-    # 2) Audio Mastering (-14 LUFS; avoid double-mixing BGM when already_has_bgm=True)
+    # 2) Audio Mastering (-14 LUFS; avoid double-mixing BGM when already_has_bgm=True and use 2-pass linear loudnorm)
     master_info: Dict[str, Any] = {}
     if _env_flag("ENABLE_AUDIO_MASTERING", True):
         try:
@@ -440,13 +517,16 @@ def run_delivery_production_suite(
                 bgm_path=None if already_has_bgm else bgm_path,
                 bgm_category=_bgm_category_for_mode(mc),
                 auto_pick_bgm=(not already_has_bgm),
+                bgm_volume=audio_mastering.get_default_bgm_volume(mc),
+                two_pass_linear=bool(already_has_bgm),
             )
             master_info = {
                 "target_lufs": master_res.get("target_lufs"),
                 "bgm_used": master_res.get("bgm_used"),
+                "linear_loudnorm": master_res.get("linear_loudnorm"),
             }
             print(
-                f"🔊 [ProdSuite Master] -14 LUFS done (bgm_used={master_res.get('bgm_used')})",
+                f"🔊 [ProdSuite Master] -14 LUFS done (bgm_used={master_res.get('bgm_used')}, linear={master_res.get('linear_loudnorm')})",
                 flush=True,
             )
         except Exception as ex:
@@ -479,14 +559,53 @@ def run_delivery_production_suite(
     if qc_passed is False and _env_flag("STRICT_QC_GATE", False):
         raise RuntimeError(f"STRICT_QC_GATE blocked delivery for {episode_id}: {'; '.join(qc_issues)[:200]}")
 
-    # 4) Auto Thumbnail (<episode>_thumb.jpg)
+    # 4) Auto SEO Pack (<episode>_caption.txt + <episode>_meta.json) — runs before thumbnail so Thai SEO titles can feed English-titled episodes
+    caption_path = ""
+    meta_json_path = ""
+    seo_headline_hint = ""
+    try:
+        seo_res = auto_seo_pack.generate_seo_pack(
+            episode_id,
+            eff_title,
+            out_dir,
+            script_path=eff_script if (eff_script and eff_script.is_file()) else None,
+            srt_path=eff_srt if (eff_srt and eff_srt.is_file()) else None,
+            mode=mc,
+            reference=reference,
+        )
+        cp = Path(seo_res["caption_path"])
+        mp = Path(seo_res["meta_path"])
+        if cp.is_file():
+            caption_path = str(cp)
+        if mp.is_file():
+            meta_json_path = str(mp)
+        if not seo_res.get("used_fallback"):
+            yt_titles = ((seo_res.get("meta") or {}).get("youtube") or {}).get("titles") or []
+            if yt_titles:
+                seo_headline_hint = str(yt_titles[0] or "").strip()
+        print(f"📝 [ProdSuite SEO] {cp.name} (fallback={seo_res.get('used_fallback')})", flush=True)
+    except Exception as ex:
+        msg = f"seo_pack: {type(ex).__name__}: {str(ex)[:140]}"
+        errors.append(msg)
+        print(f"⚠️ [ProdSuite] {msg}", flush=True)
+
+    # 5) Auto Thumbnail (<episode>_thumb.jpg) — never pulls frames from subtitle-burned MP4
     thumb_path = ""
     try:
         thumb_kwargs: Dict[str, Any] = {
-            "video_path": v_path if v_path.is_file() else None,
+            "video_path": None if eff_burned_subs else (v_path if v_path.is_file() else None),
+            "raw_scene_images": clean_scene_imgs,
+            "has_burned_subtitles": eff_burned_subs,
+            "fallback_headline": seo_headline_hint,
             "covers_dir": covers_dir,
             "aspect_ratio": aspect_ratio,
         }
+        cached_cov_raw = str(branding_info.get("cover_path") or "").strip()
+        if cached_cov_raw and Path(cached_cov_raw).is_file():
+            thumb_kwargs["pre_resolved_cover"] = (
+                Path(cached_cov_raw),
+                str(branding_info.get("cover_source") or "paid_api"),
+            )
         if eff_paid_key or paid_api_key is not None:
             thumb_kwargs["paid_api_key"] = eff_paid_key
         th_res = auto_thumbnail_engine.create_episode_thumbnail(
@@ -505,32 +624,7 @@ def run_delivery_production_suite(
         errors.append(msg)
         print(f"⚠️ [ProdSuite] {msg}", flush=True)
 
-    # 5) Auto SEO Pack (<episode>_caption.txt + <episode>_meta.json)
-    caption_path = ""
-    meta_json_path = ""
-    try:
-        seo_res = auto_seo_pack.generate_seo_pack(
-            episode_id,
-            eff_title,
-            out_dir,
-            script_path=eff_script if (eff_script and eff_script.is_file()) else None,
-            srt_path=eff_srt if (eff_srt and eff_srt.is_file()) else None,
-            mode=mc,
-            reference=reference,
-        )
-        cp = Path(seo_res["caption_path"])
-        mp = Path(seo_res["meta_path"])
-        if cp.is_file():
-            caption_path = str(cp)
-        if mp.is_file():
-            meta_json_path = str(mp)
-        print(f"📝 [ProdSuite SEO] {cp.name} (fallback={seo_res.get('used_fallback')})", flush=True)
-    except Exception as ex:
-        msg = f"seo_pack: {type(ex).__name__}: {str(ex)[:140]}"
-        errors.append(msg)
-        print(f"⚠️ [ProdSuite] {msg}", flush=True)
-
-    # 6) 9:16 Highlight Short (ONLY longform modes 03 and 09)
+    # 6) 9:16 Highlight Short (longform modes 01, 02, 03, 09)
     short_mp4_path = ""
     _, _, probed_dur = shared_media_core.ffprobe_video_meta(v_path, {"width": 1280, "height": 720, "total_duration": 0})
     is_longform_clip = (str(aspect_ratio).strip() == "16:9") or (probed_dur >= 90.0)

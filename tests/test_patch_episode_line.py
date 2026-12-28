@@ -296,11 +296,11 @@ class TestWorkflow95AndProductionDelivery(unittest.TestCase):
                 m_qc.assert_called_once()
                 m_hl.assert_called_once()
 
-                # Mode 02 (16:9): highlight cutter SKIPPED
+                # Mode 02 (16:9): highlight cutter RUNS (dual-format output enabled)
                 m_hl.reset_mock()
                 b02 = pd.run_delivery_production_suite(mp4, mode="02", episode_id="UD1", aspect_ratio="16:9", srt_path=srt, output_dir=td_p / "o02", covers_dir=empty_covers)
-                self.assertEqual(b02["short_mp4_path"], "")
-                m_hl.assert_not_called()
+                self.assertTrue(b02["short_mp4_path"].endswith("UD1_SHORT.mp4"))
+                m_hl.assert_called_once()
 
                 # Mode 09 (16:9): highlight cutter RUNS
                 m_hl.reset_mock()
@@ -308,7 +308,7 @@ class TestWorkflow95AndProductionDelivery(unittest.TestCase):
                 self.assertTrue(b09_l["short_mp4_path"].endswith("EP09L_SHORT.mp4"))
                 m_hl.assert_called_once()
 
-            # Mode 09 (9:16 short): highlight cutter SKIPPED
+            # Mode 02 & 09 (9:16 short): highlight cutter SKIPPED
             with (
                 mock.patch.dict(os.environ, clean_env, clear=False),
                 mock.patch("production_delivery.apply_branding_to_video", return_value={"branding_type": "watermark", "applied": False}),
@@ -319,6 +319,8 @@ class TestWorkflow95AndProductionDelivery(unittest.TestCase):
                 mock.patch("production_delivery.auto_highlight_cutter.cut_highlight_short", side_effect=fake_hl) as m_hl_s,
                 mock.patch("production_delivery.shared_media_core.ffprobe_video_meta", return_value=(1080, 1920, 55)),
             ):
+                b02_s = pd.run_delivery_production_suite(mp4, mode="02", episode_id="UD1S", aspect_ratio="9:16", srt_path=srt, output_dir=td_p / "o02s", covers_dir=empty_covers)
+                self.assertEqual(b02_s["short_mp4_path"], "")
                 b09_s = pd.run_delivery_production_suite(mp4, mode="09", episode_id="EP09S", aspect_ratio="9:16", srt_path=srt, output_dir=td_p / "o09s", covers_dir=empty_covers)
                 self.assertEqual(b09_s["short_mp4_path"], "")
                 m_hl_s.assert_not_called()

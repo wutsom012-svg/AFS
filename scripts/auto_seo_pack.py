@@ -33,7 +33,14 @@ from gemini_client import (  # noqa: E402
     parse_json_lenient,
 )
 
-SEO_GEMINI_MODEL = "gemini-2.5-flash"
+SEO_GEMINI_MODEL = "gemini-3.8-flash"
+SEO_GEMINI_MODELS: Tuple[str, ...] = (
+    "gemini-3.8-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-4-helium",
+    "gemini-2.5-flash",
+    "gemini-flash-latest",
+)
 YOUTUBE_TITLE_MAX_LEN = 65
 HASHTAG_COUNT = 5
 
@@ -597,15 +604,18 @@ def generate_seo_pack(
         )
 
         def _validate_seo_json(raw_t: str) -> Tuple[bool, Any, str]:
-            obj, ok = parse_json_lenient(raw_t, expect="dict")
-            if ok and isinstance(obj, dict):
+            obj, ok = parse_json_lenient(raw_t, expect="any")
+            if ok and isinstance(obj, list) and len(obj) == 1 and isinstance(obj[0], dict):
+                obj = obj[0]
+            if ok and isinstance(obj, dict) and any(k in obj for k in ("youtube", "tiktok", "facebook")):
                 return True, obj, ""
             return False, None, "bad_json"
 
+        models_chain = tuple(dict.fromkeys([m for m in (model, *SEO_GEMINI_MODELS) if m]))
         try:
             _, call_meta = generate_content_with_rotation(
                 prompt,
-                models=(model,),
+                models=models_chain,
                 keys=pool,
                 temperature=0.5,
                 response_mime_type="application/json",
@@ -691,7 +701,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         reference=args.reference,
         model=args.model,
     )
-    status = "fallback" if res["used_fallback"] else f"gemini:{args.model}"
+    status = "fallback" if res["used_fallback"] else str(res["meta"].get("source") or f"gemini:{args.model}")
     print(f"✅ SEO Pack ({status}): {res['meta_path']} | {res['caption_path']}", flush=True)
     return 0
 

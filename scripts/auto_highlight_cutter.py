@@ -32,13 +32,23 @@ from gemini_client import (  # noqa: E402
     parse_json_lenient,
 )
 
-HIGHLIGHT_GEMINI_MODEL = "gemini-2.5-flash"
-LONGFORM_HIGHLIGHT_MODES = frozenset({"01", "03", "09"})
+HIGHLIGHT_GEMINI_MODEL = "gemini-3.8-flash"
+HIGHLIGHT_GEMINI_MODELS: Tuple[str, ...] = (
+    "gemini-3.8-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-4-helium",
+    "gemini-2.5-flash",
+    "gemini-flash-latest",
+)
+LONGFORM_HIGHLIGHT_MODES = frozenset({"01", "02", "03", "09"})
 
 MODE_ALIASES: Dict[str, str] = {
     "AUDIOBOOK": "01",
     "DUAL_MOM_SON": "01",
     "BOOK_FILE": "01",
+    "TRIPITAKA_SERIES": "02",
+    "SUTTACENTRAL": "02",
+    "SUTTACENTRAL_VERBATIM": "02",
     "HISTORY_LONGFORM": "03",
     "PROMPT_HISTORY": "03",
     "AUTO_ANIME": "09",
@@ -552,10 +562,11 @@ def select_highlight_segment(
             return False, None, "missing_timestamps"
         return True, obj, ""
 
+    models_chain = tuple(dict.fromkeys([m for m in (model, *HIGHLIGHT_GEMINI_MODELS) if m]))
     try:
         _, call_meta = generate_content_with_rotation(
             prompt,
-            models=(model,),
+            models=models_chain,
             keys=pool,
             temperature=0.3,
             response_mime_type="application/json",
