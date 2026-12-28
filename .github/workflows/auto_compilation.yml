@@ -31,6 +31,11 @@ on:
   - cron: '0 20 * * 6'
 permissions:
   contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   compile:
     if: ${{ github.event_name == 'workflow_dispatch' || (vars.MASTER_ENABLED == 'true' && vars.ENABLE_AUTO_COMPILATION == 'true') }}
@@ -104,6 +109,6 @@ jobs:
         git add episodes/compilation_history.json
         if ! git diff --cached --quiet; then
           git commit -m "chore: update compilation history"
-          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
           git push
         fi

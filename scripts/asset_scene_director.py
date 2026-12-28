@@ -393,12 +393,17 @@ def _fallback_scene_tts_mp3(text: str, out_mp3: Path, gender: str = "MALE") -> b
 
     edge_voice = "th-TH-PremwadeeNeural" if is_fem else "th-TH-NiwatNeural"
     try:
-        r = subprocess.run(
-            [sys.executable, "-m", "edge_tts", "--voice", edge_voice, "--rate=+12%", "--text", txt, "--write-media", str(out_mp3)],
-            capture_output=True, text=True, timeout=40,
+        from shared_media_core import synthesize_edge_tts_safe
+
+        return synthesize_edge_tts_safe(
+            txt,
+            out_mp3,
+            voice=edge_voice,
+            rate="+12%",
+            timeout=40,
+            min_bytes=2000,
+            run_fn=subprocess.run,
         )
-        if r.returncode == 0 and out_mp3.exists() and out_mp3.stat().st_size > 2000:
-            return True
     except Exception as ex:
         print(f"  ⚠️ [Shadian Fallback Edge TTS] {str(ex)[:90]}", flush=True)
     return False

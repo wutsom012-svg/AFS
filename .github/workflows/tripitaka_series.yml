@@ -91,6 +91,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   render-tripitaka:
     if: ${{ github.event_name == 'workflow_dispatch' || (vars.MASTER_ENABLED == 'true' && vars.ENABLE_TRIPITAKA_UD == 'true') }}
@@ -103,6 +107,7 @@ jobs:
       CUSTOM_PROMPT: ${{ inputs.custom_prompt }}
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
+      PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
       CF_ACCOUNTS: ${{ secrets.CF_ACCOUNTS }}
       CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
@@ -205,7 +210,7 @@ jobs:
           curl -sL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o ~/.local/share/fonts/Kanit-Bold.ttf || true
           curl -sL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-SemiBold.ttf" -o ~/.local/share/fonts/Kanit-SemiBold.ttf || true
           fc-cache -f >/dev/null 2>&1 || true
-          pip install -q pyyaml requests pillow numpy edge-tts google-genai pythainlp pypdf
+          pip install -q pyyaml requests pillow numpy edge-tts gTTS google-genai pythainlp pypdf
 
       - name: Install HyperFrames & Playwright Chromium
         if: env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'
@@ -257,7 +262,7 @@ jobs:
             git add episodes/tipitaka_84000_cursor.json episodes/tripitaka_library/
             [ -f episodes/tripitaka_book_cursor.json ] && git add episodes/tripitaka_book_cursor.json || true
             git commit -m "chore(tripitaka): advance SuttaCentral cursor & cache sutta [skip ci]"
-            git pull --rebase origin main || true
+            git pull --rebase --autostash origin main || true
             git push origin main || true
           fi
       - name: Backup Long MP4 Artifact (7d)

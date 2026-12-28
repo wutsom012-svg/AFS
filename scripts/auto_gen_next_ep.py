@@ -558,7 +558,25 @@ def main():
     assert keys, "❌ Missing GEMINI_API_KEYS secret"
 
     print("📡 Fetching data from Google Sheets...", flush=True)
-    data = requests.get(f"{GAS_URL}?action=video_series", timeout=40).json()
+    _gas_headers = {"User-Agent": "AnimeStudioFactory/14.1"}
+    _retry_codes = {408, 429, 500, 502, 503, 504}
+    data = None
+    for _att in range(3):
+        try:
+            _rg = requests.get(f"{GAS_URL}?action=video_series", headers=_gas_headers, timeout=40)
+            if _rg.status_code in _retry_codes and _att < 2:
+                time.sleep(1.5 * (2 ** _att))
+                continue
+            _rg.raise_for_status()
+            data = _rg.json()
+            break
+        except Exception:
+            if _att < 2:
+                time.sleep(1.5 * (2 ** _att))
+                continue
+            raise
+    if not isinstance(data, dict):
+        raise RuntimeError("Invalid GAS video_series payload")
     recaps = data.get("recaps", [])
     episodes = data.get("episodes", [])
     chars = data.get("characters", [])
@@ -810,7 +828,21 @@ def main():
 
     print(f"💾 Saving {ep_label} ({result_json.get('episode_title')}) to Google Sheets...", flush=True)
     save_payload = {"action": "save_video_ep", "ai_response": json.dumps(result_json, ensure_ascii=False)}
-    r_save = requests.post(GAS_URL, data=json.dumps(save_payload), headers={"Content-Type": "text/plain;charset=utf-8"}, timeout=45)
+    _save_headers = {"Content-Type": "text/plain;charset=utf-8", "User-Agent": "AnimeStudioFactory/14.1"}
+    r_save = None
+    for _att in range(3):
+        try:
+            r_save = requests.post(GAS_URL, data=json.dumps(save_payload), headers=_save_headers, timeout=45)
+            if r_save.status_code in _retry_codes and _att < 2:
+                time.sleep(1.5 * (2 ** _att))
+                continue
+            r_save.raise_for_status()
+            break
+        except Exception:
+            if _att < 2:
+                time.sleep(1.5 * (2 ** _att))
+                continue
+            raise
     print(f"✅ Saved to Google Sheets (HTTP {r_save.status_code})!", flush=True)
 
     time.sleep(4)

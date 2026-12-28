@@ -901,9 +901,14 @@ def _synthesize_audiobook_segments(
         else:
             edge_hits += 1
             edge_mp3 = audio_dir / f"_edge_{idx:03d}.mp3"
-            subprocess.run(
-                [sys.executable, "-m", "edge_tts", "--voice", edge_voice, f"--rate={edge_rate}", "--pitch=-2Hz", "--text", tts_txt, "--write-media", str(edge_mp3)],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90,
+            _smc.synthesize_edge_tts_safe(
+                tts_txt,
+                edge_mp3,
+                voice=edge_voice,
+                rate=edge_rate,
+                pitch="-2Hz",
+                timeout=90,
+                run_fn=subprocess.run,
             )
             af_e = _smc.build_thai_tts_audio_filter(trim_silence=False, speed=1.0, pad_tail=pad_tail)
             _smc.postprocess_tts_to_wav(edge_mp3, out_wav, af_filter=af_e)
@@ -1572,33 +1577,50 @@ def _load_external_master_audio(
     elif ext_u_str:
         dl_tmp = audio_dir / "_external_raw_audio"
         last_err = "unknown"
+        dl_headers = {"User-Agent": "AnimeStudioFactory/14.1"}
+        retry_codes = {408, 429, 500, 502, 503, 504}
         for cand_url in _normalize_external_audio_urls(ext_u_str):
-            try:
-                print(f"[{ts_bkk}] 🌐 [External Audio] กำลังดาวน์โหลดเสียงภายนอก...", flush=True)
-                with requests.get(cand_url, stream=True, timeout=180, allow_redirects=True) as resp:
-                    if resp.status_code != 200:
-                        last_err = f"HTTP {resp.status_code}"
-                        continue
-                    ctype = str(resp.headers.get("content-type") or "").lower()
-                    if "text/html" in ctype:
-                        last_err = "URL returned HTML page instead of audio (check Drive sharing = Anyone with link)"
-                        continue
-                    with open(dl_tmp, "wb") as out_f:
-                        for chunk in resp.iter_content(chunk_size=65536):
-                            if chunk:
-                                out_f.write(chunk)
-                if dl_tmp.exists() and dl_tmp.stat().st_size > 2000:
-                    head = dl_tmp.read_bytes()[:64].lstrip().lower()
-                    if head.startswith((b"<!doctype", b"<html")):
-                        last_err = "Downloaded HTML error/confirm page instead of audio"
-                        dl_tmp.unlink(missing_ok=True)
-                        continue
-                    raw_src = dl_tmp
-                    src_label = "URL"
+            for attempt in range(3):
+                try:
+                    print(f"[{ts_bkk}] 🌐 [External Audio] กำลังดาวน์โหลดเสียงภายนอก (รอบ {attempt + 1}/3)...", flush=True)
+                    with requests.get(cand_url, headers=dl_headers, stream=True, timeout=180, allow_redirects=True) as resp:
+                        if resp.status_code in retry_codes and attempt < 2:
+                            last_err = f"HTTP {resp.status_code}"
+                            time.sleep(1.5 * (2 ** attempt))
+                            continue
+                        if resp.status_code != 200:
+                            last_err = f"HTTP {resp.status_code}"
+                            break
+                        ctype = str(resp.headers.get("content-type") or "").lower()
+                        if "text/html" in ctype:
+                            last_err = "URL returned HTML page instead of audio (check Drive sharing = Anyone with link)"
+                            break
+                        with open(dl_tmp, "wb") as out_f:
+                            for chunk in resp.iter_content(chunk_size=65536):
+                                if chunk:
+                                    out_f.write(chunk)
+                    if dl_tmp.exists() and dl_tmp.stat().st_size > 2000:
+                        head = dl_tmp.read_bytes()[:64].lstrip().lower()
+                        if head.startswith((b"<!doctype", b"<html")):
+                            last_err = "Downloaded HTML error/confirm page instead of audio"
+                            dl_tmp.unlink(missing_ok=True)
+                            break
+                        raw_src = dl_tmp
+                        src_label = "URL"
+                        break
+                    last_err = "Downloaded file too small"
                     break
-                last_err = "Downloaded file too small"
-            except Exception as ex:
-                last_err = f"{type(ex).__name__}: {str(ex)[:120]}"
+                except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as ex:
+                    last_err = f"{type(ex).__name__}: {str(ex)[:120]}"
+                    if attempt < 2:
+                        time.sleep(1.5 * (2 ** attempt))
+                        continue
+                    break
+                except Exception as ex:
+                    last_err = f"{type(ex).__name__}: {str(ex)[:120]}"
+                    break
+            if raw_src is not None:
+                break
         if raw_src is None:
             raise RuntimeError(f"ดาวน์โหลด EXTERNAL_AUDIO_URL ไม่สำเร็จ ({last_err})")
     else:
@@ -1703,12 +1725,19 @@ def _build_grounded_sutta_storytelling(
 
     extra_block = f"คำสั่งเสริมจากผู้ใช้: {custom_prompt.strip()}\n" if str(custom_prompt or "").strip() else ""
     pali_label = f" ({pali_title})" if str(pali_title or "").strip() else ""
+    is_non_thai_source = len(re.findall(r"[\u0e00-\u0e7f]", src_text)) < 80
+    non_thai_rule = (
+        "หมายเหตุสำคัญมาก: ต้นฉบับจาก SuttaCentral ของพระสูตรนี้เป็นฉบับภาษาอังกฤษ/บาลี (เพราะยังไม่มีฉบับแปลภาษาไทยบน SuttaCentral) "
+        "กรุณาแปลความหมายอย่างซื่อสัตย์ตรงตามต้นฉบับ 100% แล้วเล่าเป็นบทพูดภาษาไทยล้วนทั้งหมด ห้ามทิ้งประโยคภาษาอังกฤษปนในบทพูด!\n"
+        if is_non_thai_source
+        else ""
+    )
     prompt = (
         "คุณคือนักเล่าเรื่องธรรมะและสารคดีพระไตรปิฎกผู้เชี่ยวชาญ ที่ย่อยความลึกซึ้งจากพระไตรปิฎกฉบับหลวง SuttaCentral "
         "ให้คนยุคปัจจุบันฟังแล้วเข้าใจง่าย อบอุ่น สงบ ลุ่มลึก โดยยึดข้อเท็จจริงจากต้นฉบับพระสูตรด้านล่าง 100% "
         "ห้ามแต่งเติมเหตุการณ์ ตัวละคร หรือพุทธพจน์ที่ไม่มีอยู่ในต้นฉบับเด็ดขาด!\n\n"
         f"พระสูตรต้นฉบับ: {str(uid or '').upper()} — {thai_title}{pali_label}\n"
-        f"{extra_block}\n"
+        f"{non_thai_rule}{extra_block}\n"
         "โครงสร้างการเล่าเรื่อง 3 ช่วงต่อเนื่องเป็นบทพูดธรรมชาติ:\n"
         "1. ปูฉากประวัติศาสตร์และบริบทตามต้นฉบับพระสูตรให้เห็นภาพชัดเจน (ใคร อยู่ที่ไหน เกิดเหตุการณ์อะไรขึ้น)\n"
         "2. ถ่ายทอดเหตุการณ์และคำสอนหลักในพระสูตรเป็นภาษาพูดไทยร่วมสมัยที่ลื่นไหล เป็นธรรมชาติ เข้าใจได้ทันทีในการฟังรอบเดียว "
@@ -2379,12 +2408,13 @@ def _synthesize_single_english_ab_turn(
 
     raw_wav.unlink(missing_ok=True)
     edge_mp3 = out_wav.with_name(f"_en_edge_{idx_1:03d}.mp3")
-    subprocess.run(
-        [sys.executable, "-m", "edge_tts", "--voice", e_voice, f"--rate={edge_rate}", "--text", tts_txt, "--write-media", str(edge_mp3)],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    _smc.synthesize_edge_tts_safe(
+        tts_txt,
+        edge_mp3,
+        voice=e_voice,
+        rate=edge_rate,
         timeout=90,
+        run_fn=subprocess.run,
     )
     af_e = _smc.build_thai_tts_audio_filter(trim_silence=False, speed=1.0, pad_tail=pad_tail)
     _smc.postprocess_tts_to_wav(edge_mp3, out_wav, af_filter=af_e)
@@ -2611,7 +2641,13 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         total_parts = max(1, len(parts))
         part_idx = max(1, min(part_idx, total_parts))
         raw_part_text = parts[part_idx - 1]
-        if cfg.get("sutta_script_mode") == "GROUNDED_STORYTELLING":
+        is_non_thai_part = len(re.findall(r"[\u0e00-\u0e7f]", raw_part_text)) < 80
+        if cfg.get("sutta_script_mode") == "GROUNDED_STORYTELLING" or is_non_thai_part:
+            if is_non_thai_part and cfg.get("sutta_script_mode") != "GROUNDED_STORYTELLING":
+                print(
+                    f"ℹ️ [Tripitaka Fallback] {uid.upper()} ได้ต้นฉบับภาษา {sutta.get('lang', 'en/pli')} (ไม่มีฉบับไทย) -> แปลและเล่าเป็นไทยอัตโนมัติ",
+                    flush=True,
+                )
             narration_text, ok_story = _build_grounded_sutta_storytelling(
                 raw_part_text,
                 uid,
@@ -2620,7 +2656,11 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                 cfg.get("custom_prompt", ""),
                 pure_engine,
             )
-            audit_status = "GROUNDED_SUTTACENTRAL_STORYTELLING" if ok_story else "VERBATIM_FALLBACK"
+            audit_status = (
+                "GROUNDED_SUTTACENTRAL_TRANSLATED_FALLBACK"
+                if (ok_story and is_non_thai_part)
+                else ("GROUNDED_SUTTACENTRAL_STORYTELLING" if ok_story else "VERBATIM_FALLBACK")
+            )
         else:
             # อ่านพระไตรปิฎก SuttaCentral ตรงฉบับ 100% ไม่ใช้ AI สรุป/แต่งเพิ่ม!
             narration_text = raw_part_text
@@ -2925,9 +2965,13 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                         raw_w.unlink(missing_ok=True)
                         pct_q = int(round((sp_v - 1.0) * 100))
                         edge_mp3_q = out_w.with_name(f"_qc_edge_{seg_i + 1:03d}.mp3")
-                        subprocess.run(
-                            [sys.executable, "-m", "edge_tts", "--voice", ev_i, f"--rate={pct_q:+d}%", "--text", tts_txt_q, "--write-media", str(edge_mp3_q)],
-                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90,
+                        smc.synthesize_edge_tts_safe(
+                            tts_txt_q,
+                            edge_mp3_q,
+                            voice=ev_i,
+                            rate=f"{pct_q:+d}%",
+                            timeout=90,
+                            run_fn=subprocess.run,
                         )
                         if _qc_is_dual_qa:
                             _postprocess_dual_qa_audio(edge_mp3_q, out_w, speed=sp_v, pad_tail=pad_q, is_gemini=False)
@@ -3655,7 +3699,14 @@ def _synthesize_audiobook_segments(segments: List[str], audio_dir: Path, cfg: Di
         else:
             edge_hits += 1
             edge_mp3 = audio_dir / f"_edge_{idx:03d}.mp3"
-            subprocess.run([sys.executable, "-m", "edge_tts", "--voice", e_voice, f"--rate={edge_rate}", "--text", tts_txt, "--write-media", str(edge_mp3)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
+            _smc.synthesize_edge_tts_safe(
+                tts_txt,
+                edge_mp3,
+                voice=e_voice,
+                rate=edge_rate,
+                timeout=90,
+                run_fn=subprocess.run,
+            )
             if is_dual_qa:
                 _postprocess_dual_qa_audio(edge_mp3, out_wav, speed=speed, pad_tail=pad_tail, is_gemini=False)
             else:

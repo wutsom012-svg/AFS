@@ -120,21 +120,44 @@ def _natural_key(p: Path):
 def download_from_drive(channel_folder: str, dest: Path, limit: int) -> None:
     """Optional: pull MP4s via the GAS web app (DHARMA_GAS_URL). Requires the GAS to
     implement actions `list_videos` {subfolder} and `get_video` {file_id}; otherwise no-op."""
+    import time
     import requests
     url = os.environ.get("DHARMA_GAS_URL", "").strip()
     if not url:
         print("ℹ️ ไม่มี DHARMA_GAS_URL -> ข้ามดาวน์โหลดจาก Drive", flush=True)
         return
+    headers = {"User-Agent": "AnimeStudioFactory/14.1"}
+    retry_codes = {408, 429, 500, 502, 503, 504}
+
+    def _gas_post_json(payload: dict, timeout: int) -> dict:
+        last_err: Exception | None = None
+        for attempt in range(3):
+            try:
+                resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
+                if resp.status_code == 200:
+                    return resp.json()
+                if resp.status_code in retry_codes and attempt < 2:
+                    time.sleep(1.5 * (2 ** attempt))
+                    continue
+                raise RuntimeError(f"GAS HTTP {resp.status_code}")
+            except Exception as ex:
+                last_err = ex
+                if attempt < 2:
+                    time.sleep(1.5 * (2 ** attempt))
+                    continue
+                raise
+        raise last_err or RuntimeError("GAS request failed")
+
     dest.mkdir(parents=True, exist_ok=True)
     try:
-        r = requests.post(url, json={"action": "list_videos", "subfolder": channel_folder}, timeout=60).json()
+        r = _gas_post_json({"action": "list_videos", "subfolder": channel_folder}, timeout=60)
         files = r.get("files") or []
     except Exception as e:
         print(f"⚠️ list_videos ล้มเหลว: {str(e)[:100]}", flush=True)
         return
     for f in files[:limit]:
         try:
-            g = requests.post(url, json={"action": "get_video", "file_id": f.get("id")}, timeout=300).json()
+            g = _gas_post_json({"action": "get_video", "file_id": f.get("id")}, timeout=300)
             (dest / f["name"]).write_bytes(base64.b64decode(g["base64"]))
         except Exception as e:
             print(f"⚠️ ดาวน์โหลด {f.get('name')} ไม่สำเร็จ: {str(e)[:100]}", flush=True)

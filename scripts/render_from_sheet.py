@@ -66,9 +66,24 @@ def ep_folder_name(ep_str: str) -> str:
 def fetch_sheet_data() -> dict:
     if not GAS_URL:
         raise ValueError("Missing GAS_URL secret")
-    resp = requests.get(f"{GAS_URL}?action=video_series", timeout=35)
-    resp.raise_for_status()
-    return resp.json()
+    headers = {"User-Agent": "AnimeStudioFactory/14.1"}
+    retry_codes = {408, 429, 500, 502, 503, 504}
+    last_err = None
+    for attempt in range(3):
+        try:
+            resp = requests.get(f"{GAS_URL}?action=video_series", headers=headers, timeout=35)
+            if resp.status_code in retry_codes and attempt < 2:
+                time.sleep(1.5 * (2 ** attempt))
+                continue
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as ex:
+            last_err = ex
+            if attempt < 2:
+                time.sleep(1.5 * (2 ** attempt))
+                continue
+            raise
+    raise last_err or RuntimeError("Failed to fetch sheet data")
 
 def pick_episode_from_sheet(data: dict, ep_query: str) -> dict:
     episodes = data.get("episodes", [])

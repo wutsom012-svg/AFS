@@ -31,6 +31,7 @@ ENV_ONLY_CATEGORIES = {"environment", "visual_metaphor", "hero_prop", "backgroun
 def get_paid_image_key() -> str:
     return (
         os.environ.get("GEMINI_IMAGE_PAID_KEY", "").strip()
+        or os.environ.get("PAID_IMAGE_API_KEY", "").strip()
         or os.environ.get("NANO_BANANA_API_KEY", "").strip()
     )
 

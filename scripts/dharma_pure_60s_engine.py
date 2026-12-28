@@ -291,9 +291,14 @@ def _generate_per_scene_synced_voices(
         else:
             print(f"  ⚠️ ซีน {idx} Gemini TTS ไม่ว่างทุกคีย์ -> ใช้ Edge Fallback ({edge_voice})", flush=True)
             edge_raw = audio_dir / f"_edge_s{idx:02d}.mp3"
-            subprocess.run(
-                [sys.executable, "-m", "edge_tts", "--voice", edge_voice, f"--rate={edge_rate}", f"--pitch={edge_pitch}", "--text", tts_txt, "--write-media", str(edge_raw)],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45,
+            _smc.synthesize_edge_tts_safe(
+                tts_txt,
+                edge_raw,
+                voice=edge_voice,
+                rate=edge_rate,
+                pitch=edge_pitch,
+                timeout=45,
+                run_fn=subprocess.run,
             )
             af_e = _smc.build_thai_tts_audio_filter(trim_silence=False, speed=1.0, pad_tail=pad_sec)
             _smc.postprocess_tts_to_wav(edge_raw, out_mp3, af_filter=af_e)

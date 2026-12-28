@@ -14,6 +14,7 @@ import re
 import shutil
 import socket
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -36,6 +37,9 @@ FREESOUND_CC0_FILTER = 'license:"Creative Commons 0"'
 FREESOUND_FIELDS = "id,name,license,duration,previews"
 API_TIMEOUT_SEC = 10
 DOWNLOAD_TIMEOUT_SEC = 30
+RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+NON_RETRYABLE_HTTP_STATUSES = frozenset({400, 401, 403, 404})
+RETRY_BACKOFF_SEC = 0.4
 
 
 def _now_bkk() -> datetime:
@@ -56,57 +60,92 @@ def _http_get_json(
     url: str,
     headers: dict[str, str] | None = None,
     timeout: float = API_TIMEOUT_SEC,
+    max_retries: int = 2,
 ) -> tuple[Any, int | None, str | None]:
     req_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, headers=req_headers, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            status = getattr(resp, "status", None) or resp.getcode()
-            raw = resp.read()
+    last_res: tuple[Any, int | None, str | None] = (None, None, "unknown")
+    for attempt in range(max_retries + 1):
         try:
-            data = json.loads(raw.decode("utf-8"))
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status = getattr(resp, "status", None) or resp.getcode()
+                raw = resp.read()
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except Exception as exc:
+                return None, status, f"JSON decode error: {exc}"
+            return data, status, None
+        except urllib.error.HTTPError as exc:
+            code = int(exc.code)
+            last_res = (None, code, f"HTTP {code}")
+            if code in NON_RETRYABLE_HTTP_STATUSES or code not in RETRYABLE_HTTP_STATUSES or attempt >= max_retries:
+                return last_res
+            _log(f"Transient HTTP {code} -> retry {attempt + 1}/{max_retries} in {RETRY_BACKOFF_SEC * (2 ** attempt):.1f}s")
+            time.sleep(RETRY_BACKOFF_SEC * (2 ** attempt))
+        except (TimeoutError, socket.timeout):
+            last_res = (None, None, "timeout")
+            if attempt >= max_retries:
+                return last_res
+            time.sleep(RETRY_BACKOFF_SEC * (2 ** attempt))
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+                last_res = (None, None, "timeout")
+            else:
+                last_res = (None, None, f"URLError: {exc.reason}")
+            if attempt >= max_retries:
+                return last_res
+            time.sleep(RETRY_BACKOFF_SEC * (2 ** attempt))
         except Exception as exc:
-            return None, status, f"JSON decode error: {exc}"
-        return data, status, None
-    except urllib.error.HTTPError as exc:
-        return None, int(exc.code), f"HTTP {exc.code}"
-    except (TimeoutError, socket.timeout):
-        return None, None, "timeout"
-    except urllib.error.URLError as exc:
-        if isinstance(exc.reason, (TimeoutError, socket.timeout)):
-            return None, None, "timeout"
-        return None, None, f"URLError: {exc.reason}"
-    except Exception as exc:
-        return None, None, str(exc)
+            return None, None, str(exc)
+    return last_res
 
 
-def _download_file(url: str, dest_path: Path, timeout: float = DOWNLOAD_TIMEOUT_SEC) -> bool:
-    """Download remote media file to local disk (never hotlink)."""
+def _download_file(
+    url: str,
+    dest_path: Path,
+    timeout: float = DOWNLOAD_TIMEOUT_SEC,
+    max_retries: int = 2,
+) -> bool:
+    """Download remote media file to local disk (never hotlink) with bounded retry/backoff."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}, method="GET")
     tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
-    try:
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            status = getattr(resp, "status", 200) or 200
-            if status >= 400:
+    for attempt in range(max_retries + 1):
+        try:
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status = int(getattr(resp, "status", 200) or 200)
+                if status in NON_RETRYABLE_HTTP_STATUSES or status >= 400:
+                    if status in RETRYABLE_HTTP_STATUSES and attempt < max_retries:
+                        time.sleep(RETRY_BACKOFF_SEC * (2 ** attempt))
+                        continue
+                    return False
+                with open(tmp_path, "wb") as out_fh:
+                    shutil.copyfileobj(resp, out_fh)
+            if not tmp_path.exists() or tmp_path.stat().st_size == 0:
+                tmp_path.unlink(missing_ok=True)
                 return False
-            with open(tmp_path, "wb") as out_fh:
-                shutil.copyfileobj(resp, out_fh)
-        if not tmp_path.exists() or tmp_path.stat().st_size == 0:
+            os.replace(tmp_path, dest_path)
+            return True
+        except urllib.error.HTTPError as exc:
+            tmp_path.unlink(missing_ok=True)
+            code = int(exc.code)
+            if code in NON_RETRYABLE_HTTP_STATUSES or code not in RETRYABLE_HTTP_STATUSES or attempt >= max_retries:
+                _log(f"Download failed for {dest_path.name}: HTTP {code}")
+                return False
+            time.sleep(RETRY_BACKOFF_SEC * (2 ** attempt))
+        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
+            tmp_path.unlink(missing_ok=True)
+            if attempt >= max_retries:
+                _log(f"Download failed for {dest_path.name}: {exc}")
+                return False
+            time.sleep(RETRY_BACKOFF_SEC * (2 ** attempt))
+        except Exception as exc:
+            _log(f"Download unexpected error for {dest_path.name}: {exc}")
             tmp_path.unlink(missing_ok=True)
             return False
-        os.replace(tmp_path, dest_path)
-        return True
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
-        _log(f"Download failed for {dest_path.name}: {exc}")
-        tmp_path.unlink(missing_ok=True)
-        return False
-    except Exception as exc:
-        _log(f"Download unexpected error for {dest_path.name}: {exc}")
-        tmp_path.unlink(missing_ok=True)
-        return False
+    return False
 
 
 def _update_attribution_log(out_dir: Path, new_entries: list[dict[str, Any]]) -> Path:

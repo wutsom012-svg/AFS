@@ -130,6 +130,28 @@ def _http_get_json(url: str, timeout: float = HTTP_TIMEOUT_SEC) -> tuple[Any, in
         return None, None, str(exc)
 
 
+def _http_get_json_with_retry(
+    url: str,
+    timeout: float = HTTP_TIMEOUT_SEC,
+    retry_statuses: tuple[int, ...] = (500, 502, 503),
+    retry_delay: float = 0.5,
+) -> tuple[Any, int | None, str | None]:
+    """GET JSON retrying once ONLY on transient 500/502/503 statuses (403/404/429/504/timeout fail open immediately)."""
+    payload: Any = None
+    status: int | None = None
+    err: str | None = None
+    for attempt in range(2):
+        payload, status, err = _http_get_json(url, timeout=timeout)
+        if err is None and isinstance(payload, dict):
+            return payload, status, None
+        if attempt == 0 and status in retry_statuses:
+            _log(f"Transient HTTP {status} on {url[:80]} -> retry after {retry_delay}s")
+            time.sleep(retry_delay)
+            continue
+        break
+    return payload, status, err
+
+
 def fetch_wikipedia_on_this_day(
     month: int | None = None,
     day: int | None = None,
@@ -151,7 +173,7 @@ def fetch_wikipedia_on_this_day(
             return cached[:limit]
 
         url = f"https://en.wikipedia.org/api/rest_v1/feed/onthisday/events/{m:02d}/{d:02d}"
-        payload, status, err = _http_get_json(url)
+        payload, status, err = _http_get_json_with_retry(url)
         if err or not isinstance(payload, dict):
             _log(f"Wikipedia onthisday {m:02d}/{d:02d} failed ({err})")
             if has_stale and status != 404 and isinstance(cached, list):
@@ -209,7 +231,7 @@ def fetch_wikipedia_summary(topic: str) -> dict[str, Any] | None:
 
         encoded = urllib.parse.quote(clean_topic, safe="")
         url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{encoded}"
-        payload, status, err = _http_get_json(url)
+        payload, status, err = _http_get_json_with_retry(url)
         if err or not isinstance(payload, dict):
             _log(f"Wikipedia summary '{clean_topic}' failed ({err})")
             if has_stale and status != 404 and isinstance(cached, dict):
@@ -261,7 +283,7 @@ def fetch_met_public_domain_art(query: str, limit: int = 3) -> list[dict[str, An
             "https://collectionapi.metmuseum.org/public/collection/v1.1/search"
             f"?isPublicDomain=true&hasImages=true&q={q_encoded}"
         )
-        search_payload, status, err = _http_get_json(search_url)
+        search_payload, status, err = _http_get_json_with_retry(search_url)
         if err or not isinstance(search_payload, dict):
             _log(f"Met v1.1 search '{clean_query}' failed ({err})")
             if has_stale and status != 404 and isinstance(cached, list):
@@ -278,7 +300,7 @@ def fetch_met_public_domain_art(query: str, limit: int = 3) -> list[dict[str, An
             if len(results) >= limit:
                 break
             obj_url = f"https://collectionapi.metmuseum.org/public/collection/v1/objects/{oid}"
-            obj_payload, obj_status, obj_err = _http_get_json(obj_url)
+            obj_payload, obj_status, obj_err = _http_get_json_with_retry(obj_url)
             if obj_err or not isinstance(obj_payload, dict):
                 if obj_status == 404:
                     continue

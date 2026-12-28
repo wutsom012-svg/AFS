@@ -145,25 +145,19 @@ def synthesize_patched_line_wav(
 
         edge_mp3 = tmp / "edge.mp3"
         try:
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "edge_tts",
-                    "--voice",
-                    edge_voice,
-                    f"--rate={edge_rate}",
-                    "--text",
-                    spoken,
-                    "--write-media",
-                    str(edge_mp3),
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+            ok_e = shared_media_core.synthesize_edge_tts_safe(
+                spoken,
+                edge_mp3,
+                voice=edge_voice,
+                rate=edge_rate,
                 timeout=90,
+                max_attempts=3,
+                fallback_gtts=False,
+                fallback_silence=False,
+                min_bytes=500,
+                run_fn=subprocess.run,
             )
-            if edge_mp3.is_file() and edge_mp3.stat().st_size > 500:
+            if ok_e and edge_mp3.is_file() and edge_mp3.stat().st_size > 500:
                 af_e = shared_media_core.build_thai_tts_audio_filter(
                     trim_silence=False,
                     speed=1.0,

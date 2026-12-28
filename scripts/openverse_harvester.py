@@ -87,13 +87,22 @@ def _search_openverse(query: str, category: str = "music", page_size: int = 15) 
         "category": category,
         "page_size": page_size,
     }
-    try:
-        r = requests.get(OPENVERSE_API, params=params, headers=HEADERS, timeout=20)
-        if r.status_code == 200:
-            return r.json().get("results") or []
-        print(f"   ⚠️ Openverse '{query}' HTTP {r.status_code}", flush=True)
-    except Exception as ex:
-        print(f"   ⚠️ Openverse '{query}' err: {str(ex)[:70]}", flush=True)
+    retry_codes = {408, 429, 500, 502, 503, 504}
+    for attempt in range(2):
+        try:
+            r = requests.get(OPENVERSE_API, params=params, headers=HEADERS, timeout=20)
+            if r.status_code == 200:
+                return r.json().get("results") or []
+            print(f"   ⚠️ Openverse '{query}' HTTP {r.status_code}", flush=True)
+            if r.status_code in retry_codes and attempt == 0:
+                time.sleep(1.0)
+                continue
+            return []
+        except Exception as ex:
+            print(f"   ⚠️ Openverse '{query}' err: {str(ex)[:70]}", flush=True)
+            if attempt == 0:
+                time.sleep(1.0)
+                continue
     return []
 
 

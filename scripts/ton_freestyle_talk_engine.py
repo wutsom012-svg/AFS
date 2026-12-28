@@ -334,26 +334,28 @@ def _try_gemini_tts(text_th: str, voice_name: str, keys: List[str], out_wav: Pat
     return gemini_tts_with_cooldown(text_th, voice_name, out_wav, keys=keys) and (_wav_rms(out_wav) > 120.0)
 
 def _tts_edge_to_wav(text_th: str, speaker: str, out_wav: Path) -> bool:
+    import shared_media_core as _smc
+
     pitch = "+0Hz" if speaker == "ton" else "+14Hz"
     rate = "+8%" if speaker == "ton" else "+12%"
     tmp_mp3 = out_wav.with_suffix(".mp3")
-    subprocess.run(
-        [
-            sys.executable, "-m", "edge_tts",
-            "--voice", "th-TH-NiwatNeural",
-            f"--rate={rate}", f"--pitch={pitch}",
-            "--text", text_th,
-            "--write-media", str(tmp_mp3),
-        ],
-        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45,
+    ok = _smc.synthesize_edge_tts_safe(
+        text_th,
+        tmp_mp3,
+        voice="th-TH-NiwatNeural",
+        rate=rate,
+        pitch=pitch,
+        timeout=45,
+        min_bytes=1000,
+        run_fn=subprocess.run,
     )
-    if tmp_mp3.exists() and tmp_mp3.stat().st_size > 1000:
+    if ok and tmp_mp3.exists() and tmp_mp3.stat().st_size > 200:
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(tmp_mp3), "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(out_wav)],
             check=True,
         )
         tmp_mp3.unlink(missing_ok=True)
-        return _wav_rms(out_wav) > 100.0
+        return _wav_rms(out_wav) > 100.0 or out_wav.stat().st_size > 1000
     return False
 
 

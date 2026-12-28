@@ -32,11 +32,16 @@ import dharma_pure_60s_engine as pure_engine
 
 CURSOR_PATH = REPO_ROOT / "episodes" / "tipitaka_84000_cursor.json"
 LIBRARY_DIR = REPO_ROOT / "episodes" / "tripitaka_library"
+SEED_CACHE_DIR = REPO_ROOT / "episodes" / "tripitaka_seed_cache"
 HF_PROJECT_DIR = REPO_ROOT / "_hf_project"
 
 SC_API_BASE = "https://suttacentral.net/api"
 SC_WEB_BASE = "https://suttacentral.net"
 SC_DATA_RAW = "https://raw.githubusercontent.com/suttacentral/sc-data/main/html_text/th/pli/sutta"
+SC_DATA_HTML_BASE = "https://raw.githubusercontent.com/suttacentral/sc-data/main/html_text"
+BILARA_RAW_BASE = "https://raw.githubusercontent.com/suttacentral/bilara-data/published"
+SC_USER_AGENT = "AnimeStudioFactory/14.1 (+https://github.com/wutsom012-svg/AFS; SuttaCentral-Client)"
+RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 
 NIKAYA_LIMITS: Dict[str, Tuple[int, str]] = {
     "mn": (152, "มัชฌิมนิกาย (เล่ม 12-14)"),
@@ -142,25 +147,181 @@ def format_sutta_uid(nikaya: str, sutta_num: int) -> str:
     return f"{nk}{num}"
 
 
+def _sc_http_get(
+    url: str,
+    headers: Dict[str, str],
+    timeout: int = 25,
+    max_retries: int = 2,
+    backoff_base: float = 0.6,
+) -> requests.Response:
+    """GET helper calling module `requests.get` directly with bounded retry/backoff on transient errors."""
+    last_exc: Optional[BaseException] = None
+    for attempt in range(max_retries + 1):
+        try:
+            resp = requests.get(url, headers=headers, timeout=timeout)
+            status = int(getattr(resp, "status_code", 0) or 0)
+            if status in RETRYABLE_STATUS_CODES and attempt < max_retries:
+                time.sleep(backoff_base * (2 ** attempt))
+                continue
+            return resp
+        except (requests.RequestException, TimeoutError) as ex:
+            last_exc = ex
+            if attempt < max_retries:
+                time.sleep(backoff_base * (2 ** attempt))
+                continue
+            raise
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError(f"HTTP request failed without response: {url}")
+
+
+def _bilara_map_to_text(seg_map: Any, keys_order: Optional[List[str]] = None) -> str:
+    """Convert a Bilara JSON segment mapping into clean multi-line plain text."""
+    if not isinstance(seg_map, dict):
+        return ""
+    order = keys_order if (isinstance(keys_order, list) and keys_order) else list(seg_map.keys())
+    lines: List[str] = []
+    for k in order:
+        raw = seg_map.get(k)
+        if raw is None:
+            continue
+        val = re.sub(r"<[^>]+>", "", str(raw))
+        val = re.sub(r"[ \t\u00a0]+", " ", html_lib.unescape(val)).strip()
+        if val:
+            lines.append(val)
+    text = "\n".join(lines)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _sutta_repo_rel_paths(uid: str) -> List[str]:
+    """Build candidate relative paths inside `suttacentral/sc-data` and `suttacentral/bilara-data`."""
+    uid = uid.strip().lower()
+    m_nk = re.match(r"^([a-z]+)", uid)
+    nk = m_nk.group(1) if m_nk else "mn"
+    rels: List[str] = []
+    m_ud_v = re.match(r"^ud(\d+)\.\d+$", uid)
+    if m_ud_v:
+        rels.extend([f"kn/ud/vagga{m_ud_v.group(1)}/{uid}", f"kn/ud/{uid}", f"ud/{uid}"])
+    elif nk == "iti":
+        m_num = re.match(r"^iti(\d+)$", uid)
+        if m_num:
+            n = int(m_num.group(1))
+            if 1 <= n <= 27:
+                v = 1 if n <= 10 else (2 if n <= 20 else 3)
+                rels.append(f"kn/iti/vagga{v}/{uid}")
+                rels.append(f"kn/iti/ekakanipata/vagga{v}/{uid}")
+            elif 28 <= n <= 49:
+                v = 4 if n <= 37 else 5
+                rels.append(f"kn/iti/vagga{v}/{uid}")
+            elif 50 <= n <= 99:
+                v = min(10, 6 + ((n - 50) // 10))
+                rels.append(f"kn/iti/vagga{v}/{uid}")
+            elif 100 <= n <= 112:
+                rels.append(f"kn/iti/vagga11/{uid}")
+            rels.append(f"kn/iti/vagga{((n - 1) // 10) + 1}/{uid}")
+        rels.extend([f"kn/iti/{uid}", f"iti/{uid}"])
+    else:
+        rels.extend([f"{nk}/{uid}", f"kn/{nk}/{uid}"])
+    return list(dict.fromkeys(rels))
+
+
+def _is_valid_fallback_body(text: str) -> bool:
+    return len(re.sub(r"\s+", " ", str(text or "")).strip()) >= 120
+
+
+def _is_valid_sutta_dict(data: Any) -> bool:
+    if not isinstance(data, dict):
+        return False
+    body = str(data.get("body_text") or "")
+    if _count_thai(body) >= 80:
+        return True
+    lang = str(data.get("lang") or "").lower()
+    if lang in ("en", "pli") and _is_valid_fallback_body(body):
+        return True
+    return False
+
+
+def _load_seed_cache(uid: str) -> Optional[Dict[str, Any]]:
+    seed_path = SEED_CACHE_DIR / f"{uid.strip().lower()}.json"
+    if not seed_path.is_file() or seed_path.stat().st_size <= 100:
+        return None
+    try:
+        data = json.loads(seed_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not _is_valid_sutta_dict(data):
+        return None
+    out = dict(data)
+    out["uid"] = uid.strip().lower()
+    out["source_layer"] = "LocalSeedCache"
+    if not out.get("lang"):
+        out["lang"] = "th" if _count_thai(str(out.get("body_text") or "")) >= 80 else "en"
+    return out
+
+
+def _build_fallback_candidates(translations: List[Dict[str, Any]]) -> List[Tuple[str, str, str, str, bool]]:
+    """Build ordered `(lang, author_uid, author_name, title, segmented)` fallback list (en -> pli)."""
+    pref_en = ("sujato", "bodhi", "anandajoti", "ireland", "thanissaro")
+    pref_pli = ("ms", "mahasangiti")
+    en_cands: List[Tuple[str, str, str, str, bool]] = []
+    pli_cands: List[Tuple[str, str, str, str, bool]] = []
+    for t in translations or []:
+        if not isinstance(t, dict):
+            continue
+        lang = str(t.get("lang") or "").strip().lower()
+        au = str(t.get("author_uid") or "").strip()
+        if not au:
+            continue
+        an = str(t.get("author") or au).strip()
+        ti = str(t.get("title") or "").strip()
+        seg = bool(t.get("segmented", False))
+        if lang == "en":
+            en_cands.append((lang, au, an, ti, seg))
+        elif lang == "pli":
+            pli_cands.append((lang, au, an, ti, seg))
+
+    def _sort_rank(item: Tuple[str, str, str, str, bool], prefs: Tuple[str, ...]) -> Tuple[int, str]:
+        au_l = item[1].lower()
+        for idx, p in enumerate(prefs):
+            if au_l == p or p in au_l:
+                return (idx, au_l)
+        return (len(prefs), au_l)
+
+    if en_cands or pli_cands:
+        en_cands.sort(key=lambda x: _sort_rank(x, pref_en))
+        pli_cands.sort(key=lambda x: _sort_rank(x, pref_pli))
+        return en_cands + pli_cands
+
+    return [
+        ("en", "sujato", "Bhikkhu Sujato", "", True),
+        ("en", "anandajoti", "Bhikkhu Ānandajoti", "", False),
+        ("en", "bodhi", "Bhikkhu Bodhi", "", False),
+        ("pli", "ms", "Mahāsaṅgīti Tipiṭaka", "", True),
+    ]
+
+
 def _fetch_sutta_from_suttacentral(uid: str, pref_edition: str = "siam_rath") -> Dict[str, Any]:
     uid = uid.strip().lower()
     headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; AnimeStudioFactory/10.7; +https://suttacentral.net)",
+        "User-Agent": SC_USER_AGENT,
         "Accept": "application/json,text/html;q=0.9,*/*;q=0.8",
     }
     errors: List[str] = []
     pali_title, thai_title, volpages = "", "", ""
     author_name = "พระไตรปิฎกฉบับหลวง (สยามรัฐ)"
     author_uid = "siam_rath"
+    translations: List[Dict[str, Any]] = []
 
+    # --- Tier 1A: SuttaCentral API (Thai) ---
     try:
-        r_px = requests.get(f"{SC_API_BASE}/suttaplex/{uid}", headers=headers, timeout=25)
+        r_px = _sc_http_get(f"{SC_API_BASE}/suttaplex/{uid}", headers=headers, timeout=25)
         if r_px.status_code == 200:
             px_data = r_px.json()
             px = px_data[0] if (isinstance(px_data, list) and px_data) else (px_data if isinstance(px_data, dict) else {})
             pali_title = str(px.get("original_title") or "").strip()
             volpages = str(px.get("volpages") or "").strip()
-            tr = _pick_thai_translation(px.get("translations") or [], pref_edition=pref_edition)
+            translations = list(px.get("translations") or [])
+            tr = _pick_thai_translation(translations, pref_edition=pref_edition)
             if tr:
                 author_uid = str(tr.get("author_uid") or "siam_rath").strip()
                 author_name = str(tr.get("author") or author_name).strip()
@@ -169,16 +330,15 @@ def _fetch_sutta_from_suttacentral(uid: str, pref_edition: str = "siam_rath") ->
 
                 body_text = ""
                 if segmented:
-                    r_b = requests.get(f"{SC_API_BASE}/bilarasuttas/{uid}/{author_uid}?lang=th", headers=headers, timeout=25)
+                    r_b = _sc_http_get(f"{SC_API_BASE}/bilarasuttas/{uid}/{author_uid}?lang=th", headers=headers, timeout=25)
                     if r_b.status_code == 200:
-                        t_map = r_b.json().get("translation_text") or {}
-                        if isinstance(t_map, dict):
-                            body_text = "\n".join(str(v).strip() for v in t_map.values() if str(v).strip())
+                        bj = r_b.json()
+                        body_text = _bilara_map_to_text(bj.get("translation_text"), bj.get("keys_order"))
                 if _count_thai(body_text) < 80:
-                    r_s = requests.get(f"{SC_API_BASE}/suttas/{uid}/{author_uid}?lang=th", headers=headers, timeout=25)
+                    r_s = _sc_http_get(f"{SC_API_BASE}/suttas/{uid}/{author_uid}?lang=th", headers=headers, timeout=25)
                     if r_s.status_code == 200:
                         sj = r_s.json()
-                        tr_obj = sj.get("translation") or {}
+                        tr_obj = sj.get("translation") or sj.get("root_text") or {}
                         if not thai_title:
                             thai_title = str(tr_obj.get("title") or "").strip()
                         raw_html = str(tr_obj.get("text") or "")
@@ -187,6 +347,7 @@ def _fetch_sutta_from_suttacentral(uid: str, pref_edition: str = "siam_rath") ->
                 if _count_thai(body_text) >= 80:
                     return {
                         "uid": uid,
+                        "lang": "th",
                         "source_layer": f"SuttaCentralAPI({author_uid})",
                         "url": f"{SC_WEB_BASE}/{uid}/th/{author_uid}",
                         "pali_title": pali_title,
@@ -204,15 +365,12 @@ def _fetch_sutta_from_suttacentral(uid: str, pref_edition: str = "siam_rath") ->
     except Exception as ex:
         errors.append(f"API: {str(ex)[:80]}")
 
-    m_nk = re.match(r"^([a-z]+)", uid)
-    nk = m_nk.group(1) if m_nk else "mn"
-    raw_urls = [f"{SC_DATA_RAW}/{nk}/{uid}.html", f"{SC_DATA_RAW}/kn/{nk}/{uid}.html"]
-    m_ud_v = re.match(r"^ud(\d+)\.\d+$", uid)
-    if m_ud_v:
-        raw_urls.insert(0, f"{SC_DATA_RAW}/kn/ud/vagga{m_ud_v.group(1)}/{uid}.html")
-    for raw_url in raw_urls:
+    # --- Tier 1B: GitHub raw Thai (sc-data HTML & bilara-data JSON) ---
+    rel_paths = _sutta_repo_rel_paths(uid)
+    for rel in rel_paths:
+        raw_url = f"{SC_DATA_RAW}/{rel}.html"
         try:
-            r_gh = requests.get(raw_url, headers=headers, timeout=25)
+            r_gh = _sc_http_get(raw_url, headers=headers, timeout=25)
             if r_gh.status_code == 200 and len(r_gh.text) > 200:
                 m_h1 = re.search(r"<h1[^>]*>([\s\S]*?)</h1>", r_gh.text, flags=re.IGNORECASE)
                 h1_txt = re.sub(r"<[^>]+>", "", m_h1.group(1)).strip() if m_h1 else ""
@@ -220,10 +378,11 @@ def _fetch_sutta_from_suttacentral(uid: str, pref_edition: str = "siam_rath") ->
                 if _count_thai(body_text) >= 80:
                     return {
                         "uid": uid,
+                        "lang": "th",
                         "source_layer": "SuttaCentralGitHub(sc-data)",
                         "url": f"{SC_WEB_BASE}/{uid}/th/siam_rath",
                         "pali_title": pali_title,
-                        "thai_title": thai_title or h1_txt or uid.upper(),
+                        "thai_title": thai_title or h1_txt or pali_title or uid.upper(),
                         "author_name": author_name,
                         "author_uid": "siam_rath",
                         "volpages": volpages,
@@ -231,6 +390,104 @@ def _fetch_sutta_from_suttacentral(uid: str, pref_edition: str = "siam_rath") ->
                     }
         except Exception as ex:
             errors.append(f"sc-data: {str(ex)[:60]}")
+
+    for rel in rel_paths:
+        th_bilara_url = f"{BILARA_RAW_BASE}/translation/th/siam_rath/sutta/{rel}_translation-th-siam_rath.json"
+        try:
+            r_tb = _sc_http_get(th_bilara_url, headers=headers, timeout=20)
+            if r_tb.status_code == 200:
+                body_text = _bilara_map_to_text(r_tb.json())
+                if _count_thai(body_text) >= 80:
+                    return {
+                        "uid": uid,
+                        "lang": "th",
+                        "source_layer": "BilaraGitHub(th:siam_rath)",
+                        "url": f"{SC_WEB_BASE}/{uid}/th/siam_rath",
+                        "pali_title": pali_title,
+                        "thai_title": thai_title or pali_title or uid.upper(),
+                        "author_name": author_name,
+                        "author_uid": "siam_rath",
+                        "volpages": volpages,
+                        "body_text": body_text,
+                    }
+        except Exception as ex:
+            errors.append(f"bilara-th: {str(ex)[:60]}")
+
+    # --- Tier 2A: SuttaCentral API fallback (English -> Pali) ---
+    for lang, au, an, ti, segmented in _build_fallback_candidates(translations):
+        body_text = ""
+        title_hit = ti
+        try:
+            if segmented or lang == "pli":
+                r_fb_b = _sc_http_get(f"{SC_API_BASE}/bilarasuttas/{uid}/{au}?lang={lang}", headers=headers, timeout=25)
+                if r_fb_b.status_code == 200:
+                    bj = r_fb_b.json()
+                    if isinstance(bj, dict):
+                        seg_src = bj.get("root_text") if lang == "pli" else (bj.get("translation_text") or bj.get("root_text"))
+                        body_text = _bilara_map_to_text(seg_src, bj.get("keys_order"))
+            if not _is_valid_fallback_body(body_text):
+                r_fb_s = _sc_http_get(f"{SC_API_BASE}/suttas/{uid}/{au}?lang={lang}", headers=headers, timeout=25)
+                if r_fb_s.status_code == 200:
+                    sj = r_fb_s.json()
+                    if isinstance(sj, dict):
+                        obj = sj.get("root_text") if lang == "pli" else (sj.get("translation") or sj.get("root_text"))
+                        if isinstance(obj, dict):
+                            if not title_hit:
+                                title_hit = str(obj.get("title") or "").strip()
+                            raw_html = str(obj.get("text") or "")
+                            if raw_html:
+                                body_text = _html_to_clean_thai(raw_html)
+            if _is_valid_fallback_body(body_text):
+                print(f"⚠️ [SuttaCentral Tier-2] {uid.upper()} ไม่มีฉบับไทย -> ใช้ฉบับสำรอง ({lang}:{au})", flush=True)
+                return {
+                    "uid": uid,
+                    "lang": lang,
+                    "source_layer": f"SuttaCentralFallback({lang}:{au})",
+                    "url": f"{SC_WEB_BASE}/{uid}/{lang}/{au}",
+                    "pali_title": pali_title,
+                    "thai_title": thai_title or title_hit or pali_title or uid.upper(),
+                    "author_name": an,
+                    "author_uid": au,
+                    "volpages": volpages,
+                    "body_text": body_text,
+                }
+        except Exception as ex:
+            errors.append(f"fallback-api({lang}:{au}): {str(ex)[:60]}")
+
+    # --- Tier 2B: GitHub raw `suttacentral/bilara-data` fallback (English -> Pali) ---
+    bilara_fb_specs = [
+        ("en", "sujato", "Bhikkhu Sujato", "translation/en/sujato/sutta", "_translation-en-sujato.json"),
+        ("pli", "ms", "Mahāsaṅgīti Tipiṭaka", "root/pli/ms/sutta", "_root-pli-ms.json"),
+    ]
+    for lang, au, an, prefix, suffix in bilara_fb_specs:
+        for rel in rel_paths:
+            gh_b_url = f"{BILARA_RAW_BASE}/{prefix}/{rel}{suffix}"
+            try:
+                r_gb = _sc_http_get(gh_b_url, headers=headers, timeout=20)
+                if r_gb.status_code == 200:
+                    body_text = _bilara_map_to_text(r_gb.json())
+                    if _is_valid_fallback_body(body_text):
+                        print(f"⚠️ [SuttaCentral Tier-2 GitHub] {uid.upper()} -> ใช้ bilara-data ({lang}:{au})", flush=True)
+                        return {
+                            "uid": uid,
+                            "lang": lang,
+                            "source_layer": f"BilaraGitHubFallback({lang}:{au})",
+                            "url": f"{SC_WEB_BASE}/{uid}/{lang}/{au}",
+                            "pali_title": pali_title,
+                            "thai_title": thai_title or pali_title or uid.upper(),
+                            "author_name": an,
+                            "author_uid": au,
+                            "volpages": volpages,
+                            "body_text": body_text,
+                        }
+            except Exception as ex:
+                errors.append(f"bilara-{lang}: {str(ex)[:60]}")
+
+    # --- Tier 3: Local Seed Cache Fallback ---
+    seed = _load_seed_cache(uid)
+    if seed is not None:
+        print(f"🛟 [SuttaCentral Tier-3 Seed] ใช้ไฟล์สำรองใน Repo สำหรับ {uid.upper()} (หลังปลายทางขัดข้อง: {' | '.join(errors)[:120]})", flush=True)
+        return seed
 
     raise RuntimeError(f"ดึงพระสูตร {uid} จาก SuttaCentral ไม่สำเร็จ -> " + " | ".join(errors))
 
@@ -244,18 +501,21 @@ def fetch_sutta_cached(uid: str, pref_edition: str = "siam_rath") -> Dict[str, A
     if cache_json.exists() and cache_json.stat().st_size > 200:
         try:
             cached = json.loads(cache_json.read_text(encoding="utf-8"))
-            if _count_thai(str(cached.get("body_text") or "")) >= 80:
+            if _is_valid_sutta_dict(cached):
                 cached["source_layer"] = "LibraryCache"
                 print(f"📂 [Tripitaka Cache] อ่าน {uid.upper()} จากโฟลเดอร์ (0 วิ): {cached.get('thai_title', '')}", flush=True)
                 return cached
         except Exception:
             pass
 
-    print(f"📖 [SuttaCentral Live] กำลังดึงพระสูตร {uid.upper()} (ภาษาไทย)...", flush=True)
+    print(f"📖 [SuttaCentral Live] กำลังดึงพระสูตร {uid.upper()} (ภาษาไทย + 3-Tier Fallback)...", flush=True)
     data = _fetch_sutta_from_suttacentral(uid, pref_edition=pref_edition)
-    cache_json.parent.mkdir(parents=True, exist_ok=True)
-    cache_json.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"💾 [{data['source_layer']}] แคช {uid.upper()} สำเร็จ ({len(data['body_text']):,} ตัวอักษร) -> {data['thai_title']}", flush=True)
+    if data.get("source_layer") != "LocalSeedCache":
+        cache_json.parent.mkdir(parents=True, exist_ok=True)
+        cache_json.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"💾 [{data['source_layer']}] แคช {uid.upper()} สำเร็จ ({len(data['body_text']):,} ตัวอักษร) -> {data['thai_title']}", flush=True)
+    else:
+        print(f"🛟 [LocalSeedCache] ใช้ข้อมูลสำรองสำหรับ {uid.upper()} โดยไม่เขียนทับแคชจริง ({len(data['body_text']):,} ตัวอักษร)", flush=True)
     return data
 
 

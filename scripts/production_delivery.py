@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parent
@@ -43,6 +43,8 @@ BUNDLE_FILENAME = "_delivery_bundle.json"
 DEFAULT_ENABLED_MODES = frozenset({"01", "02", "03", "05", "07", "08", "09", "92"})
 HIGHLIGHT_LONGFORM_MODES = frozenset({"01", "03", "09"})
 SHORTFORM_WATERMARK_MODES = frozenset({"05", "07", "08"})
+PAID_IMAGE_ENV_VAR = "GEMINI_IMAGE_PAID_KEY"
+PAID_IMAGE_FALLBACK_ENV_VAR = "PAID_IMAGE_API_KEY"
 
 _FALSE_TOKENS = frozenset({"0", "false", "no", "off"})
 _TRUE_TOKENS = frozenset({"1", "true", "yes", "on"})
@@ -60,6 +62,20 @@ def _env_flag(name: str, default: bool) -> bool:
     if raw in _FALSE_TOKENS:
         return False
     return default
+
+
+def resolve_paid_image_api_key(
+    explicit_key: Optional[str] = None,
+    env: Optional[Mapping[str, str]] = None,
+) -> str:
+    """Resolve paid image key: explicit -> GEMINI_IMAGE_PAID_KEY -> PAID_IMAGE_API_KEY."""
+    if explicit_key is not None:
+        return str(explicit_key).strip()
+    source = os.environ if env is None else env
+    return (
+        str(source.get(PAID_IMAGE_ENV_VAR) or "").strip()
+        or str(source.get(PAID_IMAGE_FALLBACK_ENV_VAR) or "").strip()
+    )
 
 
 def is_production_suite_enabled(mode_code: str) -> bool:
@@ -175,6 +191,7 @@ def apply_branding_to_video(
     work_dir: Optional[Union[str, Path]] = None,
     covers_dir: Optional[Union[str, Path]] = None,
     bgm_path: Optional[Union[str, Path]] = None,
+    paid_api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Attach Intro/Outro cards (16:9) or overlay corner watermark (9:16) safely."""
     v_path = Path(video_path)
@@ -207,14 +224,20 @@ def apply_branding_to_video(
                 applied = True
             return {"branding_type": "watermark", "applied": applied, "intro_duration": 0.0, "outro_duration": 0.0}
 
+        eff_paid_key = resolve_paid_image_api_key(paid_api_key)
+        cover_kwargs: Dict[str, Any] = {
+            "video_path": v_path,
+            "title": title or episode_id,
+            "covers_dir": covers_dir,
+            "work_dir": w_dir,
+            "size": (vw, vh),
+        }
+        if eff_paid_key or paid_api_key is not None:
+            cover_kwargs["paid_api_key"] = eff_paid_key
         cover_path, cover_source = auto_thumbnail_engine.resolve_cover_image(
             mc,
             episode_id,
-            video_path=v_path,
-            title=title or episode_id,
-            covers_dir=covers_dir,
-            work_dir=w_dir,
-            size=(vw, vh),
+            **cover_kwargs,
         )
         logo_path = auto_thumbnail_engine.find_channel_logo(mc, covers_dir=covers_dir)
 
@@ -354,6 +377,7 @@ def run_delivery_production_suite(
     bgm_path: Optional[Union[str, Path]] = None,
     covers_dir: Optional[Union[str, Path]] = None,
     skip_branding: bool = False,
+    paid_api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run branding, -14 LUFS mastering, QC gate, thumbnail, SEO pack, and optional 9:16 highlight Short."""
     v_path = Path(video_path)
@@ -378,22 +402,25 @@ def run_delivery_production_suite(
     eff_title = str(title or episode_id).strip()
     eff_srt = Path(srt_path) if (srt_path is not None and str(srt_path).strip()) else None
     eff_script = Path(script_path) if (script_path is not None and str(script_path).strip()) else None
+    eff_paid_key = resolve_paid_image_api_key(paid_api_key)
     errors: List[str] = []
     branding_info: Dict[str, Any] = {"branding_type": "skipped", "applied": False}
 
     # 1) Intro/Outro (16:9) or Watermark (9:16)
     if not skip_branding and _env_flag("ENABLE_BRANDING", True):
         try:
-            branding_info = apply_branding_to_video(
-                v_path,
-                mode_code=mc,
-                episode_id=episode_id,
-                title=eff_title,
-                aspect_ratio=aspect_ratio,
-                srt_path=eff_srt,
-                covers_dir=covers_dir,
-                bgm_path=bgm_path,
-            )
+            brand_kwargs: Dict[str, Any] = {
+                "mode_code": mc,
+                "episode_id": episode_id,
+                "title": eff_title,
+                "aspect_ratio": aspect_ratio,
+                "srt_path": eff_srt,
+                "covers_dir": covers_dir,
+                "bgm_path": bgm_path,
+            }
+            if eff_paid_key or paid_api_key is not None:
+                brand_kwargs["paid_api_key"] = eff_paid_key
+            branding_info = apply_branding_to_video(v_path, **brand_kwargs)
             print(
                 f"🎨 [ProdSuite Branding] mode={mc} type={branding_info.get('branding_type')} applied={branding_info.get('applied')}",
                 flush=True,
@@ -455,14 +482,19 @@ def run_delivery_production_suite(
     # 4) Auto Thumbnail (<episode>_thumb.jpg)
     thumb_path = ""
     try:
+        thumb_kwargs: Dict[str, Any] = {
+            "video_path": v_path if v_path.is_file() else None,
+            "covers_dir": covers_dir,
+            "aspect_ratio": aspect_ratio,
+        }
+        if eff_paid_key or paid_api_key is not None:
+            thumb_kwargs["paid_api_key"] = eff_paid_key
         th_res = auto_thumbnail_engine.create_episode_thumbnail(
             mc or "02",
             episode_id,
             eff_title,
             out_dir,
-            video_path=v_path if v_path.is_file() else None,
-            covers_dir=covers_dir,
-            aspect_ratio=aspect_ratio,
+            **thumb_kwargs,
         )
         tp = Path(th_res["thumb_path"])
         if tp.is_file():

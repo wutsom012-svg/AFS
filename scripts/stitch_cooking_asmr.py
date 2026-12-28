@@ -4,13 +4,19 @@ import re
 import shutil
 import struct
 import subprocess
+import time
 import wave
 from pathlib import Path
 
 import requests
 
+UA_HEADERS = {"User-Agent": "AnimeStudioFactory/14.1"}
+_RETRY_CODES = {408, 429, 500, 502, 503, 504}
+
 JOB_ID = str(os.getenv("JOB_ID", "") or "").strip()
-GAS_DRIVE_URL = str(os.getenv("GAS_DRIVE_URL", "") or os.getenv("GAS_URL", "") or "").strip()
+GAS_DRIVE_URL = str(
+    os.getenv("GAS_DRIVE_URL", "") or os.getenv("GAS_URL", "") or os.getenv("DHARMA_GAS_URL", "") or ""
+).strip()
 MENU_TITLE = str(os.getenv("MENU_TITLE", "3D Cozy Cooking ASMR") or "3D Cozy Cooking ASMR").strip()
 ASMR_EQ = str(os.getenv("ASMR_EQ", "true") or "true").strip().lower() in ("1", "true", "yes", "on")
 COZY_BGM = str(os.getenv("COZY_BGM", "true") or "true").strip().lower() in ("1", "true", "yes", "on")
@@ -32,28 +38,60 @@ def natural_key(p: Path):
 def download_from_drive(file_id: str, dest: Path):
     sess = requests.Session()
     url = f"https://drive.google.com/uc?export=download&id={file_id}"
-    r = sess.get(url, stream=True, timeout=120)
-    # รองรับหน้ายืนยันไฟล์ใหญ่ของ Google Drive
-    if "text/html" in r.headers.get("Content-Type", "").lower():
-        m = re.search(r'confirm=([0-9A-Za-z_-]+)', r.text)
-        token = m.group(1) if m else "t"
-        r = sess.get(f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm={token}", stream=True, timeout=120)
-    r.raise_for_status()
-    with open(dest, "wb") as f:
-        for chunk in r.iter_content(chunk_size=65536):
-            if chunk:
-                f.write(chunk)
+    last_err = None
+    for attempt in range(3):
+        try:
+            r = sess.get(url, headers=UA_HEADERS, stream=True, timeout=120)
+            # รองรับหน้ายืนยันไฟล์ใหญ่ของ Google Drive
+            if "text/html" in r.headers.get("Content-Type", "").lower():
+                m = re.search(r'confirm=([0-9A-Za-z_-]+)', r.text)
+                token = m.group(1) if m else "t"
+                r = sess.get(
+                    f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm={token}",
+                    headers=UA_HEADERS,
+                    stream=True,
+                    timeout=120,
+                )
+            if r.status_code in _RETRY_CODES and attempt < 2:
+                time.sleep(1.5 * (2 ** attempt))
+                continue
+            r.raise_for_status()
+            with open(dest, "wb") as f:
+                for chunk in r.iter_content(chunk_size=65536):
+                    if chunk:
+                        f.write(chunk)
+            break
+        except Exception as ex:
+            last_err = ex
+            if attempt < 2:
+                time.sleep(1.5 * (2 ** attempt))
+                continue
+            raise
+    else:
+        raise last_err or RuntimeError(f"Drive download failed: {file_id}")
     assert dest.exists() and dest.stat().st_size > 20_000, f"❌ ดาวน์โหลด {dest.name} จาก Drive ไม่สมบูรณ์ (size={dest.stat().st_size if dest.exists() else 0})"
 
 
 def fetch_clips_from_gas_drive(tmp_in: Path):
-    assert GAS_DRIVE_URL, "❌ ไม่พบ GAS_DRIVE_URL สำหรับดึงคลิปจาก Google Drive"
+    assert GAS_DRIVE_URL, "❌ ไม่พบ GAS_DRIVE_URL / GAS_URL / DHARMA_GAS_URL สำหรับดึงคลิปจาก Google Drive"
     params = {"action": "list_cooking_shots"}
     if JOB_ID:
         params["job_id"] = JOB_ID
     print(f"☁️ กำลังดึงรายการช็อตจาก Google Drive ผ่าน GAS (job_id={JOB_ID or 'LATEST'})...", flush=True)
-    r = requests.get(GAS_DRIVE_URL, params=params, timeout=60)
-    assert r.status_code == 200, f"❌ GAS HTTP {r.status_code}: {r.text[:200]}"
+    r = None
+    for attempt in range(3):
+        try:
+            r = requests.get(GAS_DRIVE_URL, params=params, headers=UA_HEADERS, timeout=60)
+            if r.status_code in _RETRY_CODES and attempt < 2:
+                time.sleep(1.5 * (2 ** attempt))
+                continue
+            break
+        except Exception:
+            if attempt < 2:
+                time.sleep(1.5 * (2 ** attempt))
+                continue
+            raise
+    assert r is not None and r.status_code == 200, f"❌ GAS HTTP {getattr(r, 'status_code', 'ERR')}: {getattr(r, 'text', '')[:200]}"
     data = r.json()
     assert data.get("ok") and data.get("shots"), f"❌ ไม่พบคลิปใน Google Drive: {data}"
 
@@ -211,7 +249,7 @@ def main():
     shutil.rmtree(tmp_dir, ignore_errors=True)
     if CLEANUP_DRIVE and GAS_DRIVE_URL:
         try:
-            requests.post(GAS_DRIVE_URL, json={"action": "cleanup_cooking_job", "job_id": resolved_job}, timeout=30)
+            requests.post(GAS_DRIVE_URL, headers=UA_HEADERS, json={"action": "cleanup_cooking_job", "job_id": resolved_job}, timeout=30)
             print(f"🧹 ล้างโฟลเดอร์คิว {resolved_job} ใน Google Drive แล้ว", flush=True)
         except Exception as ex:
             print(f"⚠️ ข้ามขั้นล้าง Drive: {ex}", flush=True)

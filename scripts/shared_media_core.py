@@ -243,6 +243,98 @@ def gemini_tts_with_cooldown(
     return False
 
 
+def synthesize_edge_tts_safe(
+    text: str,
+    out_media: Path,
+    *,
+    voice: str = "th-TH-NiwatNeural",
+    rate: str = "+0%",
+    pitch: str = "",
+    timeout: int = 60,
+    max_attempts: int = 3,
+    fallback_gtts: bool = True,
+    fallback_silence: bool = True,
+    min_bytes: int = 500,
+    run_fn: Any = None,
+) -> bool:
+    """Synthesize speech via Edge-TTS CLI with retries, alternate voice, gTTS, and silent fallback."""
+    out_p = Path(out_media)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    safe_text = str(text or "").strip() or " "
+    v_str = str(voice or "th-TH-NiwatNeural").strip()
+    is_en = v_str.lower().startswith("en-")
+    if is_en:
+        alt_voice = "en-US-GuyNeural" if "jenny" in v_str.lower() or "aria" in v_str.lower() else "en-US-JennyNeural"
+        gtts_lang = "en"
+    else:
+        alt_voice = "th-TH-NiwatNeural" if ("premwadee" in v_str.lower() or "achara" in v_str.lower()) else "th-TH-PremwadeeNeural"
+        gtts_lang = "th"
+    runner = run_fn if run_fn is not None else subprocess.run
+    attempts = max(1, int(max_attempts))
+
+    for attempt in range(1, attempts + 1):
+        try_voice = alt_voice if (attempt == attempts and attempts >= 2) else v_str
+        try_pitch = "" if (attempt == attempts and attempts >= 2) else str(pitch or "").strip()
+        cmd = [sys.executable, "-m", "edge_tts", "--voice", try_voice, f"--rate={rate}"]
+        if try_pitch:
+            cmd.append(f"--pitch={try_pitch}")
+        cmd.extend(["--text", safe_text, "--write-media", str(out_p)])
+        try:
+            proc = runner(
+                cmd,
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout,
+            )
+            rc = getattr(proc, "returncode", 0)
+            if rc == 0 and out_p.is_file() and out_p.stat().st_size > min_bytes:
+                return True
+            print(f"  ⚠️ [Edge-TTS Safe] attempt {attempt}/{attempts} ({try_voice}) rc={rc}", flush=True)
+        except Exception as ex:
+            print(f"  ⚠️ [Edge-TTS Safe] attempt {attempt}/{attempts} ({try_voice}) err={str(ex)[:80]}", flush=True)
+        if attempt < attempts:
+            time.sleep(1.0 * attempt)
+
+    if fallback_gtts:
+        try:
+            from gtts import gTTS
+
+            gTTS(text=safe_text, lang=gtts_lang, slow=False).save(str(out_p))
+            if out_p.is_file() and out_p.stat().st_size > min_bytes:
+                print(f"  ↪️ [Edge-TTS Safe] fallback gTTS ({gtts_lang}) succeeded -> {out_p.name}", flush=True)
+                return True
+        except Exception as ex:
+            print(f"  ⚠️ [Edge-TTS Safe] gTTS fallback failed: {str(ex)[:80]}", flush=True)
+
+    if fallback_silence:
+        est_dur = max(1.2, min(12.0, len(safe_text) / 14.0))
+        sil_cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+            "-t", f"{est_dur:.2f}",
+        ]
+        if out_p.suffix.lower() == ".mp3":
+            sil_cmd.extend(["-c:a", "libmp3lame", "-b:a", "128k"])
+        else:
+            sil_cmd.extend(["-c:a", "pcm_s16le"])
+        sil_cmd.append(str(out_p))
+        try:
+            proc = runner(
+                sil_cmd,
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+            )
+            if getattr(proc, "returncode", 1) == 0 and out_p.is_file() and out_p.stat().st_size > 200:
+                print(f"  🛟 [Edge-TTS Safe] generated {est_dur:.1f}s silent fallback -> {out_p.name}", flush=True)
+                return True
+        except Exception as ex:
+            print(f"  ⚠️ [Edge-TTS Safe] silent fallback failed: {str(ex)[:80]}", flush=True)
+    return False
+
+
 def sanitize_positive_flux_prompt(prompt: str, strip_photo_terms: bool = False) -> str:
     """Strip Thai characters, AI-slop tokens, and pink-elephant 'NO <visual>' clauses (keeping no text/watermark/letters)."""
     s = re.sub(r"[\u0E00-\u0E7F]+", " ", str(prompt or ""))

@@ -80,6 +80,11 @@ on:
         required: false
 permissions:
   contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   run_math_battle:
     runs-on: ubuntu-latest
@@ -178,6 +183,10 @@ jobs:
     if: ${{ github.event.inputs.niche_mode == 'MATH_BATTLE' || contains(github.event.inputs.niche_mode, 'ดวลคณิต') }}
     env:
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
+      PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
+      DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
       KEY_PRIORITY: FREE_ONLY
   run_physics_game:
     runs-on: ubuntu-latest
@@ -252,7 +261,7 @@ jobs:
       run: python scripts/resolve_defaults.py
     - name: Commit Updated Physics Defaults
       if: env.SHOULD_SAVE_DEFAULTS == 'true'
-      run: "git config user.name \"github-actions[bot]\"\ngit config user.email \"bot@localhost\"\ngit add factory_defaults.json\nif ! git diff --cached --quiet; then\n  git commit -m \"chore: update physics defaults from GitHub Actions UI\"\n  git push\nfi\n"
+      run: "git config user.name \"github-actions[bot]\"\ngit config user.email \"bot@localhost\"\ngit add factory_defaults.json\nif ! git diff --cached --quiet; then\n  git commit -m \"chore: update physics defaults from GitHub Actions UI\"\n  git pull --rebase --autostash origin main || true\n  git push\nfi\n"
     - name: Generate & Render Physics Simulation via gemini-4-hydrogen
       if: env.SKIP_RUN != 'true'
       env:
@@ -314,6 +323,10 @@ jobs:
     if: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.niche_mode == 'PHYSICS_GAME' || contains(github.event.inputs.niche_mode, 'ฟิสิกส์'))) || (github.event_name == 'schedule' && vars.MASTER_ENABLED == 'true' && vars.ENABLE_ARCADE_ASMR == 'true') }}
     env:
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
+      PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
+      DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
       KEY_PRIORITY: FREE_ONLY
   run_cooking_asmr:
     runs-on: ubuntu-latest
@@ -410,4 +423,8 @@ jobs:
     if: ${{ github.event.inputs.niche_mode == 'COOKING_ASMR' || contains(github.event.inputs.niche_mode, 'ทำอาหาร') }}
     env:
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
+      PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
+      DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
       KEY_PRIORITY: FREE_ONLY

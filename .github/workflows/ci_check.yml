@@ -17,6 +17,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   ci-check:
     name: 1. ตรวจโค้ดอัตโนมัติ (CI Check)
@@ -35,7 +39,7 @@ jobs:
         run: pip install -q pyyaml pillow numpy requests
 
       - name: Compile Python Sources
-        run: python3 -m py_compile scripts/*.py tests/test_smoke.py
+        run: python3 -m py_compile scripts/*.py tests/*.py
 
       - name: Validate Workflow YAML
         run: |

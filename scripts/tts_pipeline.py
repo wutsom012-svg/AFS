@@ -21,7 +21,7 @@ def get_audio_duration(mp3_path: Path) -> float:
 
 async def _edge_save(text: str, voice: str, rate: str, out_path: Path):
     comm = edge_tts.Communicate(text=text, voice=voice, rate=rate)
-    await comm.save(str(out_path))
+    await asyncio.wait_for(comm.save(str(out_path)), timeout=45.0)
 
 def synthesize_one(text: str, out_path: Path, voice_gender: str = "FEMALE", rate: str = "+6%"):
     primary_voice = "th-TH-PremwadeeNeural" if voice_gender.upper() == "FEMALE" else "th-TH-NiwatNeural"

@@ -32,6 +32,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   diecut-characters:
     runs-on: ubuntu-latest
@@ -81,5 +85,5 @@ jobs:
             exit 0
           fi
           git commit -m "chore: auto die-cut character stickers [skip ci]"
-          git pull --rebase origin main
+          git pull --rebase --autostash origin main
           git push origin HEAD:main

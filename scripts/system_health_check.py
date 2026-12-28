@@ -69,6 +69,15 @@ def _load_json_dict(path: Path) -> Tuple[bool, bool, Dict[str, Any]]:
         return True, False, {}
 
 
+def resolve_paid_image_api_key(env: Optional[Mapping[str, str]] = None) -> str:
+    """Resolve paid image key: GEMINI_IMAGE_PAID_KEY primary, PAID_IMAGE_API_KEY fallback."""
+    source = os.environ if env is None else env
+    return (
+        str(source.get("GEMINI_IMAGE_PAID_KEY") or "").strip()
+        or str(source.get("PAID_IMAGE_API_KEY") or "").strip()
+    )
+
+
 def check_secrets(env: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
     """Check presence of core and optional secrets strictly as SET or MISSING."""
     source = os.environ if env is None else env
@@ -83,11 +92,7 @@ def check_secrets(env: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
 
     for key in OPTIONAL_SECRETS:
         if key == "GEMINI_IMAGE_PAID_KEY":
-            has_val = bool(
-                str(source.get("GEMINI_IMAGE_PAID_KEY") or "").strip()
-                or str(source.get("PAID_IMAGE_API_KEY") or "").strip()
-            )
-            status = "SET" if has_val else "MISSING"
+            status = "SET" if resolve_paid_image_api_key(source) else "MISSING"
         else:
             status = "SET" if str(source.get(key) or "").strip() else "MISSING"
         optional[key] = status

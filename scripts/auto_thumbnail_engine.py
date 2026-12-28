@@ -19,8 +19,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import requests
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageStat
@@ -254,14 +255,26 @@ def _save_fitted_image(
     return out_path.is_file() and out_path.stat().st_size > 0
 
 
-def _resolve_paid_image_api_key(explicit_key: Optional[str] = None) -> str:
+def resolve_paid_image_api_key(
+    explicit_key: Optional[str] = None,
+    env: Optional[Mapping[str, str]] = None,
+) -> str:
     """Resolve paid image API key: explicit arg -> GEMINI_IMAGE_PAID_KEY -> PAID_IMAGE_API_KEY."""
     if explicit_key is not None:
         return str(explicit_key).strip()
+    source = os.environ if env is None else env
     return (
-        str(os.getenv(PAID_IMAGE_ENV_VAR) or "").strip()
-        or str(os.getenv(PAID_IMAGE_FALLBACK_ENV_VAR) or "").strip()
+        str(source.get(PAID_IMAGE_ENV_VAR) or "").strip()
+        or str(source.get(PAID_IMAGE_FALLBACK_ENV_VAR) or "").strip()
     )
+
+
+def _resolve_paid_image_api_key(explicit_key: Optional[str] = None) -> str:
+    """Backward-compatible alias for `resolve_paid_image_api_key`."""
+    return resolve_paid_image_api_key(explicit_key)
+
+
+_PAID_RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 
 
 def generate_paid_cover_image(
@@ -272,7 +285,7 @@ def generate_paid_cover_image(
     timeout: int = 65,
 ) -> bool:
     """Generate a 16:9 background cover using `GEMINI_IMAGE_PAID_KEY` (fallback: `PAID_IMAGE_API_KEY`)."""
-    eff_key = _resolve_paid_image_api_key(api_key)
+    eff_key = resolve_paid_image_api_key(api_key)
     if not eff_key:
         return False
 
@@ -280,26 +293,50 @@ def generate_paid_cover_image(
     models_queue = list(dict.fromkeys([m for m in (pref_model, *PAID_IMAGE_MODELS) if m]))
     ar_tag = "16:9" if size[0] >= size[1] else "9:16"
     p_out = Path(out_path)
+    req_headers = {"User-Agent": "AnimeStudioFactory/14.1"}
+    retry_delays = (1.0, 2.0)
 
     for mdl in models_queue:
         for use_img_cfg in (True, False):
             gen_cfg: Dict[str, Any] = {"responseModalities": ["IMAGE"]}
             if use_img_cfg:
                 gen_cfg["imageConfig"] = {"aspectRatio": ar_tag}
-            try:
-                resp = requests.post(
-                    f"{API_BASE_GEMINI}/{mdl}:generateContent?key={eff_key}",
-                    json={
-                        "contents": [{"parts": [{"text": str(prompt or "").strip()}]}],
-                        "generationConfig": gen_cfg,
-                    },
-                    timeout=timeout,
-                )
-            except Exception as ex:
-                print(
-                    f"⚠️ [AutoCover] {mdl} request error: {redact_key_error(ex)}",
-                    flush=True,
-                )
+            resp = None
+            req_failed = False
+            for attempt in range(len(retry_delays) + 1):
+                try:
+                    resp = requests.post(
+                        f"{API_BASE_GEMINI}/{mdl}:generateContent?key={eff_key}",
+                        headers=req_headers,
+                        json={
+                            "contents": [{"parts": [{"text": str(prompt or "").strip()}]}],
+                            "generationConfig": gen_cfg,
+                        },
+                        timeout=timeout,
+                    )
+                except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as ex:
+                    if attempt < len(retry_delays):
+                        time.sleep(retry_delays[attempt])
+                        continue
+                    print(
+                        f"⚠️ [AutoCover] {mdl} request error: {redact_key_error(ex)}",
+                        flush=True,
+                    )
+                    req_failed = True
+                    break
+                except Exception as ex:
+                    print(
+                        f"⚠️ [AutoCover] {mdl} request error: {redact_key_error(ex)}",
+                        flush=True,
+                    )
+                    req_failed = True
+                    break
+                if resp.status_code in _PAID_RETRYABLE_STATUSES and attempt < len(retry_delays):
+                    time.sleep(retry_delays[attempt])
+                    continue
+                break
+
+            if req_failed or resp is None:
                 break
 
             if resp.status_code == 200:

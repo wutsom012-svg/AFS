@@ -80,6 +80,11 @@ name: '09 🎬 อนิเมะเรื่องยาว & ตำนาน�
 permissions:
   actions: write
   contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   plan-and-script:
     name: 1. Plan & Generate Script
@@ -160,6 +165,7 @@ jobs:
         git add factory_defaults.json
         if ! git diff --cached --quiet; then
           git commit -m "chore: update anime defaults from GitHub Actions UI"
+          git pull --rebase --autostash origin main || true
           git push
         fi
     - name: Resolve Anime Action Mode (V12.1 Unified)
@@ -188,6 +194,7 @@ jobs:
       env:
         GAS_URL: ${{ secrets.GAS_URL }}
         GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+        GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         USE_PAID_NANO_BANANA: ${{ github.event.inputs.use_paid_nano_banana || 'false' }}
         ENABLE_TRANSITION_SFX: ${{ github.event.inputs.enable_transition_sfx || 'false' }}
         ENABLE_SINGLE_SHOT_TTS: ${{ github.event.inputs.use_single_shot_tts == 'false' && 'false' || 'true' }}
@@ -268,6 +275,7 @@ jobs:
         HF_TOKEN: ${{ secrets.HF_TOKEN }}
         GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
         GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
+        PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
         USE_PAID_NANO_BANANA: ${{ github.event.inputs.use_paid_nano_banana || 'false' }}
         IMAGE_ENGINE: ${{ github.event.inputs.use_paid_nano_banana == 'true' && 'HYBRID_NANO_BANANA' || 'FREE_FLUX_ONLY' }}
         ENABLE_TRANSITION_SFX: ${{ github.event.inputs.enable_transition_sfx || 'false' }}

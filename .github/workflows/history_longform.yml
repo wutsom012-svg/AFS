@@ -50,6 +50,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   render:
     if: ${{ github.event_name == 'workflow_dispatch' || (vars.MASTER_ENABLED == 'true' && vars.ENABLE_HISTORY_LONGFORM == 'true') }}
@@ -70,6 +74,7 @@ jobs:
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
+      PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
       CF_ACCOUNTS: ${{ secrets.CF_ACCOUNTS }}
       CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
@@ -120,7 +125,7 @@ jobs:
           mkdir -p ~/.local/share/fonts
           curl -sL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o ~/.local/share/fonts/Kanit-Bold.ttf || true
           fc-cache -f >/dev/null 2>&1 || true
-          pip install -q pyyaml requests pillow numpy edge-tts google-genai pythainlp pypdf
+          pip install -q pyyaml requests pillow numpy edge-tts gTTS google-genai pythainlp pypdf
 
       - name: Install Playwright Chromium
         run: |
@@ -172,6 +177,6 @@ jobs:
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git add episodes/history_topics_cursor.json
             git commit -m "chore(history): advance topic cursor [skip ci]"
-            git pull --rebase origin main
+            git pull --rebase --autostash origin main
             git push origin main
           fi
