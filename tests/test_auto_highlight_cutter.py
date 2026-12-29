@@ -292,7 +292,7 @@ class TestAutoHighlightCutter(unittest.TestCase):
             self.assertEqual(len(ffmpeg_calls), 1)
             cmd = ffmpeg_calls[0]
             self.assertIn("-ss", cmd)
-            self.assertEqual(cmd[cmd.index("-ss") + 1], "30.000")
+            self.assertEqual(cmd[cmd.index("-ss") + 1], "35.000")
             self.assertEqual(cmd[cmd.index("-t") + 1], "45.000")
             self.assertEqual(cmd[-1], str(out_dir / "EP01_SHORT.mp4"))
 
@@ -300,13 +300,40 @@ class TestAutoHighlightCutter(unittest.TestCase):
             self.assertIn("scale=-1:1920,crop=1080:1920", fc)
             self.assertNotIn("boxblur", fc)
             self.assertIn("subtitles=", fc)
-            self.assertIn("drawtext=", fc)
-            self.assertIn("w*0.85", fc)
-            self.assertIn("h*0.75", fc)
-            self.assertIn("กดดูตอนเต็มที่ช่อง", fc)
+            self.assertNotIn("drawtext=", fc)
             sz = ahc.compute_safe_zone_9x16(1080, 1920)
             self.assertGreaterEqual(sz.margin_right_px, 164)
             self.assertGreaterEqual(sz.margin_bottom_px, 350)
+
+    def test_partial_cue_slicing_and_no_orphan_thai_prefix(self) -> None:
+        long_entries = [
+            {"index": 1, "start_sec": 0.0, "end_sec": 40.0, "text": "เมื่อมีความทุกข์กาย ความทุกข์ใจ ความโศกเศร้า และความคับแค้นใจ จึงควรฝึกใจให้สงบเย็น"},
+        ]
+        partial = ahc.slice_srt_entries(long_entries, 10.0, 22.0)
+        self.assertEqual(len(partial), 1)
+        self.assertLess(len(partial[0]["text"]), len(long_entries[0]["text"]))
+
+        # Wrap/rechunk must not leave a trailing lone 'ความ' orphan cue
+        orphan_entries = [
+            {
+                "index": 1,
+                "start_sec": 0.0,
+                "end_sec": 12.0,
+                "text": "เมื่อมีภพจึงเกิดการเกิด และเมื่อมีการเกิด ความแก่ ความตาย ความ",
+            }
+        ]
+        rechunked = ahc.rechunk_srt_entries_for_vertical(orphan_entries, max_chars_per_line=20, max_lines=2)
+        self.assertTrue(rechunked)
+        last_txt = rechunked[-1]["text"].replace("\n", "").replace(" ", "")
+        self.assertNotEqual(last_txt, "ความ")
+
+        # tripitaka_audiobook_engine._thai_word_split_long must not end a chunk on bare 'ความ'
+        import tripitaka_audiobook_engine as ab
+
+        sample = "ความทุกข์เกิดขึ้นเพราะไม่รู้ ความโศกเศร้า ความคร่ำครวญ ความคับแค้นใจย่อมตามมา"
+        parts = ab._thai_word_split_long(sample, 34)
+        for p in parts:
+            self.assertFalse(p.endswith(" ความ"), f"Dangling ความ at end of chunk: {p!r}")
 
     def test_cli_main_smoke(self) -> None:
         with tempfile.TemporaryDirectory() as td:

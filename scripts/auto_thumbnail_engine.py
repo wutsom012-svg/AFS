@@ -87,7 +87,7 @@ MODE_ALIASES: Dict[str, str] = {
 
 _MODE_VISUAL_MOODS: Dict[str, str] = {
     "01": "warm candlelit ancient Indian forest monastery atmosphere, serene wisdom ambiance",
-    "02": "cinematic atmospheric sacred realism, deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures",
+    "02": "cinematic atmospheric sacred realism, ancient Indian Buddhist forest sanctuary, deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures",
     "03": "cinematic historical documentary realism, 35mm film photography aesthetic, dramatic chiaroscuro lighting, authentic ancient period architecture and textures, atmospheric depth",
     "09": "Solo Leveling manhwa anime film still, crisp cel shading, mysterious dramatic rim lighting",
     "92": "epic theatrical documentary compilation scene, deep moody lighting rays, layered depth",
@@ -819,9 +819,9 @@ def _extract_thai_only_phrase(raw: str) -> str:
     cleaned = re.sub(r"\(\s*ตอนที่\s*\d+(?:/\d+)?\s*\)", " ", cleaned)
     cleaned = re.sub(r"\(\s*\d+(?:st|nd|rd|th)?\s*\)", " ", cleaned, flags=re.IGNORECASE)
 
-    # Prefer the subtitle right side of `—` / `–` / `|` when the left side is a generic series prefix
-    if re.search(r"[—–|]", cleaned):
-        parts = [p.strip() for p in re.split(r"[—–|]", cleaned) if p.strip()]
+    # Prefer the subtitle right side of `—` / `–` / `|` / `:` when the left side is a generic series prefix
+    if re.search(r"[—–|:]", cleaned):
+        parts = [p.strip() for p in re.split(r"[—–|:]", cleaned) if p.strip()]
         if len(parts) >= 2:
             left_th = _THAI_CHAR_RE.findall(parts[0])
             right_raw = " ".join(parts[1:])
@@ -852,6 +852,14 @@ def _extract_thai_only_phrase(raw: str) -> str:
         if not _THAI_CHAR_RE.search(tok) and not re.fullmatch(r"\d+", tok):
             continue
         thai_tokens.append(tok)
+
+    # Drop leading generic series prefix token if meaningful Thai topic tokens remain
+    while len(thai_tokens) >= 2 and thai_tokens[0] in _GENERIC_SERIES_PREFIXES:
+        rem_th = sum(len(_THAI_CHAR_RE.findall(t)) for t in thai_tokens[1:])
+        if rem_th >= 6:
+            thai_tokens.pop(0)
+        else:
+            break
 
     # Remove bare lone episode digits orphaned at start/end (keep numbers after 'ที่', e.g. 'โพธิสูตรที่ 1')
     while thai_tokens and re.fullmatch(r"\d+", thai_tokens[0]):
@@ -1316,6 +1324,7 @@ def render_thumbnail(
     font_path: Optional[Union[str, Path]] = None,
     repo_root: Optional[Union[str, Path]] = None,
     placement: Optional[str] = None,
+    mode: str = "",
 ) -> Path:
     """Render a High-CTR Thai thumbnail (1-3 words, <=18 chars) on negative space, reserving bottom-right 20%."""
     w, h = int(size[0]), int(size[1])
@@ -1339,7 +1348,7 @@ def render_thumbnail(
 
     canvas = _paste_logo(canvas, logo_path, position=logo_pos, max_w_ratio=0.14, max_h_ratio=0.14, margin=max(20, int(w * 0.025)))
 
-    short_headline = compact_thai_headline(headline, max_words=3, max_chars=18)
+    short_headline = compact_thai_headline(headline, max_words=3, max_chars=18, mode=mode)
     if short_headline:
         probe = ImageDraw.Draw(canvas)
         if w >= h:
@@ -1475,6 +1484,7 @@ def create_episode_thumbnail(
         size=size,
         font_path=font_path,
         placement=placement,
+        mode=mode_code,
     )
     return {
         "thumb_path": thumb_path,

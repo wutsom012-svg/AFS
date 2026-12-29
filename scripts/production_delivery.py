@@ -579,8 +579,12 @@ def run_delivery_production_suite(
         if mp.is_file():
             meta_json_path = str(mp)
         if not seo_res.get("used_fallback"):
-            yt_titles = ((seo_res.get("meta") or {}).get("youtube") or {}).get("titles") or []
-            if yt_titles:
+            seo_meta = seo_res.get("meta") or {}
+            thumb_hook = str(seo_meta.get("thumbnail_hook") or "").strip()
+            yt_titles = (seo_meta.get("youtube") or {}).get("titles") or []
+            if thumb_hook:
+                seo_headline_hint = thumb_hook
+            elif yt_titles:
                 seo_headline_hint = str(yt_titles[0] or "").strip()
         print(f"📝 [ProdSuite SEO] {cp.name} (fallback={seo_res.get('used_fallback')})", flush=True)
     except Exception as ex:

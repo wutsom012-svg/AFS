@@ -109,9 +109,36 @@ FALLBACK_VISUAL_PROMPTS = [
     "gentle mist rolling across a peaceful sacred lotus lake framed by ancient gnarled Bodhi branches at twilight",
 ]
 
+def _sanitize_mode02_prompt(text: str) -> str:
+    """Replace hanging/paper/temple lantern and East Asian pagoda/eave terms with ancient Indian Buddhist phrasing."""
+    s = str(text or "")
+    if not s:
+        return s
+    s = re.sub(
+        r"\b(?:hanging\s+|paper\s+|red\s+|chinese\s+|temple\s+|glowing\s+)?lanterns?\b",
+        "terracotta clay oil lamps",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"\b(?:tiered\s+|chinese\s+)?pagodas?\b",
+        "ancient Indian hemispherical sandstone stupa",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"\bcurved\s+(?:temple\s+|roof\s+)?eaves\b",
+        "weathered sandstone colonnade",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    return s
+
+
 TRIPITAKA_STYLE_PREFIX = (
-    "cinematic ultra-detailed atmospheric realism, deep teal and emerald twilight sky, "
-    "warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
+    "cinematic ultra-detailed atmospheric realism, ancient Indian Buddhist sanctuary, deep teal and emerald twilight sky, "
+    "warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
     "dramatic depth of field, rich realistic textures, 8k film still, "
     "NO wax crayon, NO oil pastel, NO flat illustration, NO text, NO watermark"
 )
@@ -735,15 +762,60 @@ def _find_book_file(requested: str) -> Path:
 
 # -------------------- Thai-Safe Chunking & Cursor --------------------
 
+_THAI_NO_ORPHAN_END = frozenset({
+    "ความ", "การ", "ผู้", "ไม่", "จะ", "ได้", "ที่", "ซึ่ง", "อัน",
+    "ใน", "ของ", "และ", "หรือ", "แต่", "เมื่อ", "เพราะ", "จึง",
+    "จาก", "กับ", "เพื่อ", "โดย", "แห่ง", "อย่าง", "เป็น", "มี", "ถูก", "ถือ",
+})
+
+
+def _merge_thai_orphan_tokens(tokens: List[str]) -> List[str]:
+    """Merge Thai leading prefixes/connectors with the following non-space token so lines never end dangling."""
+    merged: List[str] = []
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tk = tokens[i]
+        if tk in _THAI_NO_ORPHAN_END and i + 1 < n:
+            if not tokens[i + 1].isspace():
+                merged.append(tk + tokens[i + 1])
+                i += 2
+                continue
+        if tk == "ถือ" and i + 1 < n and tokens[i + 1].startswith("มั่น"):
+            merged.append(tk + tokens[i + 1])
+            i += 2
+            continue
+        merged.append(tk)
+        i += 1
+    return merged
+
+
 def _thai_word_split_long(text: str, max_chars: int) -> List[str]:
     s = str(text or "").strip()
     if len(s) <= max_chars:
         return [s] if s else []
-    try:
-        from pythainlp.tokenize import word_tokenize
-        toks = [t for t in word_tokenize(s, engine="newmm") if t]
-    except Exception:
-        toks = re.split(r"(\s+)", s)
+    # First prefer packing by natural whitespace-delimited clauses
+    clauses = [c for c in re.split(r"\s+", s) if c]
+    if len(clauses) > 1:
+        toks: List[str] = []
+        for ci, cl in enumerate(clauses):
+            if len(cl) <= max_chars:
+                toks.append(cl)
+            else:
+                try:
+                    from pythainlp.tokenize import word_tokenize
+                    sub_t = [t for t in word_tokenize(cl, engine="newmm") if t]
+                except Exception:
+                    sub_t = [cl]
+                toks.extend(_merge_thai_orphan_tokens(sub_t))
+            if ci < len(clauses) - 1:
+                toks.append(" ")
+    else:
+        try:
+            from pythainlp.tokenize import word_tokenize
+            toks = _merge_thai_orphan_tokens([t for t in word_tokenize(s, engine="newmm") if t])
+        except Exception:
+            toks = re.split(r"(\s+)", s)
     chunks: List[str] = []
     buf = ""
     for tk in toks:
@@ -848,8 +920,8 @@ def _plan_visual_prompts_zero_llm(n_images: int, is_landscape: bool) -> List[str
     frame_tag = "wide 16:9 cinematic composition with generous headroom" if is_landscape else "vertical 9:16 cinematic portrait composition"
     style_prefix = TRIPITAKA_STYLE_PREFIX
     style_suffix = (
-        f"authentic ancient Indian forest and Thai teakwood sandstone Buddhist monastery atmosphere, "
-        f"deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, "
+        f"authentic ancient Indian forest monastery, sacred Bodhi tree, weathered hemispherical Sanchi sandstone stupa, "
+        f"deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, volumetric god rays, "
         f"soft glowing golden lotus and floating fireflies, peaceful contemplative mood, {frame_tag}, no text, no watermark, no letters"
     )
     chosen = list(FALLBACK_VISUAL_PROMPTS)
@@ -1364,6 +1436,7 @@ def _render_long_video_ffmpeg(
     seg_wavs: Optional[List[Path]] = None,
     branding: Optional[Dict[str, Optional[Path]]] = None,
     clean_mp4: Optional[Path] = None,
+    out_cue_records: Optional[List[Dict[str, Any]]] = None,
 ) -> Path:
     width, height = _parse_resolution(cfg)
     fps = int(cfg.get("fps") or 15)
@@ -1390,6 +1463,7 @@ def _render_long_video_ffmpeg(
     cue_plan: List[List[Tuple[float, float, int]]] = []
     cue_html_all: List[str] = []
     if cfg.get("subtitles_enabled", True):
+        cum_cue_t = 0.0
         for s_idx, (txt, dur) in enumerate(zip(seg_texts, seg_durs)):
             clean_txt = sanitize_narration_for_tts_and_srt(txt) if cfg.get("source_mode") != "DUAL_EN_AB" else txt
             cues = _split_sub_cues(clean_txt or txt, max_cue_chars, pure_engine)
@@ -1399,7 +1473,17 @@ def _render_long_video_ffmpeg(
             for c_txt, (st_c, en_c) in zip(cues, spans):
                 cue_html_all.append(_format_sub_two_lines(c_txt, is_land, pure_engine))
                 seg_cues.append((st_c, en_c, len(cue_html_all) - 1))
+                if out_cue_records is not None and str(c_txt).strip():
+                    out_cue_records.append(
+                        {
+                            "line_id": len(out_cue_records) + 1,
+                            "start_sec": round(cum_cue_t + float(st_c), 3),
+                            "end_sec": round(cum_cue_t + float(en_c), 3),
+                            "text_display": str(c_txt).strip(),
+                        }
+                    )
             cue_plan.append(seg_cues)
+            cum_cue_t += float(dur)
     sub_pngs = _render_subtitle_pngs_chromium(cue_html_all, work_dir / "_subs", width, sub_h, is_land) if cue_html_all else []
 
     n_shots = max(1, len(shot_jpgs))
@@ -3133,7 +3217,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         else:
             safe_fallback_p = (
                 f"{TRIPITAKA_STYLE_PREFIX}, tranquil ancient Indian forest clearing with sacred Bodhi tree, "
-                f"glowing golden amber temple lantern, deep teal and emerald twilight sky, {_fb_frame}, no text, no watermark, no letters"
+                f"small terracotta clay oil lamps resting on ancient stone steps, deep teal and emerald twilight sky, {_fb_frame}, no text, no watermark, no letters"
             )
         ok_map: Dict[int, Path] = {}
 
@@ -3173,6 +3257,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         print(f"✅ เจนภาพสำเร็จ {ok_count}/{n_images} ภาพ", flush=True)
 
         # 2.5) V13.7 Pre-Render AI QC Agent (IQC Grid Vision QC)
+        _qc_still_bad_indices: set[int] = set()
         if plan["run_iqc_grid"]:
             try:
                 import audiobook_qc_agent as _qc_ag
@@ -3282,7 +3367,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                         _qc_fb = f"flat hand-drawn soft muted warm wax crayon storybook illustration of a peaceful sunlit wildflower meadow on cream paper, {_qc_frame}, no text, no watermark, no letters"
                     else:
                         _qc_frame = "wide 16:9 cinematic composition with generous headroom" if is_land else "vertical 9:16 cinematic portrait composition"
-                        _qc_style = f"deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures, {_qc_frame}, no text, no watermark, no letters"
+                        _qc_style = f"ancient Indian forest monastery, deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures, {_qc_frame}, no text, no watermark, no letters"
                         _qc_fb = safe_fallback_p
                 _qc_vis = _qc_ag.qc_and_repair_shots_vision(
                     shot_jpgs, _qc_buckets, _qc_style, _qc_fb,
@@ -3292,6 +3377,12 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                     is_luktham_nature=_qc_is_dual_qa,
                     qc_profile=active_qc_profile,
                 )
+                for _sb_item in (_qc_vis.get("still_bad") or []):
+                    try:
+                        _sb_idx = int(_sb_item["shot"]) if isinstance(_sb_item, dict) else int(_sb_item)
+                        _qc_still_bad_indices.add(_sb_idx)
+                    except Exception:
+                        pass
                 (HF_PROJECT_DIR / "qc_report.json").write_text(
                     json.dumps({"pipeline_mode": pipeline_mode, "qc_profile": active_qc_profile, "audio_qc": _qc_audio, "vision_qc": _qc_vis}, ensure_ascii=False, indent=2),
                     encoding="utf-8",
@@ -3357,6 +3448,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
     )
     final_mp4 = REPO_ROOT / f"tripitaka_{ep_code.lower()}.mp4"
     clean_mp4 = (HF_PROJECT_DIR / f"clean_{ep_code.lower()}.mp4") if (is_land and cfg.get("subtitles_enabled", True)) else None
+    fine_cue_records: List[Dict[str, Any]] = []
     _render_long_video_ffmpeg(
         segments,
         seg_durs,
@@ -3369,6 +3461,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         seg_wavs=seg_wavs,
         branding=branding_assets,
         clean_mp4=clean_mp4,
+        out_cue_records=fine_cue_records,
     )
     mb = final_mp4.stat().st_size / (1024 * 1024)
     print(
@@ -3436,7 +3529,8 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
             _cur_t = _en
 
         _srt_file = HF_PROJECT_DIR / f"{_safe_ep}.srt"
-        _sc.write_srt_from_manifest({"segments": _cache_segs}, _srt_file)
+        _srt_src_segs = fine_cue_records if fine_cue_records else _cache_segs
+        _sc.write_srt_from_manifest({"segments": _srt_src_segs}, _srt_file)
         _srt_path_str = str(_srt_file.resolve())
 
         if _mode_code in ("01", "02", "03"):
@@ -3457,6 +3551,15 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
             )
     except Exception as _sc_ex:
         print(f"⚠️ [SegmentCache] บันทึกแคชไม่สำเร็จ (ข้ามไม่ให้เรนเดอร์พัง): {str(_sc_ex)[:120]}", flush=True)
+
+    _all_imgs = [str(Path(p).resolve()) for p in shot_jpgs if Path(p).is_file()]
+    _bad_idx_set = set(locals().get("_qc_still_bad_indices") or ())
+    _qc_good_imgs = [
+        str(Path(p).resolve())
+        for _i_img, p in enumerate(shot_jpgs, start=1)
+        if Path(p).is_file() and _i_img not in _bad_idx_set
+    ]
+    _meta_scene_imgs = _qc_good_imgs if _qc_good_imgs else _all_imgs
 
     meta_obj = {
         "pipeline_mode": eff_meta_mode,
@@ -3482,7 +3585,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         "audio_wav": str(master_audio_wav.resolve()),
         "final_mp4": str(final_mp4.resolve()),
         "clean_video_path": str(clean_mp4.resolve()) if (clean_mp4 is not None and clean_mp4.is_file()) else "",
-        "scene_images": [str(Path(p).resolve()) for p in shot_jpgs if Path(p).is_file()],
+        "scene_images": _meta_scene_imgs,
         "srt_path": _srt_path_str,
         "bgm_path": _bgm_path_str,
         "has_branding_intro": bool(branding_assets.get("prepared_intro_jpg")),
@@ -4147,13 +4250,13 @@ def _v126_plan_scene_matched_prompts(
             )
             style_prefix = TRIPITAKA_STYLE_PREFIX
             style_suffix = (
-                f"serene ancient Indian forest monastery and Bodhi tree atmosphere, "
-                f"deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, "
-                f"soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures, "
-                f"modest full-coverage saffron-ochre traditional robes when distant figures appear, {frame_tag}, no text, no watermark, no letters"
+                f"serene ancient Indian forest monastery in Magadha, sacred Bodhi tree, weathered hemispherical Sanchi sandstone stupa, "
+                f"deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, small terracotta clay diya oil lamps resting on ancient stone steps, "
+                f"volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures, "
+                f"modest full-coverage saffron-ochre traditional robes when distant back-view figures appear, {frame_tag}, no text, no watermark, no letters"
             )
             fallback_pool = list(FALLBACK_VISUAL_PROMPTS)
-            theme_hint = "Cinematic Atmospheric Sacred Realism Buddhist Tripitaka documentary film stills (ancient Indian forest monastery, Bodhi tree, glowing golden lotus pond, sandstone stupa, warm golden amber temple lanterns, deep teal and emerald twilight sky, volumetric god rays, floating fireflies)"
+            theme_hint = "Cinematic Atmospheric Sacred Realism ancient Indian Buddhist Tripitaka documentary film stills (ancient Indian forest monastery in Magadha, sacred Bodhi tree, glowing golden lotus pond, weathered hemispherical Sanchi sandstone stupa, small terracotta clay diya oil lamps on stone steps, calm Neranjara river, deep teal and emerald twilight sky, volumetric god rays, floating fireflies)"
 
     buckets = _v126_build_time_window_buckets(segments, seg_durs, n_images, max_excerpt=260)
     keys = list(pure_engine._get_gemini_keys() or [])
@@ -4228,14 +4331,14 @@ def _v126_plan_scene_matched_prompts(
                 )
             else:
                 prompt = (
-                    f"You are a documentary cinematographer creating {need} English Cinematic Atmospheric Sacred Realism prompts for Buddhist Tripitaka scenes on Cloudflare FLUX (scene {st + 1}-{en} of {n_images}).\n"
+                    f"You are a documentary cinematographer creating {need} English Cinematic Atmospheric Sacred Realism prompts for ancient Indian Buddhist Tripitaka scenes on Cloudflare FLUX (scene {st + 1}-{en} of {n_images}).\n"
                     f"Theme: {theme_hint}\n"
                     f"Read each numbered Thai narration excerpt below and create 1 distinct, concrete English cinematic film still prompt per number.\n"
                     f"Rules:\n"
-                    f"1. Match the exact setting, metaphor, mood, or object mentioned in each excerpt (ancient Indian forest monastery, Bodhi tree, lotus pond, sandstone stupa, temple courtyard, river at twilight).\n"
-                    f"2. Describe every scene in Cinematic Atmospheric Sacred Realism: deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, and rich realistic textures.\n"
-                    f"3. FRAMING FOR 16:9 SAFE CROP: Always use wide scenic framing or medium-wide cinematic views with generous headroom above any figure, placing key subjects cleanly in the middle horizontal band.\n"
-                    f"4. MODESTY & AUTHENTICITY: When people or monks appear, keep them small or medium-distant in modest full-coverage saffron-ochre traditional robes with serene relaxed posture.\n"
+                    f"1. STRICTLY ancient Indian Buddhist settings ONLY: ancient Indian Magadha forest grove, sacred Bodhi tree, calm Neranjara river, glowing golden lotus pond, weathered hemispherical Sanchi sandstone stupa, small terracotta clay diya oil lamps resting on ancient stone steps. NEVER describe hanging lanterns, paper lanterns, curved East Asian or Chinese temple roofs, or tiered pagodas.\n"
+                    f"2. Describe every scene in Cinematic Atmospheric Sacred Realism: deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, and rich realistic textures.\n"
+                    f"3. FRAMING FOR 16:9 SAFE CROP: Prefer wide atmospheric sacred nature and sandstone architecture views with generous headroom. Only include small distant back-view robed monks if clearly needed by the narration.\n"
+                    f"4. MODESTY & AUTHENTICITY: When distant monks appear, keep them small in modest full-coverage saffron-ochre traditional robes with serene relaxed posture.\n"
                     f"5. Cinematic, realism, and photography lighting terms are encouraged; NO wax crayon, NO oil pastel, NO flat illustration.\n"
                     f'Return ONLY a JSON array of exactly {need} concise English strings (25-45 words each): ["prompt 1", "prompt 2", ...]\n\n'
                     f"Narration excerpts:\n{scene_lines}"
@@ -4285,6 +4388,9 @@ def _v126_plan_scene_matched_prompts(
             chosen_slots[i] = fallback_pool[fb_i % len(fallback_pool)]
             fb_i += 1
     print(f"📊 [V12.6 Scene-Matched Summary] Gemini={api_ok}/{n_images} ฉาก | Fallback={n_images - api_ok}/{n_images} ฉาก", flush=True)
+    is_mode02 = not (is_history or is_en_ambient or is_luktham_nature or is_book)
+    if is_mode02:
+        chosen_slots = [_sanitize_mode02_prompt(s) for s in chosen_slots]
     strip_photo = bool(is_luktham_nature or is_en_ambient or is_book)
     return [
         smc.compose_flux_prompt(

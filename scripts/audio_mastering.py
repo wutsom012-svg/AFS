@@ -398,6 +398,7 @@ def normalize_and_duck_audio(
             measured=measured_stats,
             linear=True,
         )
+        af = f"{af},alimiter=limit=0.81:attack=5:release=50"
         cmd = [
             "ffmpeg",
             "-y",

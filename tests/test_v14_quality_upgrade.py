@@ -258,8 +258,9 @@ class TestStyleIsolationAndPhotoTermPreservation(unittest.TestCase):
         t_low = ab.TRIPITAKA_STYLE_PREFIX.lower()
         for tok in (
             "cinematic ultra-detailed atmospheric realism",
+            "ancient indian buddhist sanctuary",
             "deep teal and emerald twilight sky",
-            "warm golden amber temple lantern glow",
+            "warm golden amber clay oil lamp glow",
             "volumetric god rays",
             "soft glowing golden lotus and floating fireflies",
             "dramatic depth of field",
@@ -270,6 +271,8 @@ class TestStyleIsolationAndPhotoTermPreservation(unittest.TestCase):
             "no flat illustration",
         ):
             self.assertIn(tok, t_low)
+        self.assertNotIn("lantern", t_low)
+        self.assertNotIn("pagoda", t_low)
 
         h_low = ab.HISTORY_STYLE_PREFIX.lower()
         for tok in (
@@ -429,13 +432,23 @@ class TestCleanVerticalShortsAndNoDoubleSubs(unittest.TestCase):
             self.assertIn("scale=-1:1920,crop=1080:1920", fc_c)
             self.assertNotIn("boxblur", fc_c)
             self.assertIn("subtitles=", fc_c)
+            self.assertNotIn("drawtext=", fc_c)
 
             # Inspect captured ASS file properties directly
             self.assertEqual(len(captured_ass_texts), 1)
             ass_txt = captured_ass_texts[0]
             self.assertIn("WrapStyle: 2", ass_txt)
-            self.assertIn("Kanit-Bold", ass_txt)
+            self.assertIn("Style: Default,Kanit,", ass_txt)
+            self.assertIn("Style: Hook,Kanit,", ass_txt)
+            self.assertIn("Style: CTA,Kanit,", ass_txt)
+            hook_parts = next(ln for ln in ass_txt.splitlines() if ln.startswith("Style: Hook,")).split(",")
+            cta_parts = next(ln for ln in ass_txt.splitlines() if ln.startswith("Style: CTA,")).split(",")
+            self.assertEqual(int(hook_parts[18]), 8)
+            self.assertEqual(int(hook_parts[21]), 175)
+            self.assertEqual(int(cta_parts[18]), 8)
+            self.assertEqual(int(cta_parts[21]), 175)
             style_parts = next(ln for ln in ass_txt.splitlines() if ln.startswith("Style: Default,")).split(",")
+            self.assertEqual(int(style_parts[7]), -1)
             self.assertGreaterEqual(int(style_parts[20]), 164)
             self.assertGreaterEqual(int(style_parts[21]), 350)
             for dlg in (ln for ln in ass_txt.splitlines() if ln.startswith("Dialogue: 0,")):

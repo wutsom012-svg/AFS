@@ -104,6 +104,7 @@ class TestAudioMastering(unittest.TestCase):
             self.assertNotIn("anoisesrc", joined)
             self.assertNotIn("anullsrc", joined)
             self.assertIn("loudnorm=I=-14:TP=-1.5:LRA=11", cmd[cmd.index("-af") + 1])
+            self.assertIn("alimiter=", cmd[cmd.index("-af") + 1])
 
     def test_zero_drone_policy_missing_explicit_bgm_and_no_bgm_flag(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -427,6 +427,31 @@ class TestAutoThumbnailEngine(unittest.TestCase):
             self.assertEqual(out_pass.read_bytes(), b"short-video-bytes")
             mock_run2.assert_not_called()
 
+    def test_specific_ud1_headline_and_no_lantern_in_mode02_style(self) -> None:
+        self.assertNotIn("lantern", ate._MODE_VISUAL_MOODS["02"].lower())
+        self.assertNotIn("pagoda", ate._MODE_VISUAL_MOODS["02"].lower())
+
+        h1 = ate.compact_thai_headline(
+            "พระไตรปิฎก EP.1 (UD1.1) — Upon Awakening (1st)",
+            max_words=3,
+            max_chars=18,
+            mode="02",
+            fallback_text="พระไตรปิฎก EP.1: วินาทีแห่งการตรัสรู้และที่มาของความทุกข์",
+        )
+        self.assertTrue(h1)
+        self.assertNotEqual(h1, "ธรรมะ นำใจ")
+        self.assertNotEqual(h1, "พระไตรปิฎก")
+        self.assertNotIn("พระไตรปิฎก", h1)
+
+        h2 = ate.compact_thai_headline(
+            "พระไตรปิฎก EP.1 (UD1.1) — Upon Awakening (1st)",
+            max_words=3,
+            max_chars=18,
+            mode="02",
+            fallback_text="ต้นตอความทุกข์",
+        )
+        self.assertEqual(h2, "ต้นตอความทุกข์")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

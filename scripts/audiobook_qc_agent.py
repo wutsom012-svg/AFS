@@ -345,18 +345,18 @@ def _vision_inspect_grid(
             )
         else:
             style_rule = (
-                "1) STYLE: Must look like Cinematic Atmospheric Sacred Realism of a serene ancient Buddhist setting "
-                "(deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
-                "dramatic depth of field, rich realistic textures, Indian/Thai forest monastery, Bodhi tree, sandstone stupa, lotus pond). "
-                "REJECT if it looks like wax crayon, oil pastel, flat cartoon/illustration, sketchy paper drawing, Chinese red lanterns, modern clothes, dark horror, or harsh neon.\n"
+                "1) STYLE: Must look like Cinematic Atmospheric Sacred Realism of a serene ancient Indian Buddhist setting "
+                "(deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, small terracotta clay diya oil lamps on ancient sandstone steps, volumetric god rays, soft glowing golden lotus and floating fireflies, "
+                "dramatic depth of field, rich realistic textures, ancient Indian forest monastery, Bodhi tree, hemispherical Sanchi sandstone stupa, lotus pond). "
+                "REJECT if it looks like wax crayon, oil pastel, flat cartoon/illustration, sketchy paper drawing, hanging lanterns, paper lanterns, Chinese red lanterns, curved East Asian/Chinese roofs, tiered pagodas, modern clothes, dark horror, or harsh neon.\n"
                 "2) PEOPLE, MODESTY & ANATOMY: People/monks are ALLOWED when fitting the narration. "
                 "Inspect hands, arms, legs, feet, and faces at ANY distance (wide, medium, or close-up): "
                 "REJECT distorted faces, extra or missing limbs/fingers, twisted/merged legs or feet, "
                 "unnatural gripping hands, bare back/shoulders, or inappropriate/revealing clothing.\n"
             )
             retry_hint = (
-                "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, calmer wide scenic cinematic realism prompt "
-                "(ancient Indian forest monastery, Bodhi tree, glowing golden lotus pond, warm temple lanterns, volumetric god rays, deep teal and emerald twilight sky) "
+                "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, calmer wide scenic ancient Indian cinematic realism prompt "
+                "(ancient Indian Magadha forest monastery, sacred Bodhi tree, hemispherical Sanchi sandstone stupa, glowing golden lotus pond, small terracotta clay oil lamps on ancient stone steps, volumetric god rays, deep teal and emerald twilight sky — NO hanging lanterns, NO curved roofs, NO pagodas) "
                 "with generous empty headroom so limb/prop errors cannot recur.\n"
                 if rnd >= 2 else ""
             )
@@ -372,11 +372,11 @@ def _vision_inspect_grid(
                 f"{retry_hint}\n"
                 f"Thai narration per shot:\n{ctx_lines}\n\n"
                 f"Return ONLY a JSON array for shots that FAILED (return [] ONLY if ALL panels truly pass every rule!).\n"
-                f"IMPORTANT for fix_prompt: Describe the scene in English cinematic atmospheric sacred realism style "
-                "(deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, rich realistic textures, modest saffron-ochre traditional robes if distant figures appear). "
+                f"IMPORTANT for fix_prompt: Describe the scene in English ancient Indian cinematic atmospheric sacred realism style "
+                "(deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, small terracotta clay oil lamps on stone steps, volumetric god rays, soft glowing golden lotus and floating fireflies, rich realistic textures, modest saffron-ochre traditional robes if distant figures appear). "
                 "Frame subjects inside the middle horizontal band with generous empty headroom.\n"
                 f"Each failed item must be:\n"
-                f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English cinematic atmospheric sacred realism scene prompt>"}}'
+                f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English ancient Indian cinematic atmospheric sacred realism scene prompt>"}}'
             )
 
     if not keys:
@@ -511,8 +511,8 @@ def qc_and_repair_shots_vision(
         style_prefix = "flat hand-drawn pastel wax crayon and colored pencil picture-book illustration on textured cream cotton sketchbook paper"
     else:
         style_prefix = (
-            "cinematic ultra-detailed atmospheric realism, deep teal and emerald twilight sky, "
-            "warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
+            "cinematic ultra-detailed atmospheric realism, ancient Indian Buddhist sanctuary, deep teal and emerald twilight sky, "
+            "warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
             "dramatic depth of field, rich realistic textures, 8k film still, "
             "NO wax crayon, NO oil pastel, NO flat illustration, NO text, NO watermark"
         )
@@ -642,6 +642,25 @@ def qc_and_repair_shots_vision(
             for it in failed_capped:
                 sn = int(it["shot"])
                 base_fix = it["fix_prompt"] or safe_fallback_p
+                if prof not in ("HISTORY", "ENGLISH_DIALOGUE") and not is_luktham_nature and not is_book:
+                    base_fix = re.sub(
+                        r"\b(?:hanging\s+|paper\s+|red\s+|chinese\s+|temple\s+|glowing\s+)?lanterns?\b",
+                        "terracotta clay oil lamps",
+                        base_fix,
+                        flags=re.IGNORECASE,
+                    )
+                    base_fix = re.sub(
+                        r"\b(?:tiered\s+|chinese\s+)?pagodas?\b",
+                        "ancient Indian hemispherical sandstone stupa",
+                        base_fix,
+                        flags=re.IGNORECASE,
+                    )
+                    base_fix = re.sub(
+                        r"\bcurved\s+(?:temple\s+|roof\s+)?eaves\b",
+                        "weathered sandstone colonnade",
+                        base_fix,
+                        flags=re.IGNORECASE,
+                    )
                 full_fix = _compose_flux_prompt(
                     base_fix,
                     attire_guard,

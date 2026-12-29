@@ -413,6 +413,7 @@ def normalize_seo_pack(
         "mode": str(mode or "").strip(),
         "source": source,
         "model": model,
+        "thumbnail_hook": _clean_thai_punctuation(data.get("thumbnail_hook") or yt_raw.get("thumbnail_hook") or ""),
         "youtube": {
             "titles": yt_titles,
             "description_intro": yt_intro,
@@ -493,6 +494,7 @@ def build_seo_prompt(
         f"เนื้อหาสคริปต์/SRT:\n{snippet}\n\n"
         "ตอบกลับเป็น JSON รูปแบบนี้เท่านั้น:\n"
         "{\n"
+        '  "thumbnail_hook": "พาดหัวปกคลิปภาษาไทยสั้นทรงพลัง 2-3 คำ ไม่เกิน 16 ตัวอักษร เช่น แรกตรัสรู้, ต้นตอความทุกข์",\n'
         '  "youtube": {\n'
         '    "titles": ["ชื่อ 1", "ชื่อ 2", "ชื่อ 3"],\n'
         '    "description_intro": "บรรทัดที่ 1\\nบรรทัดที่ 2",\n'

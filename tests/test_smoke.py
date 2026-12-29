@@ -757,7 +757,7 @@ class TestTwoStageDraftFinalBrandingAndElevenLabs(unittest.TestCase):
 
             rendered_calls = []
 
-            def fake_render(segs, durs, shots, m_wav, out_mp4, _cfg, _pe, _wd, seg_wavs=None, branding=None, clean_mp4=None):
+            def fake_render(segs, durs, shots, m_wav, out_mp4, _cfg, _pe, _wd, seg_wavs=None, branding=None, clean_mp4=None, out_cue_records=None):
                 rendered_calls.append({"shots": list(shots), "durs": list(durs), "segs": list(segs)})
                 out_mp4.write_bytes(b"\x00" * 150_000)
                 return out_mp4

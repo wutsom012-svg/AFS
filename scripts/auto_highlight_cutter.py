@@ -237,12 +237,62 @@ def parse_srt(srt_text: str) -> List[Dict[str, Any]]:
     return entries
 
 
+_THAI_NO_ORPHAN_PREFIXES = frozenset({
+    "ความ", "การ", "ผู้", "ไม่", "ที่", "ซึ่ง", "อัน", "จึง", "และ", "หรือ",
+    "แต่", "เมื่อ", "เพราะ", "จะ", "ได้", "ใน", "ของ", "จาก", "กับ", "เพื่อ",
+    "โดย", "แห่ง", "อย่าง", "เป็น", "มี", "ถูก", "ถือ",
+})
+
+
+def _merge_thai_non_orphan_tokens(tokens: List[str]) -> List[str]:
+    """Keep Thai leading prefixes/connectors attached to the following token (and 'ถือ' + 'มั่น')."""
+    merged: List[str] = []
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if not tok.isspace() and i + 1 < n and not tokens[i + 1].isspace():
+            nxt = tokens[i + 1]
+            if tok in _THAI_NO_ORPHAN_PREFIXES or (tok.endswith("ถือ") and nxt.startswith("มั่น")):
+                merged.append(tok + nxt)
+                i += 2
+                continue
+        merged.append(tok)
+        i += 1
+    return merged
+
+
+def _trim_partial_cue_text(text: str, start_frac: float, end_frac: float) -> str:
+    """Proportionally slice a long source cue's Thai tokens when only part of the cue overlaps the cut window."""
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    f0 = max(0.0, min(1.0, float(start_frac)))
+    f1 = max(f0, min(1.0, float(end_frac)))
+    if f1 - f0 >= 0.85:
+        return raw
+    toks = _merge_thai_non_orphan_tokens(_tokenize_thai_text(raw))
+    if len(toks) <= 2:
+        return raw
+    i0 = max(0, min(len(toks) - 1, int(round(f0 * len(toks)))))
+    i1 = max(i0 + 1, min(len(toks), int(round(f1 * len(toks)))))
+    while i0 > 0 and toks[i0].isspace():
+        i0 -= 1
+    while i1 < len(toks) and toks[i1 - 1].isspace():
+        i1 += 1
+    # Avoid ending on a dangling Thai prefix word
+    while i1 > i0 + 1 and toks[i1 - 1].strip() in _THAI_NO_ORPHAN_PREFIXES:
+        i1 -= 1
+    sliced = "".join(toks[i0:i1]).strip()
+    return re.sub(r"\s+", " ", sliced).strip() if sliced else raw
+
+
 def slice_srt_entries(
     entries: Sequence[Dict[str, Any]],
     start_sec: float,
     end_sec: float,
 ) -> List[Dict[str, Any]]:
-    """Filter SRT cues overlapping `[start_sec, end_sec]`, shift to 0-based, and re-index."""
+    """Filter SRT cues overlapping `[start_sec, end_sec]`, trim partial cues, shift to 0-based, and re-index."""
     lo = float(start_sec)
     hi = float(end_sec)
     win_dur = max(0.0, hi - lo)
@@ -259,6 +309,14 @@ def slice_srt_entries(
         if new_end <= new_start:
             continue
         txt = str(entry.get("text") or "").strip()
+        if not txt:
+            continue
+        orig_dur = e_end - e_start
+        ov_dur = min(e_end, hi) - max(e_start, lo)
+        if orig_dur > 0.0 and (ov_dur / orig_dur) < 0.85:
+            f0 = max(0.0, (lo - e_start) / orig_dur)
+            f1 = min(1.0, (hi - e_start) / orig_dur)
+            txt = _trim_partial_cue_text(txt, f0, f1)
         if not txt:
             continue
         sliced.append(
@@ -330,7 +388,7 @@ def _tokenize_thai_text(text: str) -> List[str]:
 
 def _wrap_text_lines_vertical(text: str, max_chars_per_line: int = 20) -> List[str]:
     cap = max(4, int(max_chars_per_line))
-    tokens = _tokenize_thai_text(text)
+    tokens = _merge_thai_non_orphan_tokens(_tokenize_thai_text(text))
     if not tokens:
         return []
     lines: List[str] = []
@@ -381,6 +439,28 @@ def rechunk_srt_entries_for_vertical(
             "\n".join(lines[i : i + max_ln])
             for i in range(0, len(lines), max_ln)
         ]
+        # Rebalance or trim trailing tiny orphan chunk (e.g. lone prefix 'ความ')
+        if len(chunks) >= 2:
+            last_flat = re.sub(r"\s+", "", chunks[-1])
+            if last_flat in _THAI_NO_ORPHAN_PREFIXES:
+                chunks.pop()
+            elif len(last_flat) <= 6:
+                comb_lines = _wrap_text_lines_vertical(
+                    (chunks[-2].replace("\n", " ") + " " + chunks[-1].replace("\n", " ")).strip(),
+                    max_chars_per_line=line_cap,
+                )
+                if len(comb_lines) <= max_ln:
+                    chunks[-2] = "\n".join(comb_lines)
+                    chunks.pop()
+                elif len(comb_lines) >= 3:
+                    mid = (len(comb_lines) + 1) // 2
+                    left_ch = "\n".join(comb_lines[:mid][:max_ln])
+                    right_ch = "\n".join(comb_lines[mid:][:max_ln])
+                    if len(re.sub(r"\s+", "", right_ch)) > 6:
+                        chunks[-2] = left_ch
+                        chunks[-1] = right_ch
+                    elif re.sub(r"\s+", "", right_ch) in _THAI_NO_ORPHAN_PREFIXES:
+                        chunks.pop()
         if len(chunks) == 1:
             out.append(
                 {
@@ -415,6 +495,16 @@ def rechunk_srt_entries_for_vertical(
                 }
             )
             cur_t = nxt_t
+    # Final orphan pass across entry boundaries (drop ultra-short dangling prefix word at end)
+    if len(out) >= 2:
+        last_txt = re.sub(r"\s+", "", str(out[-1].get("text") or ""))
+        last_dur = float(out[-1]["end_sec"]) - float(out[-1]["start_sec"])
+        if last_txt in _THAI_NO_ORPHAN_PREFIXES or (len(last_txt) <= 5 and last_dur < 0.55):
+            prev_end = out[-1]["end_sec"]
+            out.pop()
+            out[-1]["end_sec"] = prev_end
+            for i, it in enumerate(out, start=1):
+                it["index"] = i
     return out
 
 
@@ -781,21 +871,74 @@ def _escape_ass_text(text: str) -> str:
     return s
 
 
+def _wrap_overlay_text(text: str, max_chars: int = 24, max_lines: int = 2) -> str:
+    clean = _clean_thai_punctuation(text)
+    if not clean:
+        return ""
+    lines = _wrap_text_lines_vertical(clean, max_chars_per_line=max_chars)
+    return "\n".join(lines[:max_lines]) if lines else clean
+
+
+def _snap_window_to_cues(
+    entries: Sequence[Dict[str, Any]],
+    start_sec: float,
+    end_sec: float,
+    total_dur: float,
+    *,
+    min_sec: float = MIN_HIGHLIGHT_SEC,
+    max_sec: float = MAX_HIGHLIGHT_SEC,
+    max_shift_sec: float = 6.0,
+) -> Tuple[float, float]:
+    """Snap (start_sec, end_sec) to nearby complete SRT cue boundaries when staying within [min_sec, max_sec]."""
+    s = float(start_sec)
+    e = float(end_sec)
+    if len(entries) < 3:
+        return s, e
+
+    starts = [float(x.get("start_sec", 0.0)) for x in entries]
+    ends = [float(x.get("end_sec", 0.0)) for x in entries]
+    cand_starts = [st for st in starts if abs(st - s) <= max_shift_sec]
+    cand_ends = [en for en in ends if abs(en - e) <= max_shift_sec]
+    if not cand_starts:
+        cand_starts = [s]
+    if not cand_ends:
+        cand_ends = [e]
+
+    best_pair: Optional[Tuple[float, float]] = None
+    best_dist = float("inf")
+    tot = float(total_dur) if total_dur and total_dur > 0 else max(ends, default=e)
+    for cs in cand_starts:
+        for ce in cand_ends:
+            if cs < 0.0 or ce > tot + 0.05:
+                continue
+            dur = ce - cs
+            if dur + 1e-6 < min_sec or dur - 1e-6 > max_sec:
+                continue
+            dist = abs(cs - s) + abs(ce - e)
+            if dist < best_dist:
+                best_dist = dist
+                best_pair = (round(cs, 3), round(min(tot, ce), 3))
+    return best_pair if best_pair is not None else (s, e)
+
+
 def write_safe_zone_ass(
     entries: Sequence[Dict[str, Any]],
     out_ass_path: Union[str, Path],
     *,
     width: int = DEFAULT_SHORT_WIDTH,
     height: int = DEFAULT_SHORT_HEIGHT,
-    font_name: str = "Kanit-Bold",
-    font_size: int = 52,
+    font_name: str = "Kanit",
+    font_size: int = 62,
     margin_v: Optional[int] = None,
     margin_r: Optional[int] = None,
+    hook_text: str = "",
+    cta_text: str = "",
+    clip_duration: float = 0.0,
 ) -> Path:
-    """Write a Kanit-Bold ASS subtitle file (WrapStyle: 2) strictly inside 9:16 Safe Zone."""
+    """Write a HarfBuzz-shaped Kanit ASS subtitle file (subtitles + top opening Hook + closing CTA) inside 9:16 Safe Zone."""
     sz = compute_safe_zone_9x16(width=width, height=height)
     eff_margin_r = max(sz.margin_right_px, math.ceil(width * 0.156)) if margin_r is None else int(margin_r)
-    eff_margin_v = max(sz.margin_bottom_px, math.ceil(height * 0.270)) if margin_v is None else int(margin_v)
+    eff_margin_v = max(sz.margin_bottom_px, math.ceil(height * 0.258)) if margin_v is None else int(margin_v)
 
     if eff_margin_r < sz.margin_right_px:
         raise ValueError(
@@ -807,6 +950,7 @@ def write_safe_zone_ass(
         )
 
     eff_margin_l = sz.margin_left_px
+    top_margin_v = int(round(height * 0.091))
     header = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
@@ -819,11 +963,36 @@ def write_safe_zone_ass(
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
         f"Style: Default,{font_name},{int(font_size)},&H00FFFFFF,&H0000FFFF,&H00000000,&H96000000,"
-        f"-1,0,0,0,100,100,0,0,1,4,2,2,{eff_margin_l},{eff_margin_r},{eff_margin_v},1\n\n"
+        f"-1,0,0,0,100,100,0,0,1,5,2,2,{eff_margin_l},{eff_margin_r},{eff_margin_v},1\n"
+        f"Style: Hook,{font_name},48,&H00FFFFFF,&H0000FFFF,&H00000000,&H99000000,"
+        f"-1,0,0,0,100,100,0,0,3,14,0,8,{eff_margin_l},{eff_margin_r},{top_margin_v},1\n"
+        f"Style: CTA,{font_name},40,&H007CE8FF,&H0000FFFF,&H00000000,&HB0000000,"
+        f"-1,0,0,0,100,100,0,0,3,14,0,8,{eff_margin_l},{eff_margin_r},{top_margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     events: List[str] = []
+    max_entry_end = max((float(e.get("end_sec", 0.0)) for e in entries), default=0.0)
+    eff_dur = float(clip_duration) if (clip_duration and clip_duration > 0) else max_entry_end
+
+    clean_hook = _wrap_overlay_text(hook_text, max_chars=24, max_lines=2)
+    if clean_hook and eff_dur > 0.2:
+        hk_end = min(4.5, eff_dur)
+        events.append(
+            f"Dialogue: 1,{_format_ass_timestamp(0.0)},{_format_ass_timestamp(hk_end)},Hook,,0,0,0,,{_escape_ass_text(clean_hook)}"
+        )
+
+    clean_cta = _wrap_overlay_text(cta_text, max_chars=24, max_lines=2)
+    if clean_cta and eff_dur > 0.2:
+        if eff_dur >= 11.0:
+            cta_start = max(5.0, eff_dur - 6.0)
+        else:
+            cta_start = max(4.6 if (clean_hook and eff_dur > 5.0) else 0.0, eff_dur - 5.0)
+        if cta_start < eff_dur - 0.1:
+            events.append(
+                f"Dialogue: 1,{_format_ass_timestamp(cta_start)},{_format_ass_timestamp(eff_dur)},CTA,,0,0,0,,{_escape_ass_text(clean_cta)}"
+            )
+
     for entry in entries:
         st = _format_ass_timestamp(float(entry.get("start_sec", 0.0)))
         et = _format_ass_timestamp(float(entry.get("end_sec", 0.0)))
@@ -864,8 +1033,10 @@ def build_short_filter_complex(
     cta_text: str = DEFAULT_CTA_TEXT,
     hook_text: str = "",
     font_path: Optional[Union[str, Path]] = None,
+    overlays_in_ass: bool = False,
+    clip_duration: float = 0.0,
 ) -> str:
-    """Build clean full-bleed 9:16 center-crop FFmpeg filter_complex with optional ASS subtitles and CTA badge."""
+    """Build clean full-bleed 9:16 center-crop FFmpeg filter_complex with HarfBuzz ASS overlays (or timed drawtext fallback)."""
     sz = compute_safe_zone_9x16(width=width, height=height)
     w, h = sz.width, sz.height
 
@@ -884,6 +1055,10 @@ def build_short_filter_complex(
             fontsdir_opt = f":fontsdir='{_escape_ffmpeg_filter_value(str(resolved_font.parent.as_posix()))}'"
         post_filters.append(f"subtitles='{esc_ass}'{fontsdir_opt}")
 
+    if ass_path is not None and overlays_in_ass:
+        chains.append(f"{cur}{','.join(post_filters)}[vout]")
+        return ";".join(chains)
+
     font_opt = (
         f"fontfile='{_escape_ffmpeg_filter_value(str(resolved_font.as_posix()))}':"
         if resolved_font is not None
@@ -891,24 +1066,31 @@ def build_short_filter_complex(
     )
 
     safe_x_expr = f"max({sz.margin_left_px},min((w*0.85+{sz.margin_left_px}-tw)/2,w*0.85-tw))"
+    top_y = int(round(h * 0.10))
+    eff_dur = float(clip_duration) if (clip_duration and clip_duration > 0) else 0.0
 
     clean_hook = _clean_thai_punctuation(hook_text)
     if clean_hook:
         esc_hook = _escape_ffmpeg_filter_value(clean_hook)
-        hook_y = int(round(h * 0.23))
+        hk_enable = ":enable='between(t,0,4.5)'"
         post_filters.append(
             f"drawtext={font_opt}text='{esc_hook}':"
-            f"x='{safe_x_expr}':y='min({hook_y},h*0.75-th-14)':"
-            "fontsize=42:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=12"
+            f"x='{safe_x_expr}':y='min({top_y},h*0.75-th-14)':"
+            f"fontsize=42:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=18{hk_enable}"
         )
 
     clean_cta = _clean_thai_punctuation(cta_text) or DEFAULT_CTA_TEXT
     esc_cta = _escape_ffmpeg_filter_value(clean_cta)
-    cta_y = int(round(h * (0.58 if ass_path is not None else 0.715)))
+    if eff_dur >= 11.0:
+        cta_enable = f":enable='between(t,{max(5.0, eff_dur - 6.0):.2f},{eff_dur:.2f})'"
+    elif eff_dur > 0.0:
+        cta_enable = f":enable='between(t,{max(0.0, eff_dur - 5.0):.2f},{eff_dur:.2f})'"
+    else:
+        cta_enable = ":enable='gte(t,5)'"
     post_filters.append(
         f"drawtext={font_opt}text='{esc_cta}':"
-        f"x='{safe_x_expr}':y='min({cta_y},h*0.75-th-14)':"
-        "fontsize=34:fontcolor=0xFFE87C:box=1:boxcolor=black@0.75:boxborderw=12"
+        f"x='{safe_x_expr}':y='min({top_y},h*0.75-th-14)':"
+        f"fontsize=34:fontcolor=0xFFE87C:box=1:boxcolor=black@0.75:boxborderw=18{cta_enable}"
     )
 
     chains.append(f"{cur}{','.join(post_filters)}[vout]")
@@ -1014,6 +1196,13 @@ def cut_highlight_short(
     sz = compute_safe_zone_9x16(width=width, height=height)
     start_sec = float(highlight["start_sec"])
     end_sec = float(highlight["end_sec"])
+    start_sec, end_sec = _snap_window_to_cues(
+        all_entries, start_sec, end_sec, total_dur, min_sec=min_sec, max_sec=max_sec, max_shift_sec=6.0
+    )
+    highlight["start_sec"] = round(start_sec, 3)
+    highlight["end_sec"] = round(end_sec, 3)
+    highlight["duration_sec"] = round(end_sec - start_sec, 3)
+
     clip_dur = max(0.5, end_sec - start_sec)
     eff_cta = _clean_thai_punctuation(cta_text) or str(highlight.get("cta_text") or DEFAULT_CTA_TEXT)
     eff_hook = str(highlight.get("hook_text") or "")
@@ -1026,14 +1215,17 @@ def cut_highlight_short(
         if vertical_entries:
             out_srt = out_dir / f"{safe_ep}_SHORT.srt"
             out_srt.write_text(render_srt(vertical_entries), encoding="utf-8")
-            # Hard guard: never burn subtitles a second time onto a video that already has burned-in subtitles.
-            if not eff_burned:
-                ass_p = write_safe_zone_ass(
-                    vertical_entries,
-                    Path(td) / f"{safe_ep}_SHORT.ass",
-                    width=width,
-                    height=height,
-                )
+        # Hard guard: never burn dialogue subtitles a second time onto a video that already has burned-in subtitles.
+        if not eff_burned:
+            ass_p = write_safe_zone_ass(
+                vertical_entries,
+                Path(td) / f"{safe_ep}_SHORT.ass",
+                width=width,
+                height=height,
+                hook_text=eff_hook,
+                cta_text=eff_cta,
+                clip_duration=clip_dur,
+            )
 
         filter_complex = build_short_filter_complex(
             width=width,
@@ -1042,6 +1234,8 @@ def cut_highlight_short(
             cta_text=eff_cta,
             hook_text=eff_hook,
             font_path=font_path,
+            overlays_in_ass=(ass_p is not None),
+            clip_duration=clip_dur,
         )
 
         cmd = [
