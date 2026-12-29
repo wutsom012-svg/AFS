@@ -927,7 +927,7 @@ def write_safe_zone_ass(
     *,
     width: int = DEFAULT_SHORT_WIDTH,
     height: int = DEFAULT_SHORT_HEIGHT,
-    font_name: str = "Kanit",
+    font_name: str = "Loma",
     font_size: int = 62,
     margin_v: Optional[int] = None,
     margin_r: Optional[int] = None,
@@ -935,7 +935,7 @@ def write_safe_zone_ass(
     cta_text: str = "",
     clip_duration: float = 0.0,
 ) -> Path:
-    """Write a HarfBuzz-shaped Kanit ASS subtitle file (subtitles + top opening Hook + closing CTA) inside 9:16 Safe Zone."""
+    """Write a HarfBuzz-shaped Loma ASS subtitle file (subtitles + top opening Hook + closing CTA) inside 9:16 Safe Zone."""
     sz = compute_safe_zone_9x16(width=width, height=height)
     eff_margin_r = max(sz.margin_right_px, math.ceil(width * 0.156)) if margin_r is None else int(margin_r)
     eff_margin_v = max(sz.margin_bottom_px, math.ceil(height * 0.258)) if margin_v is None else int(margin_v)
@@ -964,10 +964,10 @@ def write_safe_zone_ass(
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
         f"Style: Default,{font_name},{int(font_size)},&H00FFFFFF,&H0000FFFF,&H00000000,&H96000000,"
         f"-1,0,0,0,100,100,0,0,1,5,2,2,{eff_margin_l},{eff_margin_r},{eff_margin_v},1\n"
-        f"Style: Hook,{font_name},48,&H00FFFFFF,&H0000FFFF,&H00000000,&H99000000,"
-        f"-1,0,0,0,100,100,0,0,3,14,0,8,{eff_margin_l},{eff_margin_r},{top_margin_v},1\n"
-        f"Style: CTA,{font_name},40,&H007CE8FF,&H0000FFFF,&H00000000,&HB0000000,"
-        f"-1,0,0,0,100,100,0,0,3,14,0,8,{eff_margin_l},{eff_margin_r},{top_margin_v},1\n\n"
+        f"Style: Hook,{font_name},56,&H00FFFFFF,&H0000FFFF,&H00000000,&H96000000,"
+        f"-1,0,0,0,100,100,0,0,1,6,3,8,{eff_margin_l},{eff_margin_r},{top_margin_v},1\n"
+        f"Style: CTA,{font_name},50,&H007CE8FF,&H0000FFFF,&H00000000,&H96000000,"
+        f"-1,0,0,0,100,100,0,0,1,6,3,8,{eff_margin_l},{eff_margin_r},{top_margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )

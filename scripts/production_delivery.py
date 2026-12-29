@@ -149,11 +149,35 @@ def _mix_bgm_onto_card(
     dur = max(0.5, float(duration_sec))
     fade_d = min(0.6, dur * 0.3)
     fade_out_st = max(0.0, dur - fade_d)
+    start_s = 0.0
+    try:
+        pr = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(bgm_file),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if pr.returncode == 0 and pr.stdout.strip():
+            bgm_dur = float(pr.stdout.strip())
+            if bgm_dur >= dur + 18.0:
+                start_s = 15.0
+    except Exception:
+        start_s = 0.0
+    _ = bgm_volume  # Kept for signature compatibility; -26 LUFS keeps card soft yet above -40 dB.
     af = (
         f"aformat=sample_fmts=fltp:sample_rates={int(sample_rate)}:channel_layouts=stereo,"
-        f"atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
-        f"afade=t=in:st=0:d={fade_d:.2f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.2f},"
-        f"volume={float(bgm_volume):.3f}"
+        f"atrim=start={start_s:.3f}:duration={dur:.3f},asetpts=PTS-STARTPTS,"
+        f"loudnorm=I=-26:TP=-4:LRA=11,"
+        f"afade=t=in:st=0:d={fade_d:.2f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.2f}"
     )
     subprocess.run(
         [

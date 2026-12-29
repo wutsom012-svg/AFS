@@ -97,38 +97,44 @@ CLIP_LENGTH_MINUTES = {
 FALLBACK_VISUAL_PROMPTS = [
     "wide serene ancient Indian forest monastery grove at twilight, sacred Bodhi tree, glowing clay oil lamp on stone step, calm misty soft teal-indigo and warm amber atmosphere",
     "peaceful sandstone stupa nestled inside tranquil bamboo and banyan forest at dawn, warm golden sunlight filtering through soft fog",
-    "still lotus pond inside an ancient Buddhist sanctuary courtyard reflecting warm flickering clay lamps at soft dusty-indigo blue hour",
-    "ancient carved stone temple walkway lined with quiet earthen oil lamps, soft golden dust motes floating through deep twilight mist",
-    "calm mountain valley viewed from an ancient teakwood sanctuary balcony at golden sunrise, drifting white clouds, serene meditative mood",
+    "still lotus pond in an open-air ancient Indian forest clearing reflecting warm flickering terracotta clay oil bowls at soft dusty-indigo blue hour",
+    "ancient mossy carved sandstone forest path lined with quiet earthen clay oil bowls on the ground, soft golden dust motes floating through deep twilight mist",
+    "calm misty mountain valley viewed from a weathered sandstone ridge beneath gnarled ancient banyan trees at golden sunrise, drifting white clouds, serene meditative mood",
     "close-up of a single antique brass water bowl resting on weathered sandstone beside a fallen Bodhi leaf, soft warm glowing candlelight",
     "tranquil ancient river bending gently past misty sandstone banks and ancient fig trees at dusk, soft amber horizon reflection",
     "blooming white sacred lotus rising calmly above tranquil pond water under soft diagonal morning sunbeams",
     "quiet meditation clearing beneath colossal ancient roots illuminated by soft dappled amber light, peaceful forest stillness",
     "warm glowing earthen lamps arranged gracefully along ancient stone monastery steps at twilight, soft muted indigo shadows",
-    "vast tranquil sky at sunset over ancient forest canopy and distant sandstone sanctuary spire, contemplative silence",
+    "vast tranquil sky at sunset over ancient Bodh Gaya forest canopy and a distant weathered hemispherical Sanchi sandstone dome, contemplative silence",
     "gentle mist rolling across a peaceful sacred lotus lake framed by ancient gnarled Bodhi branches at twilight",
 ]
 
 def _sanitize_mode02_prompt(text: str) -> str:
-    """Replace hanging/paper/temple lantern and East Asian pagoda/eave terms with ancient Indian Buddhist phrasing."""
+    """Replace hanging/string/paper lantern and East Asian roof/gate/pagoda terms with open-air ancient Indian phrasing."""
     s = str(text or "")
     if not s:
         return s
     s = re.sub(
-        r"\b(?:hanging\s+|paper\s+|red\s+|chinese\s+|temple\s+|glowing\s+)?lanterns?\b",
-        "terracotta clay oil lamps",
+        r"\b(?:hanging\s+|string\s+|paper\s+|red\s+|chinese\s+|temple\s+|festival\s+|glowing\s+)?(?:lanterns?|string\s+lights?|fairy\s+lights?)\b",
+        "small terracotta earthen oil bowls resting on low stone steps",
         s,
         flags=re.IGNORECASE,
     )
     s = re.sub(
-        r"\b(?:tiered\s+|chinese\s+)?pagodas?\b",
-        "ancient Indian hemispherical sandstone stupa",
+        r"\b(?:tiered\s+|chinese\s+|asian\s+)?pagodas?\b",
+        "weathered hemispherical Sanchi sandstone dome",
         s,
         flags=re.IGNORECASE,
     )
     s = re.sub(
-        r"\bcurved\s+(?:temple\s+|roof\s+)?eaves\b",
-        "weathered sandstone colonnade",
+        r"\b(?:curved\s+|tiled\s+|wooden\s+)?(?:temple\s+|monastery\s+|pagoda\s+|roof\s+)?(?:eaves|roofs?|rooftops?)\b",
+        "ancient banyan canopy",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"\b(?:temple\s+|monastery\s+|sanctuary\s+)?(?:gates?|archways?|corridors?|halls?|pavilions?|courtyards?|colonnades?|balconies?|towers?|spires?)\b",
+        "open-air stone-stepped forest clearing",
         s,
         flags=re.IGNORECASE,
     )
@@ -137,7 +143,7 @@ def _sanitize_mode02_prompt(text: str) -> str:
 
 
 TRIPITAKA_STYLE_PREFIX = (
-    "cinematic ultra-detailed atmospheric realism, ancient Indian Buddhist sanctuary, deep teal and emerald twilight sky, "
+    "cinematic ultra-detailed atmospheric realism, open-air ancient Indian Bodh Gaya forest grove, deep teal and emerald twilight sky, "
     "warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
     "dramatic depth of field, rich realistic textures, 8k film still, "
     "NO wax crayon, NO oil pastel, NO flat illustration, NO text, NO watermark"
@@ -4250,13 +4256,11 @@ def _v126_plan_scene_matched_prompts(
             )
             style_prefix = TRIPITAKA_STYLE_PREFIX
             style_suffix = (
-                f"serene ancient Indian forest monastery in Magadha, sacred Bodhi tree, weathered hemispherical Sanchi sandstone stupa, "
-                f"deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, small terracotta clay diya oil lamps resting on ancient stone steps, "
-                f"volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures, "
-                f"modest full-coverage saffron-ochre traditional robes when distant back-view figures appear, {frame_tag}, no text, no watermark, no letters"
+                f"ancient Indian forest monastery grove, sacred Bodhi tree, terracotta clay diya bowls on low stone steps, "
+                f"modest saffron-ochre traditional robes on distant figures, {frame_tag}, no text, no watermark, no letters"
             )
             fallback_pool = list(FALLBACK_VISUAL_PROMPTS)
-            theme_hint = "Cinematic Atmospheric Sacred Realism ancient Indian Buddhist Tripitaka documentary film stills (ancient Indian forest monastery in Magadha, sacred Bodhi tree, glowing golden lotus pond, weathered hemispherical Sanchi sandstone stupa, small terracotta clay diya oil lamps on stone steps, calm Neranjara river, deep teal and emerald twilight sky, volumetric god rays, floating fireflies)"
+            theme_hint = "Cinematic Atmospheric Sacred Realism open-air ancient Indian forest monastery grove (colossal Bodhi tree, misty Neranjara river, glowing golden lotus pond, low carved sandstone steps with tiny terracotta clay diya oil bowls on the ground, distant mossy hemispherical Sanchi stone dome framed by banyan branches, deep teal and emerald twilight sky, volumetric god rays, floating fireflies)"
 
     buckets = _v126_build_time_window_buckets(segments, seg_durs, n_images, max_excerpt=260)
     keys = list(pure_engine._get_gemini_keys() or [])
@@ -4335,9 +4339,9 @@ def _v126_plan_scene_matched_prompts(
                     f"Theme: {theme_hint}\n"
                     f"Read each numbered Thai narration excerpt below and create 1 distinct, concrete English cinematic film still prompt per number.\n"
                     f"Rules:\n"
-                    f"1. STRICTLY ancient Indian Buddhist settings ONLY: ancient Indian Magadha forest grove, sacred Bodhi tree, calm Neranjara river, glowing golden lotus pond, weathered hemispherical Sanchi sandstone stupa, small terracotta clay diya oil lamps resting on ancient stone steps. NEVER describe hanging lanterns, paper lanterns, curved East Asian or Chinese temple roofs, or tiered pagodas.\n"
-                    f"2. Describe every scene in Cinematic Atmospheric Sacred Realism: deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, and rich realistic textures.\n"
-                    f"3. FRAMING FOR 16:9 SAFE CROP: Prefer wide atmospheric sacred nature and sandstone architecture views with generous headroom. Only include small distant back-view robed monks if clearly needed by the narration.\n"
+                    f"1. STRICTLY OPEN-AIR ANCIENT INDIAN NATURE & LOW WEATHERED STONE SCENES ONLY: colossal Bodhi fig tree, misty Neranjara river, still lotus pond, low weathered stone steps with small terracotta clay diya oil bowls resting on the ground, distant mossy hemispherical Sanchi stone dome framed by banyan branches. EXPLICITLY FORBID buildings, roofs, eaves, gates, corridors, courtyards, halls, pavilions, pagodas, hanging lanterns, and string lights.\n"
+                    f"2. Describe every scene in Cinematic Atmospheric Sacred Realism: deep teal and emerald twilight sky, warm golden amber clay oil lamp glow on the ground, soft golden dawn or twilight god rays, glowing golden lotus and floating fireflies, dramatic depth of field, and rich realistic textures.\n"
+                    f"3. FRAMING FOR 16:9 SAFE CROP: Prefer wide open-air atmospheric nature views with generous headroom. Only include small distant back-view robed monks if clearly needed by the narration.\n"
                     f"4. MODESTY & AUTHENTICITY: When distant monks appear, keep them small in modest full-coverage saffron-ochre traditional robes with serene relaxed posture.\n"
                     f"5. Cinematic, realism, and photography lighting terms are encouraged; NO wax crayon, NO oil pastel, NO flat illustration.\n"
                     f'Return ONLY a JSON array of exactly {need} concise English strings (25-45 words each): ["prompt 1", "prompt 2", ...]\n\n'

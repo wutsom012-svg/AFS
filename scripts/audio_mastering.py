@@ -277,7 +277,7 @@ def build_ducking_and_master_filter(
         f":attack={float(duck_attack_ms):.1f}"
         f":release={float(duck_release_ms):.1f}"
         f":makeup=1[bgm_duck];"
-        f"[v_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.841[aout]"
+        f"[v_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.841:level=disabled[aout]"
     )
 
 
@@ -398,7 +398,7 @@ def normalize_and_duck_audio(
             measured=measured_stats,
             linear=True,
         )
-        af = f"{af},alimiter=limit=0.81:attack=5:release=50"
+        af = f"{af},alimiter=limit=0.81:level=disabled:attack=5:release=50"
         cmd = [
             "ffmpeg",
             "-y",

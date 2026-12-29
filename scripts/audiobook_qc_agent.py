@@ -345,19 +345,19 @@ def _vision_inspect_grid(
             )
         else:
             style_rule = (
-                "1) STYLE: Must look like Cinematic Atmospheric Sacred Realism of a serene ancient Indian Buddhist setting "
-                "(deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, small terracotta clay diya oil lamps on ancient sandstone steps, volumetric god rays, soft glowing golden lotus and floating fireflies, "
-                "dramatic depth of field, rich realistic textures, ancient Indian forest monastery, Bodhi tree, hemispherical Sanchi sandstone stupa, lotus pond). "
-                "REJECT if it looks like wax crayon, oil pastel, flat cartoon/illustration, sketchy paper drawing, hanging lanterns, paper lanterns, Chinese red lanterns, curved East Asian/Chinese roofs, tiered pagodas, modern clothes, dark horror, or harsh neon.\n"
+                "1) STYLE: Must look like Cinematic Atmospheric Sacred Realism of an open-air ancient Indian Bodh Gaya forest grove "
+                "(deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, small terracotta clay diya oil bowls resting on low sandstone steps, volumetric god rays, soft glowing golden lotus and floating fireflies, "
+                "dramatic depth of field, rich realistic textures, colossal Bodhi tree, misty Neranjara river, weathered hemispherical Sanchi stone dome, lotus pond). "
+                "REJECT if it looks like wax crayon, oil pastel, flat cartoon/illustration, sketchy paper drawing, hanging lanterns, string lights, paper lanterns, Chinese red lanterns, curved East Asian/Chinese roofs, tiered pagodas, modern clothes, dark horror, or harsh neon.\n"
                 "2) PEOPLE, MODESTY & ANATOMY: People/monks are ALLOWED when fitting the narration. "
                 "Inspect hands, arms, legs, feet, and faces at ANY distance (wide, medium, or close-up): "
                 "REJECT distorted faces, extra or missing limbs/fingers, twisted/merged legs or feet, "
                 "unnatural gripping hands, bare back/shoulders, or inappropriate/revealing clothing.\n"
             )
             retry_hint = (
-                "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, calmer wide scenic ancient Indian cinematic realism prompt "
-                "(ancient Indian Magadha forest monastery, sacred Bodhi tree, hemispherical Sanchi sandstone stupa, glowing golden lotus pond, small terracotta clay oil lamps on ancient stone steps, volumetric god rays, deep teal and emerald twilight sky — NO hanging lanterns, NO curved roofs, NO pagodas) "
-                "with generous empty headroom so limb/prop errors cannot recur.\n"
+                "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a pure OPEN-AIR ancient Indian nature prompt "
+                "(sacred Bodhi tree, misty Neranjara river, glowing golden lotus pond, low carved sandstone steps with tiny clay diya oil bowls on the ground, distant mossy hemispherical Sanchi stone dome framed by banyan branches — ZERO buildings, ZERO roofs, ZERO gates, ZERO corridors, ZERO courtyards, ZERO hanging lights, ZERO string lights, ZERO pagodas) "
+                "with generous empty headroom so architecture and limb errors cannot recur.\n"
                 if rnd >= 2 else ""
             )
             prompt = (
@@ -372,11 +372,11 @@ def _vision_inspect_grid(
                 f"{retry_hint}\n"
                 f"Thai narration per shot:\n{ctx_lines}\n\n"
                 f"Return ONLY a JSON array for shots that FAILED (return [] ONLY if ALL panels truly pass every rule!).\n"
-                f"IMPORTANT for fix_prompt: Describe the scene in English ancient Indian cinematic atmospheric sacred realism style "
-                "(deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, small terracotta clay oil lamps on stone steps, volumetric god rays, soft glowing golden lotus and floating fireflies, rich realistic textures, modest saffron-ochre traditional robes if distant figures appear). "
+                f"IMPORTANT for fix_prompt: Describe a pure open-air ancient Indian nature scene in English cinematic atmospheric sacred realism style "
+                "(sacred Bodhi tree, misty Neranjara river, glowing lotus pond, low carved sandstone steps with tiny terracotta clay diya oil bowls on the ground, deep teal and emerald twilight sky, volumetric god rays, floating fireflies — ZERO buildings, ZERO roofs, ZERO gates, ZERO corridors, ZERO courtyards, ZERO hanging lights). "
                 "Frame subjects inside the middle horizontal band with generous empty headroom.\n"
                 f"Each failed item must be:\n"
-                f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English ancient Indian cinematic atmospheric sacred realism scene prompt>"}}'
+                f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English open-air ancient Indian nature cinematic realism scene prompt>"}}'
             )
 
     if not keys:
@@ -511,7 +511,7 @@ def qc_and_repair_shots_vision(
         style_prefix = "flat hand-drawn pastel wax crayon and colored pencil picture-book illustration on textured cream cotton sketchbook paper"
     else:
         style_prefix = (
-            "cinematic ultra-detailed atmospheric realism, ancient Indian Buddhist sanctuary, deep teal and emerald twilight sky, "
+            "cinematic ultra-detailed atmospheric realism, open-air ancient Indian Bodh Gaya forest grove, deep teal and emerald twilight sky, "
             "warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
             "dramatic depth of field, rich realistic textures, 8k film still, "
             "NO wax crayon, NO oil pastel, NO flat illustration, NO text, NO watermark"
@@ -644,20 +644,26 @@ def qc_and_repair_shots_vision(
                 base_fix = it["fix_prompt"] or safe_fallback_p
                 if prof not in ("HISTORY", "ENGLISH_DIALOGUE") and not is_luktham_nature and not is_book:
                     base_fix = re.sub(
-                        r"\b(?:hanging\s+|paper\s+|red\s+|chinese\s+|temple\s+|glowing\s+)?lanterns?\b",
-                        "terracotta clay oil lamps",
+                        r"\b(?:hanging\s+|string\s+|paper\s+|red\s+|chinese\s+|temple\s+|festival\s+|glowing\s+)?(?:lanterns?|string\s+lights?|fairy\s+lights?)\b",
+                        "small terracotta earthen oil bowls resting on low stone steps",
                         base_fix,
                         flags=re.IGNORECASE,
                     )
                     base_fix = re.sub(
-                        r"\b(?:tiered\s+|chinese\s+)?pagodas?\b",
-                        "ancient Indian hemispherical sandstone stupa",
+                        r"\b(?:tiered\s+|chinese\s+|asian\s+)?pagodas?\b",
+                        "weathered hemispherical Sanchi sandstone dome",
                         base_fix,
                         flags=re.IGNORECASE,
                     )
                     base_fix = re.sub(
-                        r"\bcurved\s+(?:temple\s+|roof\s+)?eaves\b",
-                        "weathered sandstone colonnade",
+                        r"\b(?:curved\s+|tiled\s+|wooden\s+)?(?:temple\s+|monastery\s+|pagoda\s+|roof\s+)?(?:eaves|roofs?|rooftops?)\b",
+                        "ancient banyan canopy",
+                        base_fix,
+                        flags=re.IGNORECASE,
+                    )
+                    base_fix = re.sub(
+                        r"\b(?:temple\s+|monastery\s+|sanctuary\s+)?(?:gates?|archways?|corridors?|halls?|pavilions?|courtyards?|colonnades?|balconies?|towers?|spires?)\b",
+                        "open-air stone-stepped forest clearing",
                         base_fix,
                         flags=re.IGNORECASE,
                     )

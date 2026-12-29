@@ -60,6 +60,7 @@ class TestAudioMastering(unittest.TestCase):
             fc = cmd[cmd.index("-filter_complex") + 1]
             self.assertIn("sidechaincompress=", fc)
             self.assertIn("loudnorm=I=-14:TP=-1.5:LRA=11", fc)
+            self.assertIn("alimiter=limit=0.841:level=disabled", fc)
             self.assertIn("aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo", fc)
 
     def test_auto_pick_local_bgm_by_category(self) -> None:
@@ -105,6 +106,7 @@ class TestAudioMastering(unittest.TestCase):
             self.assertNotIn("anullsrc", joined)
             self.assertIn("loudnorm=I=-14:TP=-1.5:LRA=11", cmd[cmd.index("-af") + 1])
             self.assertIn("alimiter=", cmd[cmd.index("-af") + 1])
+            self.assertIn("level=disabled", cmd[cmd.index("-af") + 1])
 
     def test_zero_drone_policy_missing_explicit_bgm_and_no_bgm_flag(self) -> None:
         with tempfile.TemporaryDirectory() as td:

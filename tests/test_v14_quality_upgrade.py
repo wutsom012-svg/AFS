@@ -258,7 +258,7 @@ class TestStyleIsolationAndPhotoTermPreservation(unittest.TestCase):
         t_low = ab.TRIPITAKA_STYLE_PREFIX.lower()
         for tok in (
             "cinematic ultra-detailed atmospheric realism",
-            "ancient indian buddhist sanctuary",
+            "open-air ancient indian bodh gaya forest grove",
             "deep teal and emerald twilight sky",
             "warm golden amber clay oil lamp glow",
             "volumetric god rays",
@@ -273,6 +273,9 @@ class TestStyleIsolationAndPhotoTermPreservation(unittest.TestCase):
             self.assertIn(tok, t_low)
         self.assertNotIn("lantern", t_low)
         self.assertNotIn("pagoda", t_low)
+        sanitized = ab._sanitize_mode02_prompt("curved roof eaves over a temple gate with string lights and a pagoda")
+        for forbidden in ("eaves", "roof", "gate", "string lights", "pagoda", "lantern"):
+            self.assertNotIn(forbidden, sanitized.lower())
 
         h_low = ab.HISTORY_STYLE_PREFIX.lower()
         for tok in (
@@ -413,7 +416,7 @@ class TestCleanVerticalShortsAndNoDoubleSubs(unittest.TestCase):
                             captured_ass_texts.append(Path(ass_raw).read_text(encoding="utf-8"))
                 return _mock_proc(0)
 
-            # Clean video burns safe-zone 2-line Kanit-Bold ASS once with full-bleed center crop
+            # Clean video burns safe-zone 2-line Loma ASS once with full-bleed center crop
             with (
                 mock.patch.dict(os.environ, {}, clear=True),
                 mock.patch("auto_highlight_cutter.subprocess.run", side_effect=fake_run_capture) as m_run,
@@ -438,9 +441,9 @@ class TestCleanVerticalShortsAndNoDoubleSubs(unittest.TestCase):
             self.assertEqual(len(captured_ass_texts), 1)
             ass_txt = captured_ass_texts[0]
             self.assertIn("WrapStyle: 2", ass_txt)
-            self.assertIn("Style: Default,Kanit,", ass_txt)
-            self.assertIn("Style: Hook,Kanit,", ass_txt)
-            self.assertIn("Style: CTA,Kanit,", ass_txt)
+            self.assertIn("Style: Default,Loma,", ass_txt)
+            self.assertIn("Style: Hook,Loma,", ass_txt)
+            self.assertIn("Style: CTA,Loma,", ass_txt)
             hook_parts = next(ln for ln in ass_txt.splitlines() if ln.startswith("Style: Hook,")).split(",")
             cta_parts = next(ln for ln in ass_txt.splitlines() if ln.startswith("Style: CTA,")).split(",")
             self.assertEqual(int(hook_parts[18]), 8)
