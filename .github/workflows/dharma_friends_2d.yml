@@ -113,6 +113,7 @@ jobs:
           name: dharma-friends-2d-${{ github.run_number }}
           path: |
             dharma_*.mp4
+            _delivery_out/*
             _hf_project/index.html
             _hf_project/meta.json
           if-no-files-found: ignore

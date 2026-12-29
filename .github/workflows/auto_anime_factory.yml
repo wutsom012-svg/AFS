@@ -332,10 +332,15 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
     - name: Upload MP4 Artifact
+      if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: ${{ env.EP_DIR }}-mp4
-        path: ${{ env.EP_DIR }}_final.mp4
+        name: ${{ env.EP_DIR || format('anime-09-{0}', github.run_number) }}-mp4
+        path: |
+          ${{ env.EP_DIR }}_final.mp4
+          _delivery_out/*
+        if-no-files-found: ignore
+        retention-days: 7
     - name: Send MP4 to Telegram (3-Group Auto Router)
       env:
         EP_NUMBER: ${{ needs.plan-and-script.outputs.ep_number || '' }}

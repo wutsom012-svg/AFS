@@ -326,7 +326,7 @@ jobs:
         run: python scripts/deliver_tripitaka_clip.py
 
       - name: Upload Delivery Pack Artifact (7d)
-        if: always() && steps.resolve.outputs.mode == 'FINAL'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: audiobook-delivery-01-${{ env.SAFE_EP || github.run_number }}

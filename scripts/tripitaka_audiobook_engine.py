@@ -95,22 +95,39 @@ CLIP_LENGTH_MINUTES = {
 }
 
 FALLBACK_VISUAL_PROMPTS = [
-    "wide serene ancient Indian forest monastery grove at twilight, sacred Bodhi tree, glowing clay oil lamp on stone step, calm misty soft teal-indigo and warm amber atmosphere",
-    "peaceful sandstone stupa nestled inside tranquil bamboo and banyan forest at dawn, warm golden sunlight filtering through soft fog",
-    "still lotus pond in an open-air ancient Indian forest clearing reflecting warm flickering terracotta clay oil bowls at soft dusty-indigo blue hour",
-    "ancient mossy carved sandstone forest path lined with quiet earthen clay oil bowls on the ground, soft golden dust motes floating through deep twilight mist",
-    "calm misty mountain valley viewed from a weathered sandstone ridge beneath gnarled ancient banyan trees at golden sunrise, drifting white clouds, serene meditative mood",
-    "close-up of a single antique brass water bowl resting on weathered sandstone beside a fallen Bodhi leaf, soft warm glowing candlelight",
-    "tranquil ancient river bending gently past misty sandstone banks and ancient fig trees at dusk, soft amber horizon reflection",
-    "blooming white sacred lotus rising calmly above tranquil pond water under soft diagonal morning sunbeams",
-    "quiet meditation clearing beneath colossal ancient roots illuminated by soft dappled amber light, peaceful forest stillness",
-    "warm glowing earthen lamps arranged gracefully along ancient stone monastery steps at twilight, soft muted indigo shadows",
-    "vast tranquil sky at sunset over ancient Bodh Gaya forest canopy and a distant weathered hemispherical Sanchi sandstone dome, contemplative silence",
-    "gentle mist rolling across a peaceful sacred lotus lake framed by ancient gnarled Bodhi branches at twilight",
+    "wide serene open-air ancient Indian Bodh Gaya forest grove at twilight, lush full emerald-green leafy Bodhi tree canopy, glowing golden full moon in calm teal-indigo sky, warm golden moonbeams, clay oil lamp on mossy stone step",
+    "peaceful distant silhouetted hemispherical Sanchi sandstone stupa framed by lush vibrant green-leafed Bodhi and bamboo trees under a glowing golden full moon and warm volumetric rays",
+    "still blooming pink-and-gold sacred lotus pond in an open-air ancient Indian forest clearing reflecting a glowing golden full moon and warm terracotta clay oil bowls at soft teal-indigo blue hour",
+    "ancient mossy carved sandstone forest path beneath lush green leafy Bodhi canopy lined with quiet earthen clay oil bowls on the ground, soft golden dust motes floating through warm twilight mist",
+    "calm misty mountain valley viewed from a weathered sandstone ridge beneath lush full green-leafed Bodhi trees at golden sunrise, warm glowing horizon clouds, serene meditative mood",
+    "close-up of a single antique brass water bowl resting on weathered sandstone beside a fresh green Bodhi leaf and blooming lotus, soft warm glowing clay oil lamp light",
+    "tranquil ancient Neranjara river bending gently past misty sandstone banks and lush emerald-green leafy Bodhi trees under golden moonlight and warm amber horizon reflections",
+    "blooming pink and white sacred lotus flowers rising calmly above tranquil pond water beneath lush green foliage and soft diagonal golden sunbeams",
+    "quiet open-air meditation clearing beneath a colossal lush emerald-green leafy Bodhi tree canopy illuminated by warm golden moonbeams and floating fireflies, peaceful forest stillness",
+    "warm glowing terracotta clay oil bowls arranged gracefully along mossy ancient sandstone steps beneath lush green leafy Bodhi trees, serene teal-blue sky with soft golden moon glow",
+    "vast tranquil teal-blue twilight sky glowing with a radiant golden full moon and warm light rays over lush green Bodh Gaya forest canopy and a distant silhouetted hemispherical Sanchi sandstone dome",
+    "gentle mist rolling across a peaceful blooming lotus lake framed by lush full emerald-green leafy Bodhi branches and a glowing golden full moon at twilight",
 ]
 
+_MODE02_PERSON_HINT_RE = re.compile(
+    r"\b(?:monks?|buddha|hermit|brahmin|ascetic|disciple|person|people|figure|figures|meditator|pilgrim|man|woman|elder|sage|seated|cross[- ]?legged)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _build_mode02_style_suffix(scene_text: str, frame_tag: str) -> str:
+    """Build conditional Mode 02 tail suffix so pure landscapes never spawn cropped foreground monks."""
+    if _MODE02_PERSON_HINT_RE.search(str(scene_text or "")):
+        return (
+            f"tiny distant full-body meditating figure in modest full-coverage saffron-ochre traditional robes "
+            f"centered in the middle horizontal band with full lotus base visible well above the bottom edge, "
+            f"{frame_tag}, no text, no watermark, no letters"
+        )
+    return f"pure serene sacred landscape, {frame_tag}, no text, no watermark, no letters"
+
+
 def _sanitize_mode02_prompt(text: str) -> str:
-    """Replace hanging/string/paper lantern and East Asian roof/gate/pagoda terms with open-air ancient Indian phrasing."""
+    """Replace hanging/string/paper lantern, East Asian roof/gate/pagoda, bare/horror tree, and foreground cropped monk terms."""
     s = str(text or "")
     if not s:
         return s
@@ -128,7 +145,7 @@ def _sanitize_mode02_prompt(text: str) -> str:
     )
     s = re.sub(
         r"\b(?:curved\s+|tiled\s+|wooden\s+)?(?:temple\s+|monastery\s+|pagoda\s+|roof\s+)?(?:eaves|roofs?|rooftops?)\b",
-        "ancient banyan canopy",
+        "lush vibrant green-leafed Bodhi tree canopy",
         s,
         flags=re.IGNORECASE,
     )
@@ -138,13 +155,33 @@ def _sanitize_mode02_prompt(text: str) -> str:
         s,
         flags=re.IGNORECASE,
     )
+    s = re.sub(
+        r"\b(?:bare|leafless|dead|withered|gnarled|skeletal|twisted|spooky|eerie|haunted|creepy|ominous|horror)\s+(?:tree\s+)?(?:branches|trees?|limbs?|twigs?|forest|woods?)\b",
+        "lush emerald-green leafy Bodhi tree canopy",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"\b(?:gnarled|leafless|skeletal|spooky|eerie|haunted|horror)\b",
+        "serene luminous warm sacred",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"\b(?:(?:foreground|close[- ]?up|back[- ]?view)\s+)+(?:silhouette\s+of\s+(?:a\s+)?)?(?:buddhist\s+)?monks?\b",
+        "serene lush green Bodhi grove and blooming golden lotus pond",
+        s,
+        flags=re.IGNORECASE,
+    )
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s
 
 
 TRIPITAKA_STYLE_PREFIX = (
-    "cinematic ultra-detailed atmospheric realism, open-air ancient Indian Bodh Gaya forest grove, deep teal and emerald twilight sky, "
-    "warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
+    "cinematic ultra-detailed atmospheric realism, open-air ancient Indian Bodh Gaya forest grove, "
+    "lush full emerald-green leafy Bodhi tree canopy, deep teal and emerald twilight sky lit by a glowing golden full moon, "
+    "warm golden amber clay oil lamp glow, volumetric god rays, blooming sacred lotus pond, "
+    "distant silhouetted hemispherical Sanchi sandstone stupa, soft glowing golden lotus and floating fireflies, "
     "dramatic depth of field, rich realistic textures, 8k film still, "
     "NO wax crayon, NO oil pastel, NO flat illustration, NO text, NO watermark"
 )
@@ -925,15 +962,16 @@ def _plan_visual_prompts_zero_llm(n_images: int, is_landscape: bool) -> List[str
     n_images = max(2, int(n_images))
     frame_tag = "wide 16:9 cinematic composition with generous headroom" if is_landscape else "vertical 9:16 cinematic portrait composition"
     style_prefix = TRIPITAKA_STYLE_PREFIX
-    style_suffix = (
-        f"authentic ancient Indian forest monastery, sacred Bodhi tree, weathered hemispherical Sanchi sandstone stupa, "
-        f"deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, volumetric god rays, "
-        f"soft glowing golden lotus and floating fireflies, peaceful contemplative mood, {frame_tag}, no text, no watermark, no letters"
-    )
     chosen = list(FALLBACK_VISUAL_PROMPTS)
     random.shuffle(chosen)
     return [
-        smc.compose_flux_prompt(chosen[i % len(chosen)], style_prefix=style_prefix, tail_parts=[style_suffix], max_len=910, strip_photo_terms=False)
+        smc.compose_flux_prompt(
+            chosen[i % len(chosen)],
+            style_prefix=style_prefix,
+            tail_parts=[_build_mode02_style_suffix(chosen[i % len(chosen)], frame_tag)],
+            max_len=910,
+            strip_photo_terms=False,
+        )
         for i in range(n_images)
     ]
 
@@ -3222,8 +3260,9 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
             )
         else:
             safe_fallback_p = (
-                f"{TRIPITAKA_STYLE_PREFIX}, tranquil ancient Indian forest clearing with sacred Bodhi tree, "
-                f"small terracotta clay oil lamps resting on ancient stone steps, deep teal and emerald twilight sky, {_fb_frame}, no text, no watermark, no letters"
+                f"{TRIPITAKA_STYLE_PREFIX}, serene open-air ancient Indian Bodh Gaya grove with lush emerald-green leafy Bodhi tree canopy, "
+                f"glowing golden full moon, warm volumetric rays, blooming lotus pond, distant silhouetted hemispherical Sanchi sandstone stupa, "
+                f"small terracotta clay oil lamps resting on mossy stone steps, {_fb_frame}, no text, no watermark, no letters"
             )
         ok_map: Dict[int, Path] = {}
 
@@ -3373,7 +3412,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                         _qc_fb = f"flat hand-drawn soft muted warm wax crayon storybook illustration of a peaceful sunlit wildflower meadow on cream paper, {_qc_frame}, no text, no watermark, no letters"
                     else:
                         _qc_frame = "wide 16:9 cinematic composition with generous headroom" if is_land else "vertical 9:16 cinematic portrait composition"
-                        _qc_style = f"ancient Indian forest monastery, deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures, {_qc_frame}, no text, no watermark, no letters"
+                        _qc_style = f"lush emerald-green leafy Bodhi tree canopy, glowing golden full moon, blooming lotus pond, distant silhouetted hemispherical Sanchi dome, warm golden clay lamp glow, {_qc_frame}, no text, no watermark, no letters"
                         _qc_fb = safe_fallback_p
                 _qc_vis = _qc_ag.qc_and_repair_shots_vision(
                     shot_jpgs, _qc_buckets, _qc_style, _qc_fb,
@@ -4255,12 +4294,14 @@ def _v126_plan_scene_matched_prompts(
                 "vertical 9:16 cinematic portrait composition with balanced margins"
             )
             style_prefix = TRIPITAKA_STYLE_PREFIX
-            style_suffix = (
-                f"ancient Indian forest monastery grove, sacred Bodhi tree, terracotta clay diya bowls on low stone steps, "
-                f"modest saffron-ochre traditional robes on distant figures, {frame_tag}, no text, no watermark, no letters"
-            )
+            style_suffix = ""
             fallback_pool = list(FALLBACK_VISUAL_PROMPTS)
-            theme_hint = "Cinematic Atmospheric Sacred Realism open-air ancient Indian forest monastery grove (colossal Bodhi tree, misty Neranjara river, glowing golden lotus pond, low carved sandstone steps with tiny terracotta clay diya oil bowls on the ground, distant mossy hemispherical Sanchi stone dome framed by banyan branches, deep teal and emerald twilight sky, volumetric god rays, floating fireflies)"
+            theme_hint = (
+                "Cinematic Atmospheric Sacred Realism open-air ancient Indian Bodh Gaya forest grove "
+                "(lush full emerald-green leafy Bodhi tree canopy, glowing golden full moon and warm volumetric rays on serene teal-blue twilight sky, "
+                "blooming pink-and-gold sacred lotus pond, misty Neranjara river, low carved sandstone steps with tiny terracotta clay diya oil bowls on the ground, "
+                "distant silhouetted hemispherical Sanchi stone dome, floating fireflies)"
+            )
 
     buckets = _v126_build_time_window_buckets(segments, seg_durs, n_images, max_excerpt=260)
     keys = list(pure_engine._get_gemini_keys() or [])
@@ -4339,10 +4380,10 @@ def _v126_plan_scene_matched_prompts(
                     f"Theme: {theme_hint}\n"
                     f"Read each numbered Thai narration excerpt below and create 1 distinct, concrete English cinematic film still prompt per number.\n"
                     f"Rules:\n"
-                    f"1. STRICTLY OPEN-AIR ANCIENT INDIAN NATURE & LOW WEATHERED STONE SCENES ONLY: colossal Bodhi fig tree, misty Neranjara river, still lotus pond, low weathered stone steps with small terracotta clay diya oil bowls resting on the ground, distant mossy hemispherical Sanchi stone dome framed by banyan branches. EXPLICITLY FORBID buildings, roofs, eaves, gates, corridors, courtyards, halls, pavilions, pagodas, hanging lanterns, and string lights.\n"
-                    f"2. Describe every scene in Cinematic Atmospheric Sacred Realism: deep teal and emerald twilight sky, warm golden amber clay oil lamp glow on the ground, soft golden dawn or twilight god rays, glowing golden lotus and floating fireflies, dramatic depth of field, and rich realistic textures.\n"
-                    f"3. FRAMING FOR 16:9 SAFE CROP: Prefer wide open-air atmospheric nature views with generous headroom. Only include small distant back-view robed monks if clearly needed by the narration.\n"
-                    f"4. MODESTY & AUTHENTICITY: When distant monks appear, keep them small in modest full-coverage saffron-ochre traditional robes with serene relaxed posture.\n"
+                    f"1. STRICTLY WARM, LUMINOUS OPEN-AIR ANCIENT INDIAN NATURE SCENES ONLY: lush vibrant green-leafed Bodhi trees (NEVER bare, leafless, gnarled, or dead horror branches), glowing golden full moon and warm volumetric rays on a serene teal-blue twilight sky, blooming pink-and-gold sacred lotus pond, misty Neranjara river, low weathered stone steps with tiny terracotta clay diya oil bowls resting on the ground, distant silhouetted hemispherical Sanchi stone dome. EXPLICITLY FORBID bare/dead/gnarled trees, horror mood, buildings, roofs, eaves, gates, corridors, courtyards, halls, pavilions, pagodas, hanging lanterns, and string lights.\n"
+                    f"2. Describe every scene in warm, luminous Cinematic Atmospheric Sacred Realism: serene deep teal-blue twilight sky lit by a golden full moon, warm golden amber clay oil lamp glow on the ground, soft golden volumetric light rays, blooming sacred lotus and floating fireflies, dramatic depth of field, and rich realistic textures.\n"
+                    f"3. FRAMING FOR 16:9 SAFE CROP (CRITICAL): Prefer pure open-air sacred landscapes with NO foreground people or monks so figures are never cropped in half at the bottom edge. If a meditating figure is strictly required by the narration, depict ONLY a tiny distant full-body seated silhouette completely inside the center middle band with full lotus base visible well above the bottom edge.\n"
+                    f"4. MODESTY & AUTHENTICITY: When a tiny distant meditating figure appears, keep them in modest full-coverage saffron-ochre traditional robes with serene relaxed posture.\n"
                     f"5. Cinematic, realism, and photography lighting terms are encouraged; NO wax crayon, NO oil pastel, NO flat illustration.\n"
                     f'Return ONLY a JSON array of exactly {need} concise English strings (25-45 words each): ["prompt 1", "prompt 2", ...]\n\n'
                     f"Narration excerpts:\n{scene_lines}"
@@ -4400,7 +4441,7 @@ def _v126_plan_scene_matched_prompts(
         smc.compose_flux_prompt(
             chosen_slots[i],
             style_prefix=style_prefix,
-            tail_parts=[style_suffix],
+            tail_parts=[_build_mode02_style_suffix(chosen_slots[i], frame_tag) if is_mode02 else style_suffix],
             max_len=910,
             strip_photo_terms=strip_photo,
         )

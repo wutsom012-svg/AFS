@@ -345,19 +345,24 @@ def _vision_inspect_grid(
             )
         else:
             style_rule = (
-                "1) STYLE: Must look like Cinematic Atmospheric Sacred Realism of an open-air ancient Indian Bodh Gaya forest grove "
-                "(deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, small terracotta clay diya oil bowls resting on low sandstone steps, volumetric god rays, soft glowing golden lotus and floating fireflies, "
-                "dramatic depth of field, rich realistic textures, colossal Bodhi tree, misty Neranjara river, weathered hemispherical Sanchi stone dome, lotus pond). "
-                "REJECT if it looks like wax crayon, oil pastel, flat cartoon/illustration, sketchy paper drawing, hanging lanterns, string lights, paper lanterns, Chinese red lanterns, curved East Asian/Chinese roofs, tiered pagodas, modern clothes, dark horror, or harsh neon.\n"
-                "2) PEOPLE, MODESTY & ANATOMY: People/monks are ALLOWED when fitting the narration. "
-                "Inspect hands, arms, legs, feet, and faces at ANY distance (wide, medium, or close-up): "
-                "REJECT distorted faces, extra or missing limbs/fingers, twisted/merged legs or feet, "
+                "1) STYLE: Must look like warm, luminous Cinematic Atmospheric Sacred Realism of an open-air ancient Indian Bodh Gaya forest grove "
+                "(lush full emerald-green leafy Bodhi tree canopy, deep teal and emerald twilight sky lit by a glowing golden full moon, warm golden amber clay oil lamp glow, "
+                "small terracotta clay diya oil bowls resting on low sandstone steps, volumetric golden rays, blooming sacred lotus pond, floating fireflies, "
+                "misty Neranjara river, distant silhouetted hemispherical Sanchi stone dome, dramatic depth of field, rich realistic textures). "
+                "REJECT if it looks like bare, leafless, skeletal, gnarled, dead, spooky, or horror tree branches; cold dreary dark atmosphere lacking warm golden light; "
+                "wax crayon, oil pastel, flat cartoon/illustration, sketchy paper drawing, hanging lanterns, string lights, paper lanterns, Chinese red lanterns, "
+                "curved East Asian/Chinese roofs, tiered pagodas, modern clothes, or harsh neon.\n"
+                "2) PEOPLE, FRAMING, MODESTY & ANATOMY: Pure open-air landscapes without people are PREFERRED (do NOT fail images for lacking people). "
+                "If a monk/human silhouette appears, REJECT IMMEDIATELY if cropped or sliced in half at the bottom or side edge of the frame (headless, waist-cut, or shoulder-cut figure). "
+                "Also inspect hands, arms, legs, feet, and faces at ANY distance: REJECT distorted faces, extra or missing limbs/fingers, twisted/merged legs or feet, "
                 "unnatural gripping hands, bare back/shoulders, or inappropriate/revealing clothing.\n"
             )
             retry_hint = (
-                "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a pure OPEN-AIR ancient Indian nature prompt "
-                "(sacred Bodhi tree, misty Neranjara river, glowing golden lotus pond, low carved sandstone steps with tiny clay diya oil bowls on the ground, distant mossy hemispherical Sanchi stone dome framed by banyan branches — ZERO buildings, ZERO roofs, ZERO gates, ZERO corridors, ZERO courtyards, ZERO hanging lights, ZERO string lights, ZERO pagodas) "
-                "with generous empty headroom so architecture and limb errors cannot recur.\n"
+                "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a pure warm luminous OPEN-AIR ancient Indian nature landscape prompt "
+                "(lush vibrant emerald-green leafy Bodhi tree canopy, glowing golden full moon and warm golden volumetric rays on serene teal-blue twilight sky, blooming sacred lotus pond, "
+                "low carved sandstone steps with tiny clay diya oil bowls on the ground, distant dark silhouetted hemispherical Sanchi stone dome framed by green leafy branches — "
+                "ZERO bare/dead/gnarled branches, ZERO foreground or close-up monks, ZERO buildings, ZERO roofs, ZERO gates, ZERO hanging lights, ZERO pagodas) "
+                "with generous empty headroom so cropping and limb errors cannot recur.\n"
                 if rnd >= 2 else ""
             )
             prompt = (
@@ -372,11 +377,13 @@ def _vision_inspect_grid(
                 f"{retry_hint}\n"
                 f"Thai narration per shot:\n{ctx_lines}\n\n"
                 f"Return ONLY a JSON array for shots that FAILED (return [] ONLY if ALL panels truly pass every rule!).\n"
-                f"IMPORTANT for fix_prompt: Describe a pure open-air ancient Indian nature scene in English cinematic atmospheric sacred realism style "
-                "(sacred Bodhi tree, misty Neranjara river, glowing lotus pond, low carved sandstone steps with tiny terracotta clay diya oil bowls on the ground, deep teal and emerald twilight sky, volumetric god rays, floating fireflies — ZERO buildings, ZERO roofs, ZERO gates, ZERO corridors, ZERO courtyards, ZERO hanging lights). "
-                "Frame subjects inside the middle horizontal band with generous empty headroom.\n"
+                f"IMPORTANT for fix_prompt: Describe a warm, luminous pure open-air ancient Indian nature landscape in English cinematic atmospheric sacred realism style "
+                "(lush vibrant emerald-green leafy Bodhi tree canopy, glowing golden full moon and warm golden volumetric rays on serene teal-blue twilight sky, blooming sacred lotus pond, "
+                "low carved sandstone steps with tiny terracotta clay diya oil bowls on the ground, distant silhouetted hemispherical Sanchi stone dome, floating fireflies — "
+                "ZERO bare/dead/gnarled branches, ZERO foreground/close-up monks, ZERO buildings, ZERO roofs, ZERO hanging lights). "
+                "Frame subjects cleanly inside the middle horizontal band with generous empty headroom.\n"
                 f"Each failed item must be:\n"
-                f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English open-air ancient Indian nature cinematic realism scene prompt>"}}'
+                f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English warm luminous lush open-air ancient Indian nature cinematic realism scene prompt>"}}'
             )
 
     if not keys:
@@ -511,8 +518,10 @@ def qc_and_repair_shots_vision(
         style_prefix = "flat hand-drawn pastel wax crayon and colored pencil picture-book illustration on textured cream cotton sketchbook paper"
     else:
         style_prefix = (
-            "cinematic ultra-detailed atmospheric realism, open-air ancient Indian Bodh Gaya forest grove, deep teal and emerald twilight sky, "
-            "warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
+            "cinematic ultra-detailed atmospheric realism, open-air ancient Indian Bodh Gaya forest grove, "
+            "lush full emerald-green leafy Bodhi tree canopy, deep teal and emerald twilight sky lit by a glowing golden full moon, "
+            "warm golden amber clay oil lamp glow, volumetric god rays, blooming sacred lotus pond, "
+            "distant silhouetted hemispherical Sanchi sandstone stupa, soft glowing golden lotus and floating fireflies, "
             "dramatic depth of field, rich realistic textures, 8k film still, "
             "NO wax crayon, NO oil pastel, NO flat illustration, NO text, NO watermark"
         )
@@ -636,12 +645,20 @@ def qc_and_repair_shots_vision(
         elif is_book:
             attire_guard = "wide scenic storybook framing with generous headroom above small figures in the middle horizontal band, modest comfortable full-sleeve cotton clothing, relaxed empty hands at sides"
         else:
-            attire_guard = "wide scenic cinematic framing with generous headroom above small distant figures in the middle horizontal band, modest full-coverage saffron-ochre traditional robes, serene relaxed posture"
+            attire_guard = (
+                "pure serene sacred landscape with lush emerald-green leafy Bodhi tree canopy, glowing golden full moon, "
+                "warm golden volumetric rays, blooming lotus pond, distant silhouetted hemispherical Sanchi stupa, generous headroom"
+            )
+        _m02_person_re = re.compile(
+            r"\b(?:monks?|buddha|hermit|brahmin|ascetic|disciple|person|people|figure|figures|meditator|pilgrim|man|woman|elder|sage|seated|cross[- ]?legged)\b",
+            flags=re.IGNORECASE,
+        )
         with ThreadPoolExecutor(max_workers=min(4, max(1, len(failed_capped)))) as pool:
             futs = {}
             for it in failed_capped:
                 sn = int(it["shot"])
                 base_fix = it["fix_prompt"] or safe_fallback_p
+                eff_attire_guard = attire_guard
                 if prof not in ("HISTORY", "ENGLISH_DIALOGUE") and not is_luktham_nature and not is_book:
                     base_fix = re.sub(
                         r"\b(?:hanging\s+|string\s+|paper\s+|red\s+|chinese\s+|temple\s+|festival\s+|glowing\s+)?(?:lanterns?|string\s+lights?|fairy\s+lights?)\b",
@@ -657,7 +674,7 @@ def qc_and_repair_shots_vision(
                     )
                     base_fix = re.sub(
                         r"\b(?:curved\s+|tiled\s+|wooden\s+)?(?:temple\s+|monastery\s+|pagoda\s+|roof\s+)?(?:eaves|roofs?|rooftops?)\b",
-                        "ancient banyan canopy",
+                        "lush vibrant green-leafed Bodhi tree canopy",
                         base_fix,
                         flags=re.IGNORECASE,
                     )
@@ -667,9 +684,33 @@ def qc_and_repair_shots_vision(
                         base_fix,
                         flags=re.IGNORECASE,
                     )
+                    base_fix = re.sub(
+                        r"\b(?:bare|leafless|dead|withered|gnarled|skeletal|twisted|spooky|eerie|haunted|creepy|ominous|horror)\s+(?:tree\s+)?(?:branches|trees?|limbs?|twigs?|forest|woods?)\b",
+                        "lush emerald-green leafy Bodhi tree canopy",
+                        base_fix,
+                        flags=re.IGNORECASE,
+                    )
+                    base_fix = re.sub(
+                        r"\b(?:gnarled|leafless|skeletal|spooky|eerie|haunted|horror)\b",
+                        "serene luminous warm sacred",
+                        base_fix,
+                        flags=re.IGNORECASE,
+                    )
+                    base_fix = re.sub(
+                        r"\b(?:(?:foreground|close[- ]?up|back[- ]?view)\s+)+(?:silhouette\s+of\s+(?:a\s+)?)?(?:buddhist\s+)?monks?\b",
+                        "serene lush green Bodhi grove and blooming golden lotus pond",
+                        base_fix,
+                        flags=re.IGNORECASE,
+                    )
+                    if _m02_person_re.search(base_fix):
+                        eff_attire_guard = (
+                            "tiny distant full-body meditating figure in modest full-coverage saffron-ochre traditional robes "
+                            "centered in the middle horizontal band with full lotus base visible well above the bottom edge, "
+                            "lush emerald-green leafy Bodhi canopy, warm golden full moon rays"
+                        )
                 full_fix = _compose_flux_prompt(
                     base_fix,
-                    attire_guard,
+                    eff_attire_guard,
                     style_suffix,
                     max_len=910,
                     style_prefix=style_prefix,

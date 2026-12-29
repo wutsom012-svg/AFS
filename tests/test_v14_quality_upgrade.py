@@ -259,9 +259,13 @@ class TestStyleIsolationAndPhotoTermPreservation(unittest.TestCase):
         for tok in (
             "cinematic ultra-detailed atmospheric realism",
             "open-air ancient indian bodh gaya forest grove",
+            "lush full emerald-green leafy bodhi tree canopy",
             "deep teal and emerald twilight sky",
+            "glowing golden full moon",
             "warm golden amber clay oil lamp glow",
             "volumetric god rays",
+            "blooming sacred lotus pond",
+            "distant silhouetted hemispherical sanchi sandstone stupa",
             "soft glowing golden lotus and floating fireflies",
             "dramatic depth of field",
             "rich realistic textures",
@@ -273,9 +277,18 @@ class TestStyleIsolationAndPhotoTermPreservation(unittest.TestCase):
             self.assertIn(tok, t_low)
         self.assertNotIn("lantern", t_low)
         self.assertNotIn("pagoda", t_low)
-        sanitized = ab._sanitize_mode02_prompt("curved roof eaves over a temple gate with string lights and a pagoda")
-        for forbidden in ("eaves", "roof", "gate", "string lights", "pagoda", "lantern"):
+        for bad in ("gnarled", "bare", "leafless", "skeletal", "horror", "spooky"):
+            self.assertNotIn(bad, t_low)
+        for fb in ab.FALLBACK_VISUAL_PROMPTS:
+            fb_low = fb.lower()
+            for bad in ("gnarled", "bare", "leafless", "skeletal", "horror", "spooky"):
+                self.assertNotIn(bad, fb_low, f"Forbidden token {bad!r} in fallback prompt: {fb!r}")
+        sanitized = ab._sanitize_mode02_prompt(
+            "curved roof eaves over a temple gate with string lights, a pagoda, gnarled bare branches, spooky forest, and foreground back-view monk"
+        )
+        for forbidden in ("eaves", "roof", "gate", "string lights", "pagoda", "lantern", "gnarled", "bare", "spooky", "foreground"):
             self.assertNotIn(forbidden, sanitized.lower())
+        self.assertIn("lush", sanitized.lower())
 
         h_low = ab.HISTORY_STYLE_PREFIX.lower()
         for tok in (
@@ -733,6 +746,96 @@ class TestGeminiVisionQC(unittest.TestCase):
             self.assertTrue(res_ok.passed)
             self.assertIn("Vision QC: PASS", res_ok.telegram_summary)
             self.assertEqual(tg_ok_calls, [])
+
+
+class TestMode02QcAndWorkflowArtifacts(unittest.TestCase):
+    def test_mode02_vision_qc_rejects_bare_horror_and_cropped_monks(self) -> None:
+        import audiobook_qc_agent as qc_ag
+
+        with tempfile.TemporaryDirectory() as td:
+            shot_p = Path(td) / "s1.jpg"
+            Image.new("RGB", (640, 360), (20, 50, 45)).save(shot_p, format="JPEG")
+            seen_rubrics: list[str] = []
+            seen_repairs: list[str] = []
+
+            def fake_qc(parts=None, **_kw):
+                seen_rubrics.append(str((parts or [{}])[0].get("text") or ""))
+                if len(seen_rubrics) == 1:
+                    return "", {
+                        "ok": True,
+                        "value": [
+                            {
+                                "shot": 1,
+                                "reason": "bare horror branches and cropped monk",
+                                "fix_prompt": "gnarled bare branches above spooky lotus pond with foreground back-view monk",
+                            }
+                        ],
+                        "model": "mock",
+                    }
+                return "", {"ok": True, "value": [], "model": "mock"}
+
+            class FakeSMC:
+                def generate_flux_image_failfast(self, prompt, out_p, size, *_a):
+                    seen_repairs.append(str(prompt))
+                    Image.new("RGB", size, (30, 60, 55)).save(out_p, format="JPEG")
+                    return True
+
+            with mock.patch.object(qc_ag, "generate_content_with_rotation", side_effect=fake_qc):
+                qc_ag.qc_and_repair_shots_vision(
+                    [shot_p],
+                    ["ต้นพระศรีมหาโพธิ์"],
+                    "wide 16:9",
+                    "fallback",
+                    is_book=False,
+                    width=1280,
+                    height=720,
+                    keys=["AIzaFake"],
+                    smc=FakeSMC(),
+                    max_rounds=2,
+                    qc_profile="",
+                )
+
+            rubric = seen_rubrics[0].lower()
+            self.assertIn("bare, leafless, skeletal, gnarled, dead, spooky, or horror", rubric)
+            self.assertIn("cropped or sliced in half", rubric)
+            repair = seen_repairs[0].lower()
+            self.assertIn("lush full emerald-green leafy bodhi tree canopy", repair)
+            self.assertIn("glowing golden full moon", repair)
+            self.assertNotIn("gnarled", repair)
+            self.assertNotIn("spooky", repair)
+            self.assertNotIn("foreground", repair)
+            self.assertNotIn("saffron-ochre traditional robes", repair)
+
+    def test_all_content_workflows_upload_delivery_out_after_delivery(self) -> None:
+        workflow_checks = {
+            "tripitaka_series.yml": ("render-tripitaka", "deliver_tripitaka_clip.py"),
+            "history_longform.yml": ("render", "deliver_tripitaka_clip.py"),
+            "auto_anime_factory.yml": ("render-episode", "production_delivery.py"),
+            "audiobook_factory.yml": ("audiobook-render", "deliver_tripitaka_clip.py"),
+            "psych_comedy_2d.yml": ("render", "deliver_dharma_clip.py"),
+            "shadian_2d_story.yml": ("render", "deliver_dharma_clip.py"),
+            "arcade_asmr_factory.yml": ("run_physics_game", "production_delivery.py"),
+            "auto_compilation.yml": ("compile", "auto_compile_longform.py"),
+        }
+        for wf_name, (job_id, marker_cmd) in workflow_checks.items():
+            with self.subTest(workflow=wf_name):
+                wf_path = ROOT / ".github" / "workflows" / wf_name
+                doc = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+                steps = doc["jobs"][job_id]["steps"]
+                marker_idx = next(
+                    i for i, st in enumerate(steps) if marker_cmd in str(st.get("run") or "")
+                )
+                upload_idx = next(
+                    (
+                        i
+                        for i, st in enumerate(steps)
+                        if "actions/upload-artifact" in str(st.get("uses") or "")
+                        and "_delivery_out/*" in str((st.get("with") or {}).get("path") or "")
+                    ),
+                    -1,
+                )
+                self.assertGreaterEqual(upload_idx, 0, f"{wf_name} missing _delivery_out/* upload artifact")
+                self.assertGreater(upload_idx, marker_idx, f"{wf_name} uploads _delivery_out/* before {marker_cmd}")
 
 
 if __name__ == "__main__":

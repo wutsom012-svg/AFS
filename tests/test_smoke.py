@@ -1130,8 +1130,9 @@ class TestLukthamNatureAndSuttaCentralUpgrades(unittest.TestCase):
         self.assertIn("Tripitaka", captured_llm_prompts[0])
         self.assertNotIn("ZERO HUMANS", captured_llm_prompts[0])
         for tp in trip_prompts:
-            self.assertIn("ancient Indian forest monastery", tp)
-            self.assertIn("saffron-ochre traditional robes", tp)
+            self.assertIn("open-air ancient indian bodh gaya forest grove", tp.lower())
+            self.assertIn("lush full emerald-green leafy bodhi tree canopy", tp.lower())
+            self.assertNotIn("saffron-ochre traditional robes", tp.lower())
             self.assertNotIn("no animals, no birds", tp.lower())
 
     def test_vision_qc_rubric_luktham_vs_non_luktham(self):
@@ -1191,7 +1192,7 @@ class TestLukthamNatureAndSuttaCentralUpgrades(unittest.TestCase):
             self.assertNotIn("cotton clothing", rep_low)
             self.assertNotIn("robes", rep_low)
 
-            # 2) is_luktham_nature=False (Tripitaka): existing rubric and saffron-robe guard remain untouched
+            # 2) is_luktham_nature=False (Tripitaka): warm lush landscapes preferred, cropped monks rejected, pure landscape repairs do not inject robes
             captured_prompts.clear()
             repair_flux_prompts.clear()
             with mock.patch.object(qc_ag, "generate_content_with_rotation", side_effect=fake_rot):
@@ -1209,10 +1210,12 @@ class TestLukthamNatureAndSuttaCentralUpgrades(unittest.TestCase):
                     is_luktham_nature=False,
                 )
             non_luk_rubric = captured_prompts[0]
-            self.assertIn("People/monks are ALLOWED", non_luk_rubric)
+            self.assertIn("do NOT fail images for lacking people", non_luk_rubric)
+            self.assertIn("cropped or sliced in half", non_luk_rubric)
             self.assertNotIn("ZERO HUMANS & ZERO ANIMALS", non_luk_rubric)
             self.assertEqual(len(repair_flux_prompts), 1)
-            self.assertIn("saffron-ochre traditional robes", repair_flux_prompts[0])
+            self.assertIn("lush emerald-green leafy bodhi tree canopy", repair_flux_prompts[0].lower())
+            self.assertNotIn("saffron-ochre traditional robes", repair_flux_prompts[0].lower())
 
     def test_udana_uid_formatting_parsing_and_sc_data_vagga_fallback(self):
         import tripitaka_84000_engine as trip_eng

@@ -87,7 +87,7 @@ MODE_ALIASES: Dict[str, str] = {
 
 _MODE_VISUAL_MOODS: Dict[str, str] = {
     "01": "warm candlelit ancient Indian forest monastery atmosphere, serene wisdom ambiance",
-    "02": "cinematic atmospheric sacred realism, ancient Indian Buddhist forest sanctuary, deep teal and emerald twilight sky, warm golden amber clay oil lamp glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures",
+    "02": "cinematic atmospheric sacred realism, ancient Indian Bodh Gaya forest grove, lush full emerald-green leafy Bodhi tree canopy, deep teal and emerald twilight sky lit by a glowing golden full moon, warm golden rays, blooming sacred lotus pond, distant silhouetted hemispherical Sanchi sandstone stupa, warm golden amber clay oil lamp glow, floating fireflies, dramatic depth of field, rich realistic textures",
     "03": "cinematic historical documentary realism, 35mm film photography aesthetic, dramatic chiaroscuro lighting, authentic ancient period architecture and textures, atmospheric depth",
     "09": "Solo Leveling manhwa anime film still, crisp cel shading, mysterious dramatic rim lighting",
     "92": "epic theatrical documentary compilation scene, deep moody lighting rays, layered depth",

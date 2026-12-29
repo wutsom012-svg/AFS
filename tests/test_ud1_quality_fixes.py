@@ -426,7 +426,16 @@ class TestStyleIsolation(unittest.TestCase):
                 visual_profile="ENGLISH_DIALOGUE",
             )
             mode02_prompts = ab._v126_plan_scene_matched_prompts(
-                ["พระพุทธเจ้าประทับ ณ อุรุเวลา", "ริมฝั่งแม่น้ำเนรัญชรา"],
+                ["ริมฝั่งแม่น้ำเนรัญชรา", "พระพุทธเจ้าประทับ ณ อุรุเวลา"],
+                [10.0, 10.0],
+                2,
+                pure_eng,
+                is_landscape=True,
+                is_book=False,
+                is_luktham_nature=False,
+            )
+            mode02_monk_prompts = ab._v126_plan_scene_matched_prompts(
+                ["พระสงฆ์นั่งสมาธิใต้ต้นโพธิ์", "รุ่งอรุณเหนือแม่น้ำ"],
                 [10.0, 10.0],
                 2,
                 pure_eng,
@@ -447,9 +456,18 @@ class TestStyleIsolation(unittest.TestCase):
         for mp in mode02_prompts:
             low = mp.lower()
             self.assertIn("cinematic ultra-detailed atmospheric realism", low)
-            self.assertIn("saffron-ochre traditional robes", mp)
+            self.assertIn("lush full emerald-green leafy bodhi tree canopy", low)
+            self.assertIn("glowing golden full moon", low)
+            self.assertNotIn("saffron-ochre traditional robes", low)
             self.assertNotIn("flat hand-drawn pastel wax crayon", low)
             self.assertNotIn("oil pastel and oil painting illustration", low)
+
+        # Verify monk-containing prompt uses centered full-body saffron-ochre framing
+        monk_suffix = ab._build_mode02_style_suffix("distant meditating monk beneath Bodhi tree", "wide 16:9")
+        self.assertIn("tiny distant full-body meditating figure", monk_suffix)
+        self.assertIn("saffron-ochre traditional robes", monk_suffix)
+        self.assertIn("well above the bottom edge", monk_suffix)
+        self.assertTrue(mode02_monk_prompts)
 
         # Mode 03 Vision QC rubric & repair prefix
         with tempfile.TemporaryDirectory() as td:
