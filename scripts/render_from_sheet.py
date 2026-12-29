@@ -31,8 +31,8 @@ STYLE_BLUEPRINT_RAW = os.getenv("STYLE_BLUEPRINT", "").strip()
 DEFAULT_BLUEPRINT = {
     "font_family": "Kanit",
     "sub_x_pct": 50,
-    "sub_y_pct": 74,
-    "sub_size": 46,
+    "sub_y_pct": 70,
+    "sub_size": 42,
     "stroke_width": 8.0,
     "sub_color": "#ffffff",
     "sub_stroke": "#09090b",
@@ -336,9 +336,12 @@ def build_v27_cf_html(ep_id: str, ep_label: str, ep_title: str, scenes: list, ti
     font_name = bp.get("font_family", "Kanit")
     font_q = font_name.replace(" ", "+")
     sub_x = max(10, min(90, float(bp.get("sub_x_pct", 50))))
-    sub_y = max(5, min(95, float(bp.get("sub_y_pct", 84))))
-    raw_size = int(bp.get("sub_size", 56))
-    sub_size = max(36, min(64, raw_size))
+    sub_y = max(5, min(95, float(bp.get("sub_y_pct", 70 if is_portrait else 84))))
+    raw_size = int(bp.get("sub_size", 42 if is_portrait else 56))
+    sub_size = max(36, min(42 if is_portrait else 64, raw_size))
+    if is_portrait:
+        sub_y = min(71.0, sub_y)
+    sub_left_px, sub_right_px = (64, 168) if is_portrait else (50, 50)
     stroke_w = max(6.0, min(16.0, float(bp.get("stroke_width", 8.0))))
     sub_color = bp.get("sub_color", "#ffffff")
     sub_stroke = bp.get("sub_stroke", "#09090b")
@@ -429,7 +432,8 @@ def build_v27_cf_html(ep_id: str, ep_label: str, ep_title: str, scenes: list, ti
         if has_mc:
             gsap_lines.append(f'      tl.fromTo("#card_{i}", {{ y: 36, scale: 0.86, autoAlpha: 0 }}, {{ y: 0, scale: 1, autoAlpha: 1, duration: 0.42, ease: "back.out(1.7)" }}, {round(st + 0.15, 2)});')
 
-        gsap_lines.append(f'      tl.to("#inner_{i}", {{ autoAlpha: 0, duration: 0.16 }}, {max(st, round(st + du - 0.16, 2))});')
+        if i < len(scenes):
+            gsap_lines.append(f'      tl.set("#inner_{i}", {{ autoAlpha: 0 }}, {round(st + du + 0.16, 2)});')
 
         if SHOW_SUBTITLES:
             sub_html = format_subtitle_html(sc.get("narration", ""), sc.get("highlight", ""), bp)
@@ -438,7 +442,8 @@ def build_v27_cf_html(ep_id: str, ep_label: str, ep_title: str, scenes: list, ti
                 f'<div class="sub-inner" id="subin_{i}"><div class="subtitle-box">{sub_html}</div></div></div>'
             )
             gsap_lines.append(f'      tl.fromTo("#subin_{i}", {{ y: 0, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, duration: 0.08, ease: "none" }}, {st});')
-            gsap_lines.append(f'      tl.to("#subin_{i}", {{ autoAlpha: 0, duration: 0.08 }}, {max(st, round(st + du - 0.08, 2))});')
+            if i < len(scenes):
+                gsap_lines.append(f'      tl.set("#subin_{i}", {{ autoAlpha: 0 }}, {round(st + du, 2)});')
 
         audio_clips.append(
             f'    <audio id="audio_{i}" data-start="{st}" data-duration="{tm["audio_duration"]}" '
@@ -470,8 +475,8 @@ def build_v27_cf_html(ep_id: str, ep_label: str, ep_title: str, scenes: list, ti
     .badge {{ background: rgba(10,15,28,0.85); border: 2px solid {badge_border}; padding: 10px 22px; border-radius: 14px; font-size: {26 if is_portrait else 22}px; font-weight: 800; color: {badge_border}; max-width: 72%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
     .timer {{ font-size: {28 if is_portrait else 22}px; font-weight: 800; color: #facc15; background: rgba(10,15,28,0.85); padding: 10px 20px; border-radius: 14px; border: 2px solid #facc15; }}
     .sub-clip {{ position: absolute; inset: 0; pointer-events: none; z-index: 9999 !important; }}
-    .sub-inner {{ position: absolute; top: {sub_y}%; left: 50px; right: 50px; width: auto; margin-top: -54px; visibility: hidden; text-align: center; }}
-    .subtitle-box {{ text-align: center; font-size: {sub_size}px; font-weight: 900; line-height: 1.38; color: {sub_color}; -webkit-text-stroke: {max(2, round(stroke_w * 0.45, 1))}px {sub_stroke}; paint-order: stroke fill; text-shadow: 0 6px 20px rgba(0,0,0,0.95), 0 0 {max(3, round(stroke_w))}px {sub_stroke}; }}
+    .sub-inner {{ position: absolute; top: {sub_y}%; left: {sub_left_px}px; right: {sub_right_px}px; width: auto; margin-top: -54px; visibility: hidden; text-align: center; }}
+    .subtitle-box {{ text-align: center; font-size: {sub_size}px; font-weight: 900; line-height: 1.42; color: {sub_color}; -webkit-text-stroke: {max(2, round(stroke_w * 0.45, 1))}px {sub_stroke}; paint-order: stroke fill; text-shadow: 0 6px 20px rgba(0,0,0,0.95), 0 0 {max(3, round(stroke_w))}px {sub_stroke}; }}
     .hl {{ {hl_css} }}
   
 

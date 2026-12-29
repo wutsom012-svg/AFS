@@ -371,6 +371,17 @@ def _probe_duration_sec(video_path: Path, timeout: int = 15) -> float:
     return 0.0
 
 
+def _frame_mean_luma(img_path: Path) -> Optional[float]:
+    try:
+        from PIL import Image, ImageStat
+
+        with Image.open(img_path) as im:
+            gray = im.convert("L")
+            return float(ImageStat.Stat(gray).mean[0])
+    except Exception:
+        return None
+
+
 def _capture_video_frames_b64(
     video_path: Path,
     max_width: int,
@@ -396,9 +407,10 @@ def _capture_video_frames_b64(
     else:
         timestamps = [0.5]
 
-    captured: List[Tuple[str, str]] = []
-    for idx, ts in enumerate(timestamps, start=1):
-        out_jpg = tmp_dir / f"{label}_{idx}.jpg"
+    min_ts = 0.2
+    max_ts = max(min_ts, dur - 0.2) if dur > 0.0 else 0.5
+
+    def _extract_at(ts_val: float, out_path: Path) -> Optional[bytes]:
         try:
             r = subprocess.run(
                 [
@@ -407,7 +419,7 @@ def _capture_video_frames_b64(
                     "-v",
                     "error",
                     "-ss",
-                    f"{ts:.2f}",
+                    f"{ts_val:.2f}",
                     "-i",
                     str(video_path),
                     "-vframes",
@@ -416,17 +428,52 @@ def _capture_video_frames_b64(
                     f"scale='min({int(max_width)},iw)':-2",
                     "-q:v",
                     "4",
-                    str(out_jpg),
+                    str(out_path),
                 ],
                 capture_output=True,
                 text=True,
                 timeout=timeout,
             )
-            if r.returncode == 0 and out_jpg.is_file() and out_jpg.stat().st_size > 0:
-                b64 = base64.b64encode(out_jpg.read_bytes()).decode("ascii")
-                captured.append((f"{label}_frame_{idx}@{ts:.1f}s", b64))
+            if r.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 0:
+                return out_path.read_bytes()
         except Exception:
-            continue
+            pass
+        return None
+
+    captured: List[Tuple[str, str]] = []
+    for idx, ts in enumerate(timestamps, start=1):
+        tried: set[float] = set()
+        candidates = [round(ts, 2)]
+        if dur > 0.0:
+            for offset in (0.5, -0.5, 1.0, -1.0):
+                candidates.append(round(max(min_ts, min(max_ts, ts + offset)), 2))
+
+        best_bytes: Optional[bytes] = None
+        best_luma: float = -1.0
+        best_ts: float = ts
+        for attempt_no, cand_ts in enumerate(candidates):
+            if cand_ts in tried:
+                continue
+            tried.add(cand_ts)
+            out_jpg = tmp_dir / f"{label}_{idx}_{attempt_no}.jpg"
+            data = _extract_at(cand_ts, out_jpg)
+            if not data:
+                continue
+            luma = _frame_mean_luma(out_jpg)
+            if luma is None:
+                best_bytes = data
+                best_ts = cand_ts
+                break
+            if luma > best_luma:
+                best_luma = luma
+                best_bytes = data
+                best_ts = cand_ts
+            if luma >= 18.0:
+                break
+
+        if best_bytes:
+            b64 = base64.b64encode(best_bytes).decode("ascii")
+            captured.append((f"{label}_frame_{idx}@{best_ts:.1f}s", b64))
     return captured
 
 

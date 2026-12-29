@@ -271,6 +271,66 @@ class TestQCGate(unittest.TestCase):
                 rc_fail = qg.main(["--video", str(vid), "--srt", str(srt), "--episode", "EP01"])
             self.assertEqual(rc_fail, 1)
 
+    def test_capture_video_frames_skips_near_black_frame(self) -> None:
+        import base64
+        from PIL import Image, ImageStat
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            vid = td_p / "anim.mp4"
+            vid.write_bytes(b"fake-video")
+            seen_ts: list[float] = []
+
+            def _fake_run(cmd, **_kwargs):
+                if cmd[0] == "ffprobe":
+                    return _mock_proc(0, stdout="10.0\n")
+                ss_idx = cmd.index("-ss") + 1
+                ts = float(cmd[ss_idx])
+                seen_ts.append(ts)
+                out_path = Path(cmd[-1])
+                # Near-black frame at 7.0s (70% of 10s), bright frame at 7.5s (+0.5 offset)
+                color = (5, 5, 5) if abs(ts - 7.0) < 0.05 else (180, 180, 180)
+                Image.new("RGB", (16, 16), color=color).save(out_path, format="JPEG")
+                return _mock_proc(0)
+
+            with mock.patch("qc_gate.subprocess.run", side_effect=_fake_run):
+                frames = qg._capture_video_frames_b64(vid, 540, td_p, "main_video", sample_count=2)
+
+            self.assertEqual(len(frames), 2)
+            # First target (3.0s) succeeds immediately; second (7.0s) retries and picks 7.5s
+            self.assertEqual(frames[0][0], "main_video_frame_1@3.0s")
+            self.assertEqual(frames[1][0], "main_video_frame_2@7.5s")
+            self.assertIn(7.0, seen_ts)
+            self.assertIn(7.5, seen_ts)
+            recovered_img = Image.open(io.BytesIO(base64.b64decode(frames[1][1]))).convert("L")
+            self.assertGreaterEqual(ImageStat.Stat(recovered_img).mean[0], 18.0)
+
+    def test_capture_video_frames_falls_back_to_brightest_when_all_dark(self) -> None:
+        import base64
+        from PIL import Image, ImageStat
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            vid = td_p / "dark.mp4"
+            vid.write_bytes(b"fake-video")
+
+            def _fake_run(cmd, **_kwargs):
+                if cmd[0] == "ffprobe":
+                    return _mock_proc(0, stdout="10.0\n")
+                ts = float(cmd[cmd.index("-ss") + 1])
+                out_path = Path(cmd[-1])
+                val = 12 if abs(ts - 4.5) < 0.05 else 3
+                Image.new("RGB", (16, 16), color=(val, val, val)).save(out_path, format="JPEG")
+                return _mock_proc(0)
+
+            with mock.patch("qc_gate.subprocess.run", side_effect=_fake_run):
+                frames = qg._capture_video_frames_b64(vid, 540, td_p, "clip", sample_count=1)
+
+            self.assertEqual(len(frames), 1)
+            self.assertEqual(frames[0][0], "clip_frame_1@4.5s")
+            recovered_img = Image.open(io.BytesIO(base64.b64decode(frames[0][1]))).convert("L")
+            self.assertGreater(ImageStat.Stat(recovered_img).mean[0], 8.0)
+
 
 if __name__ == "__main__":
     unittest.main()
