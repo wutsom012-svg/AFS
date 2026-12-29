@@ -134,7 +134,7 @@ jobs:
         mkdir -p _fonts
         curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
         fc-cache -f >/dev/null 2>&1 || true
-        pip install -q pillow numpy requests
+        pip install -q pillow numpy requests pythainlp
     - name: Generate 60fps 9:16 Math Battle MP4 + Marimba Audio
       env:
         MATCHUP: ${{ env.EFF_MATCHUP }}
@@ -254,7 +254,7 @@ jobs:
         mkdir -p _fonts
         curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
         fc-cache -f >/dev/null 2>&1 || true
-        pip install -q playwright requests pillow numpy
+        pip install -q playwright requests pillow numpy pythainlp
         playwright install --with-deps chromium
     - name: Resolve & Save Physics Defaults
       env:
@@ -285,7 +285,7 @@ jobs:
         ENABLE_PRODUCTION_SUITE: 'true'
         VIDEO_FILE: ${{ env.PHYSICS_MP4 }}
         ASPECT_RATIO: ${{ env.EFF_ASPECT_RATIO || '9:16' }}
-        CLIP_TITLE: ${{ env.EFF_GAME_STYLE || 'Physics Simulation' }}
+        CLIP_TITLE: ${{ env.PHYSICS_TITLE || env.EFF_GAME_STYLE || 'Physics Simulation' }}
         GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       run: |
         python scripts/production_delivery.py \
@@ -369,7 +369,7 @@ jobs:
         mkdir -p _fonts
         curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
         fc-cache -f >/dev/null 2>&1 || true
-        pip install -q requests pillow numpy
+        pip install -q requests pillow numpy pythainlp
     - name: Download from Google Drive via GAS & Stitch with ASMR + Cozy BGM
       env:
         JOB_ID: ${{ github.event.inputs.job_id || '' }}

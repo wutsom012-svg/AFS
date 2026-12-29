@@ -53,7 +53,7 @@ ASPECT_RATIO = str(os.getenv("ASPECT_RATIO", "9:16") or "9:16").strip()
 
 FPS = 30
 SR = 24000
-W, H = (1280, 720) if "16:9" in ASPECT_RATIO else (720, 1280)
+W, H = (1280, 720) if "16:9" in ASPECT_RATIO else (1080, 1920)
 
 RANDOM_IDEAS = [
     "ลูกบอลนีออนเด้งอยู่ในวงแหวนหมุน 8 ชั้น ทุกครั้งที่ชนขอบลูกบอลจะเร็วขึ้นและเปลี่ยนสี เมื่อออกทางช่องเปิดวงแหวนจะระเบิดเป็นประกายไฟจนครบทุกชั้น",
@@ -72,11 +72,12 @@ function _rand() {
   _rngState = (_rngState * 1664525 + 1013904223) >>> 0;
   return _rngState / 4294967296;
 }
-let _W, _H, _cx, _cy, _rings, _ball, _trail, _parts, _shake, _broken, _noteIdx, _hook;
+let _W, _H, _cx, _cy, _rings, _ball, _trail, _parts, _shake, _broken, _noteIdx, _hook, _scale;
 const _NOTES = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 880.0];
 
 window.initGame = function(W, H, SEED, DURATION, HOOK_TITLE) {
   _W = W; _H = H; _cx = W / 2; _cy = H * 0.55;
+  _scale = Math.min(W, H) / 720.0;
   _rngState = (SEED >>> 0) || 12345;
   _hook = HOOK_TITLE || "ลูกบอลจะหนีครบ 8 วงทันไหม?!";
   const maxR = Math.min(W, H) * 0.42;
@@ -93,7 +94,7 @@ window.initGame = function(W, H, SEED, DURATION, HOOK_TITLE) {
       flash: 0
     });
   }
-  _ball = { x: _cx + 15, y: _cy - 25, vx: 230, vy: -140, r: 15 };
+  _ball = { x: _cx + 18 * _scale, y: _cy - 28 * _scale, vx: 260 * _scale, vy: -160 * _scale, r: Math.max(14, Math.round(16 * _scale)) };
   _trail = []; _parts = []; _shake = 0; _broken = 0; _noteIdx = 0;
 };
 
@@ -106,7 +107,7 @@ window.stepAndDraw = function(ctx, t, dt, frameIdx, sfx) {
         rg.flash = Math.max(0, rg.flash - 4 * sdt);
       }
     }
-    _ball.vy += 760 * sdt;
+    _ball.vy += 760 * _scale * sdt;
     _ball.x += _ball.vx * sdt;
     _ball.y += _ball.vy * sdt;
     const act = _rings.find(r => r.alive);
@@ -119,11 +120,11 @@ window.stepAndDraw = function(ctx, t, dt, frameIdx, sfx) {
         if (diff < 0) diff += Math.PI * 2;
         diff -= Math.PI;
         if (Math.abs(diff) <= act.gap * 0.55) {
-          act.alive = false; _broken++; _shake = 10;
+          act.alive = false; _broken++; _shake = 10 * _scale;
           sfx.shatter(0.35); sfx.bass(0.28);
           for (let k = 0; k < 28; k++) {
             const pa = (k / 28) * Math.PI * 2;
-            const ps = 100 + _rand() * 240;
+            const ps = (100 + _rand() * 240) * _scale;
             _parts.push({ x: _cx + Math.cos(pa) * act.r, y: _cy + Math.sin(pa) * act.r, vx: Math.cos(pa) * ps, vy: Math.sin(pa) * ps, col: act.col, life: 1 });
           }
         } else {
@@ -134,28 +135,38 @@ window.stepAndDraw = function(ctx, t, dt, frameIdx, sfx) {
           if (vn > 0) {
             _ball.vx -= 2.02 * vn * nx; _ball.vy -= 2.02 * vn * ny;
             const sp = Math.hypot(_ball.vx, _ball.vy);
-            if (sp > 820) { _ball.vx *= 820 / sp; _ball.vy *= 820 / sp; }
-            act.flash = 1; _shake = Math.max(_shake, 3);
+            const maxSp = 860 * _scale;
+            if (sp > maxSp) { _ball.vx *= maxSp / sp; _ball.vy *= maxSp / sp; }
+            act.flash = 1; _shake = Math.max(_shake, 3 * _scale);
             sfx.note(_NOTES[_noteIdx % _NOTES.length], 0.22, 0.24);
             _noteIdx++;
           }
         }
       }
     } else {
-      if (_ball.x < 30 || _ball.x > _W - 30) _ball.vx *= -0.95;
-      if (_ball.y < _H * 0.2 || _ball.y > _H - 30) _ball.vy *= -0.95;
-      _ball.x = Math.max(30, Math.min(_W - 30, _ball.x));
-      _ball.y = Math.max(_H * 0.2, Math.min(_H - 30, _ball.y));
+      const pad = 32 * _scale;
+      if (_ball.x < pad || _ball.x > _W - pad) {
+        _ball.vx *= -0.96;
+        sfx.note(_NOTES[_noteIdx % _NOTES.length], 0.18, 0.20);
+        _noteIdx++;
+      }
+      if (_ball.y < _H * 0.2 || _ball.y > _H - pad) {
+        _ball.vy *= -0.96;
+        sfx.note(_NOTES[_noteIdx % _NOTES.length], 0.18, 0.20);
+        _noteIdx++;
+      }
+      _ball.x = Math.max(pad, Math.min(_W - pad, _ball.x));
+      _ball.y = Math.max(_H * 0.2, Math.min(_H - pad, _ball.y));
     }
   }
   _trail.push({ x: _ball.x, y: _ball.y });
-  if (_trail.length > 20) _trail.shift();
-  for (const p of _parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; p.life -= 1.6 * dt; }
+  if (_trail.length > 22) _trail.shift();
+  for (const p of _parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * _scale * dt; p.life -= 1.6 * dt; }
   _parts = _parts.filter(p => p.life > 0);
   _shake *= 0.85;
 
   ctx.save();
-  const bg = ctx.createRadialGradient(_cx, _cy, 40, _cx, _cy, Math.max(_W, _H) * 0.7);
+  const bg = ctx.createRadialGradient(_cx, _cy, 40 * _scale, _cx, _cy, Math.max(_W, _H) * 0.7);
   bg.addColorStop(0, "#151a36"); bg.addColorStop(1, "#070913");
   ctx.fillStyle = bg; ctx.fillRect(0, 0, _W, _H);
 
@@ -168,9 +179,9 @@ window.stepAndDraw = function(ctx, t, dt, frameIdx, sfx) {
     ctx.beginPath();
     ctx.arc(_cx, _cy, rg.r, rg.ang + rg.gap * 0.5, rg.ang - rg.gap * 0.5 + Math.PI * 2);
     ctx.strokeStyle = rg.flash > 0.2 ? "#ffffff" : rg.col;
-    ctx.lineWidth = 8;
+    ctx.lineWidth = Math.max(8, Math.round(9 * _scale));
     ctx.lineCap = "round";
-    ctx.shadowColor = rg.col; ctx.shadowBlur = 18;
+    ctx.shadowColor = rg.col; ctx.shadowBlur = 18 * _scale;
     ctx.stroke();
   }
   ctx.shadowBlur = 0;
@@ -185,14 +196,14 @@ window.stepAndDraw = function(ctx, t, dt, frameIdx, sfx) {
   ctx.beginPath();
   ctx.arc(_ball.x, _ball.y, _ball.r, 0, Math.PI * 2);
   ctx.fillStyle = "#ffffff";
-  ctx.shadowColor = "#00f5ff"; ctx.shadowBlur = 22;
+  ctx.shadowColor = "#00f5ff"; ctx.shadowBlur = 22 * _scale;
   ctx.fill();
   ctx.shadowBlur = 0;
 
   for (const p of _parts) {
     ctx.globalAlpha = Math.max(0, p.life);
     ctx.beginPath();
-    ctx.arc(p.x, p.y, 5 * p.life, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, 5 * _scale * p.life, 0, Math.PI * 2);
     ctx.fillStyle = p.col;
     ctx.fill();
   }
@@ -200,12 +211,12 @@ window.stepAndDraw = function(ctx, t, dt, frameIdx, sfx) {
   ctx.restore();
 
   ctx.textAlign = "center";
-  ctx.font = "bold 38px Waree, Loma, sans-serif";
-  ctx.lineWidth = 6; ctx.strokeStyle = "#000000"; ctx.fillStyle = "#fff59d";
+  ctx.font = `bold ${Math.round(38 * _scale)}px Waree, Loma, sans-serif`;
+  ctx.lineWidth = Math.round(6 * _scale); ctx.strokeStyle = "#000000"; ctx.fillStyle = "#fff59d";
   ctx.strokeText(_hook, _W / 2, _H * 0.09);
   ctx.fillText(_hook, _W / 2, _H * 0.09);
 
-  ctx.font = "bold 28px Waree, Loma, sans-serif";
+  ctx.font = `bold ${Math.round(28 * _scale)}px Waree, Loma, sans-serif`;
   ctx.fillStyle = "#80ecff";
   ctx.strokeText(`ทะลุแล้ว ${_broken} / 8 วง`, _W / 2, _H * 0.145);
   ctx.fillText(`ทะลุแล้ว ${_broken} / 8 วง`, _W / 2, _H * 0.145);
@@ -367,12 +378,89 @@ def build_generation_prompt(user_prompt: str, style_label: str) -> str:
 }}"""
 
 
+def _check_physics_frames_active(sample_jpegs: list[bytes]) -> tuple[bool, str]:
+    """Verify sampled canvas frames have non-blank playfield content and visible motion."""
+    if len(sample_jpegs) < 2:
+        return False, "Not enough sampled frames for activity check"
+    import io
+    from PIL import Image, ImageChops, ImageStat
+
+    playfields = []
+    max_std = 0.0
+    for jb in sample_jpegs:
+        with Image.open(io.BytesIO(jb)) as im:
+            rgb = im.convert("RGB")
+            iw, ih = rgb.size
+            crop = rgb.crop((0, int(ih * 0.18), iw, int(ih * 0.90)))
+            st = ImageStat.Stat(crop)
+            max_std = max(max_std, max(st.stddev))
+            playfields.append(crop)
+
+    if max_std < 8.0:
+        return False, f"Canvas playfield appears blank (max_stddev={max_std:.2f})"
+
+    max_diff = 0.0
+    first_pf = playfields[0]
+    for pf in playfields[1:]:
+        diff_im = ImageChops.difference(first_pf, pf)
+        mean_diff = sum(ImageStat.Stat(diff_im).mean) / 3.0
+        max_diff = max(max_diff, mean_diff)
+    if max_diff < 1.5:
+        return False, f"Canvas appears frozen/static (max_diff={max_diff:.2f})"
+    return True, ""
+
+
+def ensure_continuous_sfx_events(events: list, dur_sec: float, max_gap_sec: float = 2.0) -> list:
+    """Insert gentle pentatonic pulse notes across any silent gap > max_gap_sec + 0.2s."""
+    notes = (261.63, 293.66, 329.63, 392.0, 440.0, 523.25)
+    cleaned = sorted(
+        (
+            dict(ev, t=max(0.0, min(float(dur_sec), float(ev.get("t", 0.0)))))
+            for ev in (events or [])
+        ),
+        key=lambda e: e["t"],
+    )
+    out = []
+    prev_t = 0.0
+    note_i = 0
+    threshold = float(max_gap_sec) + 0.2
+    step = 1.8
+
+    for ev in cleaned:
+        t_cur = ev["t"]
+        while (t_cur - prev_t) > threshold:
+            prev_t = round(prev_t + step, 3)
+            if prev_t >= t_cur - 0.15:
+                break
+            out.append({"t": prev_t, "type": "note", "freq": notes[note_i % len(notes)], "dur": 0.22, "gain": 0.10})
+            note_i += 1
+        out.append(ev)
+        prev_t = max(prev_t, t_cur)
+
+    while (float(dur_sec) - prev_t) > threshold:
+        prev_t = round(prev_t + step, 3)
+        if prev_t >= float(dur_sec):
+            break
+        out.append({"t": prev_t, "type": "note", "freq": notes[note_i % len(notes)], "dur": 0.22, "gain": 0.10})
+        note_i += 1
+
+    out.sort(key=lambda e: e["t"])
+    return out
+
+
 def synthesize_audio_from_events(events: list, dur_sec: float, out_wav: Path):
     n = int((dur_sec + 1.0) * SR)
     buf = [0.0] * n
     two_pi = 2.0 * math.pi
     rng = random.Random(298)
 
+    # Gentle soft ambient harmonic chord bed (~-28 dB) prevents digital silence gaps > 3s
+    for i in range(int(dur_sec * SR)):
+        t = i / SR
+        mod = 0.72 + 0.28 * math.sin(two_pi * 0.5 * t)
+        buf[i] += 0.016 * mod * (0.65 * math.sin(two_pi * 130.81 * t) + 0.35 * math.sin(two_pi * 196.00 * t))
+
+    events = ensure_continuous_sfx_events(events, dur_sec, max_gap_sec=2.0)
     if len(events) > 350:
         step = len(events) / 350.0
         events = [events[int(i * step)] for i in range(350)]
@@ -463,17 +551,26 @@ def test_and_render(js_code: str, hook_title: str, seed_val: int, tmp_dir: Path,
             return False, f"Boot error: {err}", []
 
         max_jpeg_size = 0
-        for tf in range(12):
+        sample_jpegs: list[bytes] = []
+        sample_idxs = {0, 15, 30, 59}
+        for tf in range(60):
             res = page.evaluate("([t, dt, idx]) => window.__FRAME__(t, dt, idx)", [tf * dt, dt, tf])
             if not isinstance(res, str) or res.startswith("ERR:") or not res.startswith("data:image/jpeg;base64,"):
                 browser.close()
                 return False, f"Frame {tf} error: {str(res)[:240]}", []
             b64_part = res.split(",", 1)[1]
             max_jpeg_size = max(max_jpeg_size, len(b64_part))
+            if tf in sample_idxs:
+                sample_jpegs.append(base64.b64decode(b64_part))
 
         if max_jpeg_size < 4000:
             browser.close()
             return False, "Canvas appears blank (JPEG output too small)", []
+
+        active_ok, active_reason = _check_physics_frames_active(sample_jpegs)
+        if not active_ok:
+            browser.close()
+            return False, active_reason, []
 
         page.evaluate("([s, d, h]) => window.__BOOT__(s, d, h)", [seed_val, DURATION_SEC, hook_title])
         ff_cmd = [
@@ -571,6 +668,7 @@ def main():
     full_caption = f"🧪 {game_title}\n{caption}"
     write_gh_env_multiline("PHYSICS_MP4", str(out_mp4))
     write_gh_env_multiline("PHYSICS_CAPTION", full_caption)
+    write_gh_env_multiline("PHYSICS_TITLE", game_title)
     print(f"✅ สำเร็จ! {out_mp4} ({out_mp4.stat().st_size / (1024*1024):.1f} MB) | เกม: {game_title}", flush=True)
 
 

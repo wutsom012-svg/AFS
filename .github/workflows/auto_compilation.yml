@@ -81,7 +81,7 @@ jobs:
         mkdir -p _fonts
         curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
         fc-cache -f >/dev/null 2>&1 || true
-        pip install -q requests pillow numpy pyyaml
+        pip install -q requests pillow numpy pyyaml pythainlp
     - name: Compile (ffprobe check + concat -c copy + post-prod + upload)
       run: |
         python scripts/auto_compile_longform.py --drive \
