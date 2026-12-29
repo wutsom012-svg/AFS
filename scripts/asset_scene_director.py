@@ -601,12 +601,12 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             bgm_rel = ""
 
     srt_path_str = ""
+    cache_segs: List[Dict[str, Any]] = []
     try:
         import segment_cache as _sc
         import thai_tts_normalizer as _norm
 
         safe_ep = _sc.safe_episode_slug(ep_code)
-        cache_segs: List[Dict[str, Any]] = []
         for idx, (txt, tm, ap) in enumerate(zip(texts, timings, audio_paths), start=1):
             try:
                 tts_t = _norm.normalize_for_tts(txt, mode="ANIME")
@@ -662,6 +662,11 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         "width": 1080,
         "height": 1920,
         "audio_master": "audio/episode_voice_master.mp3" if (audio_dir / "episode_voice_master.mp3").exists() else "",
+        "scene_images": [
+            str(Path(s["scene_image_path"]).resolve())
+            for s in cache_segs
+            if s.get("scene_image_path") and Path(s["scene_image_path"]).is_file()
+        ],
         "scenes": timings,
     }
     (out_dir / "meta.json").write_text(json.dumps(meta_obj, ensure_ascii=False, indent=2), encoding="utf-8")

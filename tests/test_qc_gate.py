@@ -331,6 +331,34 @@ class TestQCGate(unittest.TestCase):
             recovered_img = Image.open(io.BytesIO(base64.b64decode(frames[0][1]))).convert("L")
             self.assertGreater(ImageStat.Stat(recovered_img).mean[0], 8.0)
 
+    def test_visual_qc_prompt_excludes_top_bullet_cards(self) -> None:
+        from PIL import Image
+
+        captured_prompt: dict[str, str] = {}
+
+        def _fake_gen(**kwargs):
+            captured_prompt["text"] = kwargs["parts"][0]["text"]
+            return "", {
+                "ok": True,
+                "model": "gemini-3.1-flash-lite",
+                "value": {
+                    "double_subtitles": False,
+                    "wall_of_text": False,
+                    "text_clipping_or_unreadable": False,
+                    "summary": "ปกติ",
+                },
+            }
+
+        with tempfile.TemporaryDirectory() as td:
+            thumb = Path(td) / "thumb.jpg"
+            Image.new("RGB", (64, 64), (40, 60, 80)).save(thumb, format="JPEG")
+            with mock.patch("gemini_client.generate_content_with_rotation", side_effect=_fake_gen):
+                res = qg.run_visual_qc(thumb_path=thumb, keys=["fake-free-key"])
+
+        self.assertTrue(res["passed"])
+        self.assertIn("ไม่นับการ์ดสรุปหัวข้อ/บูลเล็ต", captured_prompt["text"])
+        self.assertIn("ซับไตเติลคำบรรยายด้านล่าง", captured_prompt["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

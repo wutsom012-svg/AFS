@@ -491,6 +491,16 @@ class TestAutoThumbnailEngine(unittest.TestCase):
         )
         self.assertEqual(h2, "ธรรมะดี")
 
+    def test_long_title_prefers_short_seo_hook(self) -> None:
+        h = ate.compact_thai_headline(
+            "ทำไมเราถึงชอบกดดันตัวเอง?",
+            max_words=3,
+            max_chars=18,
+            mode="05",
+            fallback_text="หยุดกดดันตัวเอง",
+        )
+        self.assertEqual(h, "หยุดกดดันตัวเอง")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

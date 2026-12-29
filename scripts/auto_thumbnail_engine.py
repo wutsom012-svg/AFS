@@ -928,6 +928,8 @@ def compact_thai_headline(
         return ""
 
     cleaned = _extract_thai_only_phrase(raw_in)
+    word_cap = max(1, int(max_words))
+    char_cap = max(1, int(max_chars))
     if _is_generic_only_phrase(cleaned) or len(_THAI_CHAR_RE.findall(cleaned)) < 4:
         fb_clean = _extract_thai_only_phrase(raw_fb)
         if not _is_generic_only_phrase(fb_clean) and len(_THAI_CHAR_RE.findall(fb_clean)) >= 4:
@@ -935,9 +937,16 @@ def compact_thai_headline(
         else:
             mode_code = normalize_mode_code(mode)
             cleaned = _MODE_FALLBACK_HEADLINES.get(mode_code, "ธรรมะ นำใจ")
+    elif len(cleaned) > char_cap and raw_fb:
+        fb_clean = _extract_thai_only_phrase(raw_fb)
+        if (
+            not _is_generic_only_phrase(fb_clean)
+            and len(_THAI_CHAR_RE.findall(fb_clean)) >= 4
+            and len(fb_clean) <= char_cap
+            and len(fb_clean.split()) <= word_cap
+        ):
+            cleaned = fb_clean
 
-    word_cap = max(1, int(max_words))
-    char_cap = max(1, int(max_chars))
     tokens = [t for t in cleaned.split(" ") if t]
     picked: List[str] = []
     cur_len = 0

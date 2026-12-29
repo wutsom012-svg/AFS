@@ -253,6 +253,12 @@ def _discover_clean_raw_scene_images(
             search_dirs.append(v_parent / sub)
     if ep_dir_name:
         search_dirs.append(REPO_ROOT / "episodes" / ep_dir_name / "images")
+    if video_path is not None:
+        try:
+            if REPO_ROOT.resolve() in Path(video_path).resolve().parents:
+                search_dirs.append(REPO_ROOT / "_segment_cache" / "images")
+        except Exception:
+            pass
 
     for d in search_dirs:
         if not d.is_dir():

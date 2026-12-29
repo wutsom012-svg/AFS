@@ -36,7 +36,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 import dharma_hybrid_engine as core
 
 HF_PROJECT_DIR = REPO_ROOT / "_hf_project"
-HF_W, HF_H, HF_FPS = 720, 1280, 24
+HF_W, HF_H, HF_FPS = 1080, 1920, 24
 
 COZY_CLEAN_BG_STYLE = (
     "clean minimalist 2D lo-fi anime scenery illustration, soft warm pastel morning sunlight, gentle shallow depth of field bokeh, "
@@ -532,7 +532,7 @@ def build_freestyle_walk_html(
 <html lang="th">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=720, height=1280, initial-scale=1.0" />
+  <meta name="viewport" content="width=1080, height=1920, initial-scale=1.0" />
   <title>__TITLE__</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -541,12 +541,12 @@ def build_freestyle_walk_html(
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      width: 720px; height: 1280px; overflow: hidden;
+      width: 1080px; height: 1920px; overflow: hidden;
       background: __ROOT_BG__;
       font-family: "IBM Plex Sans Thai", "Kanit", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
-    #stage { position: relative; width: 720px; height: 1280px; overflow: hidden; background: __ROOT_BG__; }
+    #stage { position: relative; width: 720px; height: 1280px; transform: scale(1.5); transform-origin: top left; overflow: hidden; background: __ROOT_BG__; }
     #shots-layer { position: absolute; inset: 0; z-index: 1; display: __BG_DISP__; }
     .clip { position: absolute; inset: 0; overflow: hidden; }
     .scene-inner { position: absolute; inset: 0; opacity: 0; visibility: hidden; }
@@ -640,7 +640,7 @@ def build_freestyle_walk_html(
   </style>
 </head>
 <body>
-  <div id="stage" data-composition-id="ep_stage" data-start="0" data-duration="__DUR__" data-width="720" data-height="1280">
+  <div id="stage" data-composition-id="ep_stage" data-start="0" data-duration="__DUR__" data-width="1080" data-height="1920">
     <div id="shots-layer"></div>
     <div id="scrim"></div>
     <div id="top-progress-track"><div id="top-progress-bar"></div></div>
@@ -997,6 +997,11 @@ def build_freestyle_bundle(script: Dict[str, Any], out_dir: Path, bg_mode: str =
         "script_path": str(script_json_path.resolve()) if script_json_path.is_file() else "",
         "bg_mode": bg_mode,
         "bg_shots_ok": len(shot_files),
+        "scene_images": [
+            str(shot_files[k].resolve())
+            for k in sorted(shot_files)
+            if shot_files[k] and shot_files[k].is_file()
+        ],
         "voice_engines": sorted(set(engines)),
     }
     (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
