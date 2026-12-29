@@ -391,11 +391,20 @@ def normalize_seo_pack(
         or f"ฟังตอน {clean_title} จบแล้ว ชอบช่วงไหนที่สุด หรืออยากให้เจาะลึกตอนต่อไปเรื่องอะไร คอมเมนต์คุยกันได้เลยครับ"
     )
 
+    def _strip_inline_hashtags(raw_txt: Any) -> str:
+        lines: List[str] = []
+        for ln in str(raw_txt or "").splitlines():
+            cleaned_ln = re.sub(r"#[^\s#]+", "", ln)
+            cleaned_ln = re.sub(r"[ \t]{2,}", " ", cleaned_ln).strip()
+            if cleaned_ln:
+                lines.append(cleaned_ln)
+        return "\n".join(lines).strip()
+
     tt_default = (
         f"{clean_title} สรุปสั้นๆ ฟังแล้วสะดุดใจไหม\n"
         "คุณคิดอย่างไรกับเรื่องนี้ พิมพ์บอกกันในคอมเมนต์"
     )
-    tt_caption = _clamp_max_lines(tt_raw.get("caption"), tt_default, max_lines=2)
+    tt_caption = _clamp_max_lines(_strip_inline_hashtags(tt_raw.get("caption")), tt_default, max_lines=2)
     tt_hashtags = _normalize_hashtags(tt_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT)
     tt_full_text = f"{tt_caption}\n\n" + " ".join(tt_hashtags)
 
@@ -403,7 +412,7 @@ def normalize_seo_pack(
         f"ชวนดูและอ่านสรุปตอน {clean_ep}: {clean_title}\n"
         "ถ้ามองว่าเรื่องนี้มีประโยชน์ กดแชร์เก็บไว้ดูหรือส่งต่อให้คนที่คุณห่วงใยได้เลยครับ"
     )
-    fb_caption = _clamp_max_lines(fb_raw.get("caption"), fb_default, max_lines=4)
+    fb_caption = _clamp_max_lines(_strip_inline_hashtags(fb_raw.get("caption")), fb_default, max_lines=4)
     fb_hashtags = _normalize_hashtags(fb_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT)
     fb_full_text = f"{fb_caption}\n\n" + " ".join(fb_hashtags)
 

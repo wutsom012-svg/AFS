@@ -311,6 +311,39 @@ class TestAutoSeoPack(unittest.TestCase):
             meta = json.loads((out_dir / "EP09_meta.json").read_text(encoding="utf-8"))
             self.assertEqual(meta["title"], "ตำนานเงาลึกลับ")
 
+    def test_strip_inline_hashtags_prevents_duplicates(self) -> None:
+        raw = {
+            "youtube": {
+                "titles": ["ทำไมเราถึงทุกข์"],
+                "description_intro": "บทสรุปสั้น\nเข้าใจง่าย",
+                "timestamps": ["00:00 เปิดเรื่อง"],
+                "reference": "UD1.1",
+                "hashtags": ["#ธรรมะ", "#พระไตรปิฎก", "#มีสติ", "#ดับทุกข์", "#พุทธศาสนา"],
+                "pinned_comment": "คุณคิดอย่างไรครับ",
+            },
+            "tiktok": {
+                "caption": "ลองสังเกตใจตัวเองดู #ธรรมะ #พระพุทธเจ้า #ดับทุกข์ #มีสติ #เตือนใจ\n#คลิปสั้น",
+                "hashtags": ["#ธรรมะ", "#พระพุทธเจ้า", "#ดับทุกข์", "#มีสติ", "#เตือนใจ"],
+            },
+            "facebook": {
+                "caption": "ความทุกข์มีเหตุปัจจัยเสมอ #ธรรมะ #เข้าใจชีวิต\nแชร์ให้คนที่คุณรักนะครับ #พัฒนาตนเอง",
+                "hashtags": ["#ธรรมะ", "#เข้าใจชีวิต", "#พัฒนาตนเอง", "#พระไตรปิฎก", "#ความสุข"],
+            },
+        }
+        pack = seo.normalize_seo_pack(
+            raw,
+            episode="TIPITAKA-UD1.1",
+            title="ปฐมโพธิสูตร",
+            mode="02",
+            source="gemini:test",
+            model="test-model",
+        )
+        self.assertNotIn("#", pack["tiktok"]["caption"])
+        self.assertNotIn("#", pack["facebook"]["caption"])
+        self.assertEqual(pack["tiktok"]["full_text"].count("#ธรรมะ"), 1)
+        self.assertEqual(pack["facebook"]["full_text"].count("#ธรรมะ"), 1)
+        self.assertEqual(pack["facebook"]["full_text"].count("#เข้าใจชีวิต"), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
