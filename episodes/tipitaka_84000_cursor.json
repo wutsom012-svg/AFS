@@ -1,15 +1,15 @@
 {
   "nikaya": "ud",
-  "sutta_num": 1,
+  "sutta_num": 2,
   "part_idx": 1,
   "edition": "siam_rath",
-  "episode_no": 1,
+  "episode_no": 2,
   "scenes_per_ep": 10,
   "shots_per_scene": 2,
-  "last_uid": "",
-  "last_episode_id": "",
-  "last_title": "",
-  "last_summary": "",
-  "last_url": "",
-  "next_uid": "ud1.1"
+  "last_uid": "ud1.1",
+  "last_episode_id": "TIPITAKA-UD1.1",
+  "last_title": "พระไตรปิฎก EP.1 (UD1.1) — Upon Awakening (1st)",
+  "last_summary": "กาลครั้งหนึ่งนานมาแล้ว หลังจากที่พระพุทธเจ้าทรงตรัสรู้ใหม่ๆ พระองค์ประทับอยู่ที่โคนต้นพระศรีมหาโพธิ์ บริเวณริมฝั่งแม่น้ำเนรัญชรา ในตำบลอุรุเวลาเสนานิคม ณ ที่แห่งนั้น พระองค์ทรงประทับนั่งขัดสมาธิอย่างส",
+  "last_url": "https://suttacentral.net/ud1.1/en/sujato",
+  "next_uid": "ud1.2"
 }
