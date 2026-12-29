@@ -27,6 +27,11 @@ on:
         required: false
         default: ''
         type: string
+      use_paid_image:
+        description: 'ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        required: false
+        type: boolean
+        default: false
   schedule:
   - cron: '0 20 * * 6'
 permissions:
@@ -45,6 +50,7 @@ jobs:
       CHANNEL_FOLDER_RAW: ${{ github.event.inputs.channel_folder || '02_พระไตรปิฎก_SuttaCentral' }}
       DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
       ENABLE_PRODUCTION_SUITE: 'true'
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
       PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}

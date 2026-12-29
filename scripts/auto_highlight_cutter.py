@@ -285,18 +285,168 @@ def render_srt(entries: Sequence[Dict[str, Any]]) -> str:
     return ("\n\n".join(blocks) + "\n") if blocks else ""
 
 
+_THAI_COMBINING_RE = re.compile(r"[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]")
+
+
+def _split_long_token_thai_safe(token: str, max_chars: int) -> List[str]:
+    """Break an oversized token into <= max_chars chunks without splitting Thai combining marks."""
+    cap = max(1, int(max_chars))
+    s = str(token or "")
+    if len(s) <= cap:
+        return [s] if s else []
+    out: List[str] = []
+    pos = 0
+    n = len(s)
+    while pos < n:
+        end = min(n, pos + cap)
+        if end < n:
+            cut = end
+            while cut > pos + 1 and _THAI_COMBINING_RE.match(s[cut]):
+                cut -= 1
+            if cut == pos + 1 and _THAI_COMBINING_RE.match(s[cut]):
+                while cut < n and _THAI_COMBINING_RE.match(s[cut]):
+                    cut += 1
+            end = cut
+        out.append(s[pos:end])
+        pos = end
+    return out
+
+
+def _tokenize_thai_text(text: str) -> List[str]:
+    """Tokenize Thai/mixed text via pythainlp when installed, else whitespace + combining-mark-safe fallback."""
+    cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not cleaned:
+        return []
+    try:
+        from pythainlp.tokenize import word_tokenize  # type: ignore[import-not-found]
+
+        toks = [t for t in word_tokenize(cleaned, engine="newmm", keep_whitespace=True) if t]
+        if toks:
+            return toks
+    except Exception:
+        pass
+    return re.findall(r"\s+|\S+", cleaned)
+
+
+def _wrap_text_lines_vertical(text: str, max_chars_per_line: int = 20) -> List[str]:
+    cap = max(4, int(max_chars_per_line))
+    tokens = _tokenize_thai_text(text)
+    if not tokens:
+        return []
+    lines: List[str] = []
+    cur = ""
+    for tok in tokens:
+        if tok.isspace():
+            if cur and len(cur) + 1 <= cap:
+                cur += " "
+            elif cur:
+                lines.append(cur.rstrip())
+                cur = ""
+            continue
+        pieces = _split_long_token_thai_safe(tok, cap)
+        for pc in pieces:
+            if not cur:
+                cur = pc
+            elif len(cur) + len(pc) <= cap:
+                cur += pc
+            else:
+                if cur.strip():
+                    lines.append(cur.rstrip())
+                cur = pc.lstrip()
+    if cur.strip():
+        lines.append(cur.rstrip())
+    return [ln.strip() for ln in lines if ln.strip()]
+
+
+def rechunk_srt_entries_for_vertical(
+    entries: Sequence[Dict[str, Any]],
+    max_chars_per_line: int = 20,
+    max_lines: int = 2,
+) -> List[Dict[str, Any]]:
+    """Split SRT cue entries into compact vertical chunks (<= max_lines lines, <= max_chars_per_line chars/line)."""
+    line_cap = max(4, int(max_chars_per_line))
+    max_ln = max(1, int(max_lines))
+    out: List[Dict[str, Any]] = []
+
+    for entry in entries or ():
+        s_t = float(entry.get("start_sec", 0.0))
+        e_t = float(entry.get("end_sec", 0.0))
+        txt = _clean_thai_punctuation(entry.get("text") or "")
+        if not txt or e_t <= s_t:
+            continue
+        lines = _wrap_text_lines_vertical(txt, max_chars_per_line=line_cap)
+        if not lines:
+            continue
+        chunks = [
+            "\n".join(lines[i : i + max_ln])
+            for i in range(0, len(lines), max_ln)
+        ]
+        if len(chunks) == 1:
+            out.append(
+                {
+                    "index": len(out) + 1,
+                    "start_sec": round(s_t, 3),
+                    "end_sec": round(e_t, 3),
+                    "text": chunks[0],
+                }
+            )
+            continue
+
+        weights = [max(1, len(re.sub(r"\s+", "", ch))) for ch in chunks]
+        total_w = float(sum(weights))
+        dur = e_t - s_t
+        cur_t = s_t
+        for ci, (ch_txt, w) in enumerate(zip(chunks, weights)):
+            if ci == len(chunks) - 1:
+                nxt_t = e_t
+            else:
+                nxt_t = cur_t + dur * (float(w) / total_w)
+                nxt_t = max(cur_t + 0.05, min(e_t - 0.05 * (len(chunks) - 1 - ci), nxt_t))
+                if nxt_t <= cur_t:
+                    nxt_t = min(e_t, cur_t + 0.01)
+            if nxt_t <= cur_t:
+                continue
+            out.append(
+                {
+                    "index": len(out) + 1,
+                    "start_sec": round(cur_t, 3),
+                    "end_sec": round(nxt_t, 3),
+                    "text": ch_txt,
+                }
+            )
+            cur_t = nxt_t
+    return out
+
+
+def rechunk_srt_for_vertical(
+    srt_text: str,
+    max_chars_per_line: int = 20,
+    max_lines: int = 2,
+) -> str:
+    """Re-chunk raw SRT text into short 9:16 vertical cues (<= max_lines lines per cue)."""
+    parsed = parse_srt(srt_text)
+    if not parsed:
+        return ""
+    rechunked = rechunk_srt_entries_for_vertical(
+        parsed,
+        max_chars_per_line=max_chars_per_line,
+        max_lines=max_lines,
+    )
+    return render_srt(rechunked)
+
+
 def compute_safe_zone_9x16(
     width: int = DEFAULT_SHORT_WIDTH,
     height: int = DEFAULT_SHORT_HEIGHT,
 ) -> SafeZone9x16:
-    """Compute pixel bounds enforcing bottom >= 25% and right >= 15% safe margins."""
+    """Compute pixel bounds enforcing bottom >= 25% (>=350px @1920) and right >= 15% (>=164px @1080)."""
     w = int(width)
     h = int(height)
     if w <= 0 or h <= 0:
         raise ValueError(f"Invalid frame dimensions: {w}x{h}")
     margin_left = int(w * SAFE_LEFT_RATIO)
-    margin_right = math.ceil(w * SAFE_RIGHT_MIN_RATIO)
-    margin_bottom = math.ceil(h * SAFE_BOTTOM_MIN_RATIO)
+    margin_right = max(math.ceil(w * SAFE_RIGHT_MIN_RATIO), math.ceil(w * (164.0 / 1080.0)))
+    margin_bottom = max(math.ceil(h * SAFE_BOTTOM_MIN_RATIO), math.ceil(h * (350.0 / 1920.0)))
     margin_top = int(h * SAFE_TOP_RATIO)
     safe_x_max = w - margin_right
     safe_y_max = h - margin_bottom
@@ -637,15 +787,15 @@ def write_safe_zone_ass(
     *,
     width: int = DEFAULT_SHORT_WIDTH,
     height: int = DEFAULT_SHORT_HEIGHT,
-    font_name: str = "Noto Sans Thai",
-    font_size: int = 46,
+    font_name: str = "Kanit-Bold",
+    font_size: int = 52,
     margin_v: Optional[int] = None,
     margin_r: Optional[int] = None,
 ) -> Path:
-    """Write an ASS subtitle file with explicit `PlayResX`/`PlayResY` honoring 9:16 Safe Zone."""
+    """Write a Kanit-Bold ASS subtitle file (WrapStyle: 2) strictly inside 9:16 Safe Zone."""
     sz = compute_safe_zone_9x16(width=width, height=height)
-    eff_margin_r = math.ceil(width * 0.156) if margin_r is None else int(margin_r)
-    eff_margin_v = math.ceil(height * 0.292) if margin_v is None else int(margin_v)
+    eff_margin_r = max(sz.margin_right_px, math.ceil(width * 0.156)) if margin_r is None else int(margin_r)
+    eff_margin_v = max(sz.margin_bottom_px, math.ceil(height * 0.270)) if margin_v is None else int(margin_v)
 
     if eff_margin_r < sz.margin_right_px:
         raise ValueError(
@@ -663,13 +813,13 @@ def write_safe_zone_ass(
         f"PlayResX: {sz.width}\n"
         f"PlayResY: {sz.height}\n"
         "ScaledBorderAndShadow: yes\n"
-        "WrapStyle: 0\n\n"
+        "WrapStyle: 2\n\n"
         "[V4+ Styles]\n"
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
         f"Style: Default,{font_name},{int(font_size)},&H00FFFFFF,&H0000FFFF,&H00000000,&H96000000,"
-        f"-1,0,0,0,100,100,0,0,1,3,1,2,{eff_margin_l},{eff_margin_r},{eff_margin_v},1\n\n"
+        f"-1,0,0,0,100,100,0,0,1,4,2,2,{eff_margin_l},{eff_margin_r},{eff_margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
@@ -715,24 +865,25 @@ def build_short_filter_complex(
     hook_text: str = "",
     font_path: Optional[Union[str, Path]] = None,
 ) -> str:
-    """Build the 9:16 FFmpeg filter_complex with blurred background, subtitles, and safe-zone CTA badge."""
+    """Build clean full-bleed 9:16 center-crop FFmpeg filter_complex with optional ASS subtitles and CTA badge."""
     sz = compute_safe_zone_9x16(width=width, height=height)
     w, h = sz.width, sz.height
 
     chains: List[str] = [
-        f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=24:6,eq=brightness=-0.12:saturation=0.85[bg]",
-        f"[0:v]scale={w}:-2:force_original_aspect_ratio=decrease[fg]",
-        "[bg][fg]overlay=(W-w)/2:(H-h)/2[base]",
+        f"[0:v]scale=-1:{h},crop={w}:{h},setsar=1[base]",
     ]
 
     cur = "[base]"
     post_filters: List[str] = []
 
+    resolved_font = _resolve_thai_font_path(font_path)
     if ass_path is not None:
         esc_ass = _escape_ffmpeg_filter_value(str(Path(ass_path).as_posix()))
-        post_filters.append(f"subtitles='{esc_ass}'")
+        fontsdir_opt = ""
+        if resolved_font is not None and resolved_font.parent.is_dir():
+            fontsdir_opt = f":fontsdir='{_escape_ffmpeg_filter_value(str(resolved_font.parent.as_posix()))}'"
+        post_filters.append(f"subtitles='{esc_ass}'{fontsdir_opt}")
 
-    resolved_font = _resolve_thai_font_path(font_path)
     font_opt = (
         f"fontfile='{_escape_ffmpeg_filter_value(str(resolved_font.as_posix()))}':"
         if resolved_font is not None
@@ -753,7 +904,7 @@ def build_short_filter_complex(
 
     clean_cta = _clean_thai_punctuation(cta_text) or DEFAULT_CTA_TEXT
     esc_cta = _escape_ffmpeg_filter_value(clean_cta)
-    cta_y = int(round(h * 0.715))
+    cta_y = int(round(h * (0.58 if ass_path is not None else 0.715)))
     post_filters.append(
         f"drawtext={font_opt}text='{esc_cta}':"
         f"x='{safe_x_expr}':y='min({cta_y},h*0.75-th-14)':"
@@ -808,8 +959,10 @@ def cut_highlight_short(
     font_path: Optional[Union[str, Path]] = None,
     force: bool = False,
     timeout: int = 240,
+    has_burned_subtitles: bool = False,
+    clean_video_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
-    """Select and render a 9:16 highlight Short `<episode>_SHORT.mp4` for longform modes (01, 03, 09)."""
+    """Select and render a full-bleed 9:16 highlight Short `<episode>_SHORT.mp4` without double subtitles."""
     mode_code = normalize_mode_code(mode)
     if mode_code and not is_longform_mode(mode_code) and not force:
         return {
@@ -819,9 +972,17 @@ def cut_highlight_short(
             "output_path": None,
             "short_srt_path": None,
             "highlight": None,
+            "subtitles_burned": False,
         }
 
-    v_in = Path(video_path)
+    clean_cand = Path(clean_video_path) if (clean_video_path is not None and str(clean_video_path).strip()) else None
+    if clean_cand is not None and clean_cand.is_file():
+        v_in = clean_cand
+        eff_burned = False
+    else:
+        v_in = Path(video_path)
+        eff_burned = bool(has_burned_subtitles)
+
     if not v_in.is_file():
         raise FileNotFoundError(f"Source video not found: {v_in}")
 
@@ -858,18 +1019,21 @@ def cut_highlight_short(
     eff_hook = str(highlight.get("hook_text") or "")
 
     sliced_entries = slice_srt_entries(all_entries, start_sec, end_sec)
+    vertical_entries = rechunk_srt_entries_for_vertical(sliced_entries, max_chars_per_line=20, max_lines=2)
 
     with tempfile.TemporaryDirectory() as td:
         ass_p: Optional[Path] = None
-        if sliced_entries:
+        if vertical_entries:
             out_srt = out_dir / f"{safe_ep}_SHORT.srt"
-            out_srt.write_text(render_srt(sliced_entries), encoding="utf-8")
-            ass_p = write_safe_zone_ass(
-                sliced_entries,
-                Path(td) / f"{safe_ep}_SHORT.ass",
-                width=width,
-                height=height,
-            )
+            out_srt.write_text(render_srt(vertical_entries), encoding="utf-8")
+            # Hard guard: never burn subtitles a second time onto a video that already has burned-in subtitles.
+            if not eff_burned:
+                ass_p = write_safe_zone_ass(
+                    vertical_entries,
+                    Path(td) / f"{safe_ep}_SHORT.ass",
+                    width=width,
+                    height=height,
+                )
 
         filter_complex = build_short_filter_complex(
             width=width,
@@ -925,6 +1089,7 @@ def cut_highlight_short(
         "short_srt_path": out_srt,
         "highlight": highlight,
         "safe_zone": sz,
+        "subtitles_burned": bool(ass_p is not None),
         "command": cmd,
     }
 

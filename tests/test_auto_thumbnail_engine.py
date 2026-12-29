@@ -117,10 +117,35 @@ class TestAutoThumbnailEngine(unittest.TestCase):
 
     def test_cover_priority_2_paid_api_for_longform_modes_only(self) -> None:
         raw_png = _png_bytes((640, 360), (40, 70, 120))
+        # Default OFF (unset or 'false') must NEVER call paid API even when paid keys are present
+        for flag_env in (
+            {"GEMINI_IMAGE_PAID_KEY": "primary_paid_key", "PAID_IMAGE_API_KEY": "paid_secret_123"},
+            {"USE_PAID_IMAGE": "false", "GEMINI_IMAGE_PAID_KEY": "primary_paid_key", "PAID_IMAGE_API_KEY": "paid_secret_123"},
+        ):
+            with self.subTest(paid_flag_env=flag_env), tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                with mock.patch.dict(os.environ, flag_env, clear=True), mock.patch(
+                    "auto_thumbnail_engine.requests.post"
+                ) as mock_post:
+                    chosen, source = ate.resolve_cover_image(
+                        "02",
+                        "EP01",
+                        title="พุทธพจน์",
+                        covers_dir=td_p / "covers",
+                        work_dir=td_p / "work",
+                    )
+                self.assertEqual(source, "fallback_gradient")
+                self.assertIsNone(chosen)
+                mock_post.assert_not_called()
+
         for mode in ("01", "02", "03", "09", "92"):
             with self.subTest(longform_mode=mode), tempfile.TemporaryDirectory() as td:
                 td_p = Path(td)
-                with mock.patch.dict(os.environ, {"PAID_IMAGE_API_KEY": "paid_secret_123"}, clear=True), mock.patch(
+                with mock.patch.dict(
+                    os.environ,
+                    {"USE_PAID_IMAGE": "true", "PAID_IMAGE_API_KEY": "paid_secret_123"},
+                    clear=True,
+                ), mock.patch(
                     "auto_thumbnail_engine.requests.post", return_value=_paid_api_ok_response(raw_png)
                 ) as mock_post:
                     chosen, source = ate.resolve_cover_image(
@@ -146,11 +171,15 @@ class TestAutoThumbnailEngine(unittest.TestCase):
                 for slop in ("8k", "4k", "masterpiece", "ultra detailed"):
                     self.assertNotIn(slop, prompt_text.lower())
 
-        # Non-longform modes and 9:16 portrait must NEVER call paid API even if PAID_IMAGE_API_KEY is set
+        # Non-longform modes and 9:16 portrait must NEVER call paid API even if USE_PAID_IMAGE=true
         for mode, sz in (("05", (1280, 720)), ("02", (1080, 1920))):
             with self.subTest(non_paid_case=(mode, sz)), tempfile.TemporaryDirectory() as td:
                 td_p = Path(td)
-                with mock.patch.dict(os.environ, {"PAID_IMAGE_API_KEY": "paid_secret_123"}, clear=True), mock.patch(
+                with mock.patch.dict(
+                    os.environ,
+                    {"USE_PAID_IMAGE": "true", "PAID_IMAGE_API_KEY": "paid_secret_123"},
+                    clear=True,
+                ), mock.patch(
                     "auto_thumbnail_engine.requests.post"
                 ) as mock_post:
                     chosen, source = ate.resolve_cover_image(
@@ -169,7 +198,11 @@ class TestAutoThumbnailEngine(unittest.TestCase):
             td_p = Path(td)
             with mock.patch.dict(
                 os.environ,
-                {"GEMINI_IMAGE_PAID_KEY": "primary_paid_key", "PAID_IMAGE_API_KEY": "fallback_paid_key"},
+                {
+                    "USE_PAID_IMAGE": "true",
+                    "GEMINI_IMAGE_PAID_KEY": "primary_paid_key",
+                    "PAID_IMAGE_API_KEY": "fallback_paid_key",
+                },
                 clear=True,
             ), mock.patch(
                 "auto_thumbnail_engine.requests.post", return_value=_paid_api_ok_response(raw_png)
@@ -235,8 +268,8 @@ class TestAutoThumbnailEngine(unittest.TestCase):
 
     def test_create_episode_thumbnail_with_logo_and_headline_compaction(self) -> None:
         self.assertEqual(
-            ate.compact_thai_headline("EP.01: คำ หนึ่ง สอง สาม สี่ ห้า หก??!!", max_words=5),
-            "คำ หนึ่ง สอง สาม สี่",
+            ate.compact_thai_headline("EP.01: คำ หนึ่ง สอง สาม สี่ ห้า หก??!!", max_words=3),
+            "คำ หนึ่ง สอง",
         )
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
@@ -259,7 +292,9 @@ class TestAutoThumbnailEngine(unittest.TestCase):
             self.assertEqual(res["thumb_path"], thumb_p)
             self.assertEqual(res["cover_source"], "custom_cover")
             self.assertEqual(res["logo_path"], mode_dir / "logo.png")
-            self.assertEqual(res["headline"], "ความลับ จักรวรรดิ โบราณ ที่ ซ่อนอยู่")
+            self.assertEqual(res["headline"], "ความลับ จักรวรรดิ")
+            self.assertTrue(1 <= len(res["headline"].split()) <= 3)
+            self.assertLessEqual(len(res["headline"]), 18)
             self.assertTrue(thumb_p.is_file())
             with Image.open(thumb_p) as im:
                 self.assertEqual(im.size, (1280, 720))

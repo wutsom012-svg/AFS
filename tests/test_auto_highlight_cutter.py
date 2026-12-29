@@ -297,13 +297,16 @@ class TestAutoHighlightCutter(unittest.TestCase):
             self.assertEqual(cmd[-1], str(out_dir / "EP01_SHORT.mp4"))
 
             fc = cmd[cmd.index("-filter_complex") + 1]
-            self.assertIn("boxblur", fc)
-            self.assertIn("overlay=(W-w)/2:(H-h)/2", fc)
+            self.assertIn("scale=-1:1920,crop=1080:1920", fc)
+            self.assertNotIn("boxblur", fc)
             self.assertIn("subtitles=", fc)
             self.assertIn("drawtext=", fc)
             self.assertIn("w*0.85", fc)
             self.assertIn("h*0.75", fc)
             self.assertIn("กดดูตอนเต็มที่ช่อง", fc)
+            sz = ahc.compute_safe_zone_9x16(1080, 1920)
+            self.assertGreaterEqual(sz.margin_right_px, 164)
+            self.assertGreaterEqual(sz.margin_bottom_px, 350)
 
     def test_cli_main_smoke(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -196,6 +196,7 @@ def _compose_flux_prompt(
     style_suffix: str,
     max_len: int = 910,
     style_prefix: str = "",
+    strip_photo_terms: bool = True,
 ) -> str:
     try:
         import shared_media_core as _smc
@@ -204,7 +205,7 @@ def _compose_flux_prompt(
             style_prefix=style_prefix,
             tail_parts=[attire_guard, style_suffix],
             max_len=max_len,
-            strip_photo_terms=True,
+            strip_photo_terms=strip_photo_terms,
         )
     except Exception:
         clean_base = re.sub(r"\s+", " ", str(base_fix or "")).strip(" ,.")
@@ -253,16 +254,16 @@ def _vision_inspect_grid(
     prof = str(qc_profile or "").strip().upper()
     if prof == "HISTORY":
         style_rule = (
-            "1) HISTORICAL ILLUSTRATION STYLE: Must look like a serious cinematic historical documentary illustration "
-            "with dramatic chiaroscuro lighting, rich realistic textures, authentic historical architecture, ships, ancient cities, palaces, maps, artifacts, or landscapes "
-            "(no oil pastel, no wax crayon). "
+            "1) HISTORICAL REALISM STYLE: Must look like cinematic historical documentary realism with a 35mm film photography aesthetic, "
+            "dramatic chiaroscuro lighting, authentic ancient period architecture and textures, atmospheric depth, ships, ancient cities, palaces, maps, artifacts, or landscapes "
+            "(NO oil pastel, NO wax crayon, NO cartoon). "
             "Non-Buddhist world & Thai historical settings (European palaces, ancient Rome, Silk Road, Ayutthaya, samurai Japan, sailing ships, period attire/armor) are EXPECTED and ALLOWED. "
-            "REJECT if it looks like oil pastel/wax crayon cartoon, a modern smartphone photograph, harsh plastic 3D CGI, sci-fi neon, or severely distorted image.\n"
+            "REJECT if it looks like oil pastel/wax crayon cartoon, flat illustration, harsh plastic 3D CGI, sci-fi neon, or severely distorted image.\n"
             "2) PERIOD AUTHENTICITY & ANATOMY: Period-dressed historical figures, diplomats, scholars, soldiers, or crowds are ALLOWED (pure historical architecture/landscapes without people are ALSO ALLOWED — DO NOT fail images for lacking characters). "
             "REJECT obvious modern anachronisms (smartphones, modern cars, modern streetwear) unless matched to modern narration, and REJECT melted faces, extra/missing limbs, or deformed hands.\n"
         )
         retry_hint = (
-            "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, wide panoramic historical landscape, period architecture, antique map, or sailing ship cinematic historical documentary illustration scene with generous headroom so figure/limb errors cannot recur.\n"
+            "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, wide panoramic historical landscape, period architecture, antique map, or sailing ship cinematic historical documentary realism scene (35mm film photography aesthetic) with generous headroom so figure/limb errors cannot recur.\n"
             if rnd >= 2 else ""
         )
         prompt = (
@@ -271,13 +272,13 @@ def _vision_inspect_grid(
             f"{style_rule}"
             f"3) COMPOSITION & PERSPECTIVE: REJECT meaningless/floating blobs, broken perspective, or awkwardly cropped heads.\n"
             f"4) CLEANLINESS: REJECT readable text, garbled text, gibberish letters, logos, or watermarks.\n"
-            f"5) HISTORICAL RELEVANCE: PASS atmospheric historical documentary illustrations that fit the era/mood of the narration excerpt below.\n"
+            f"5) HISTORICAL RELEVANCE: PASS cinematic historical documentary realism film stills that fit the era/mood of the narration excerpt below.\n"
             f"{retry_hint}\n"
             f"Historical narration per shot:\n{ctx_lines}\n\n"
             f"Return ONLY a JSON array for shots that FAILED (return [] ONLY if ALL panels truly pass every rule!).\n"
-            f"IMPORTANT for fix_prompt: Describe ONLY positive historical visual details in English cinematic historical documentary illustration style with dramatic chiaroscuro lighting, rich realistic textures, wide scenic framing, and generous headroom.\n"
+            f"IMPORTANT for fix_prompt: Describe historical visual details in English cinematic historical documentary realism, 35mm film photography aesthetic, dramatic chiaroscuro lighting, authentic ancient period architecture and textures, wide scenic framing, and generous headroom.\n"
             f"Each failed item must be:\n"
-            f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<positive English cinematic historical documentary illustration scene prompt>"}}'
+            f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English cinematic historical documentary realism scene prompt>"}}'
         )
     elif is_luktham_nature or prof == "ENGLISH_DIALOGUE":
         nar_lbl = "English dialogue" if prof == "ENGLISH_DIALOGUE" else "Thai narration"
@@ -320,40 +321,63 @@ def _vision_inspect_grid(
                 "REJECT bare back/shoulders, strapless or revealing clothes, melted/distorted faces, extra or missing limbs/fingers, "
                 "twisted/merged legs or feet, or unnatural gripping hands.\n"
             )
+            retry_hint = (
+                "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, calmer wide scenic storybook prompt "
+                "(nature, symbolic objects, or very small distant silhouettes with arms relaxed at sides and generous empty headroom above them) so limb/prop errors cannot recur.\n"
+                if rnd >= 2 else ""
+            )
+            prompt = (
+                f"You are a strict Art Director QA inspecting a high-detail labeled contact sheet containing shots {shot_nums} (each shot number is in the header strip directly above its image).\n"
+                f"Check EVERY numbered panel carefully against ALL rules:\n"
+                f"{style_rule}"
+                f"3) PROPS, FRAMING & PERSPECTIVE: REJECT unexplained or random objects held in a character's hand "
+                f"(e.g., mystery black stick, remote, tube, phone, melted tool that does not match the narration), "
+                f"meaningless/floating blobs, merged objects, broken perspective, or awkwardly cropped heads/chins/bodies.\n"
+                f"4) CLEANLINESS: REJECT garbled text, gibberish letters, logos, or watermarks.\n"
+                f"5) RELEVANCE: REJECT if the scene clashes badly with the Thai narration excerpt below.\n"
+                f"{retry_hint}\n"
+                f"Thai narration per shot:\n{ctx_lines}\n\n"
+                f"Return ONLY a JSON array for shots that FAILED (return [] ONLY if ALL panels truly pass every rule!).\n"
+                f"IMPORTANT for fix_prompt: Describe ONLY positive visual details in English (never write 'NO photo', 'NO hands', or other negative phrases inside fix_prompt). "
+                f"Frame subjects inside the middle horizontal band with generous empty headroom above heads, in wide scenic wax-crayon storybook style with modest full-sleeve attire and empty relaxed hands.\n"
+                f"Each failed item must be:\n"
+                f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<pure positive English wax-crayon storybook scene prompt>"}}'
+            )
         else:
             style_rule = (
-                "1) STYLE: Must look like a flat hand-drawn soft warm muted wax-crayon / oil-pastel storybook illustration of a serene ancient Buddhist setting "
-                "(Indian/Thai forest monastery, Bodhi tree, sandstone stupa, lotus pond, clay oil lamps) on textured cream paper. "
-                "REJECT if it looks like a real photograph, photorealistic CGI, glossy digital art, Chinese red lanterns, modern clothes, dark horror, or harsh neon.\n"
+                "1) STYLE: Must look like Cinematic Atmospheric Sacred Realism of a serene ancient Buddhist setting "
+                "(deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
+                "dramatic depth of field, rich realistic textures, Indian/Thai forest monastery, Bodhi tree, sandstone stupa, lotus pond). "
+                "REJECT if it looks like wax crayon, oil pastel, flat cartoon/illustration, sketchy paper drawing, Chinese red lanterns, modern clothes, dark horror, or harsh neon.\n"
                 "2) PEOPLE, MODESTY & ANATOMY: People/monks are ALLOWED when fitting the narration. "
                 "Inspect hands, arms, legs, feet, and faces at ANY distance (wide, medium, or close-up): "
                 "REJECT distorted faces, extra or missing limbs/fingers, twisted/merged legs or feet, "
                 "unnatural gripping hands, bare back/shoulders, or inappropriate/revealing clothing.\n"
             )
-
-        retry_hint = (
-            "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, calmer wide scenic storybook prompt "
-            "(nature, symbolic objects, or very small distant silhouettes with arms relaxed at sides and generous empty headroom above them) so limb/prop errors cannot recur.\n"
-            if rnd >= 2 else ""
-        )
-
-        prompt = (
-            f"You are a strict Art Director QA inspecting a high-detail labeled contact sheet containing shots {shot_nums} (each shot number is in the header strip directly above its image).\n"
-            f"Check EVERY numbered panel carefully against ALL rules:\n"
-            f"{style_rule}"
-            f"3) PROPS, FRAMING & PERSPECTIVE: REJECT unexplained or random objects held in a character's hand "
-            f"(e.g., mystery black stick, remote, tube, phone, melted tool that does not match the narration), "
-            f"meaningless/floating blobs, merged objects, broken perspective, or awkwardly cropped heads/chins/bodies.\n"
-            f"4) CLEANLINESS: REJECT garbled text, gibberish letters, logos, or watermarks.\n"
-            f"5) RELEVANCE: REJECT if the scene clashes badly with the Thai narration excerpt below.\n"
-            f"{retry_hint}\n"
-            f"Thai narration per shot:\n{ctx_lines}\n\n"
-            f"Return ONLY a JSON array for shots that FAILED (return [] ONLY if ALL panels truly pass every rule!).\n"
-            f"IMPORTANT for fix_prompt: Describe ONLY positive visual details in English (never write 'NO photo', 'NO hands', or other negative phrases inside fix_prompt). "
-            f"Frame subjects inside the middle horizontal band with generous empty headroom above heads, in wide scenic wax-crayon storybook style with modest full-sleeve attire and empty relaxed hands.\n"
-            f"Each failed item must be:\n"
-            f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<pure positive English wax-crayon storybook scene prompt>"}}'
-        )
+            retry_hint = (
+                "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, calmer wide scenic cinematic realism prompt "
+                "(ancient Indian forest monastery, Bodhi tree, glowing golden lotus pond, warm temple lanterns, volumetric god rays, deep teal and emerald twilight sky) "
+                "with generous empty headroom so limb/prop errors cannot recur.\n"
+                if rnd >= 2 else ""
+            )
+            prompt = (
+                f"You are a strict Art Director QA inspecting a high-detail labeled contact sheet containing shots {shot_nums} (each shot number is in the header strip directly above its image).\n"
+                f"Check EVERY numbered panel carefully against ALL rules:\n"
+                f"{style_rule}"
+                f"3) PROPS, FRAMING & PERSPECTIVE: REJECT unexplained or random objects held in a character's hand "
+                f"(e.g., mystery black stick, remote, tube, phone, melted tool that does not match the narration), "
+                f"meaningless/floating blobs, merged objects, broken perspective, or awkwardly cropped heads/chins/bodies.\n"
+                f"4) CLEANLINESS: REJECT garbled text, gibberish letters, logos, or watermarks.\n"
+                f"5) RELEVANCE: REJECT if the scene clashes badly with the Thai narration excerpt below.\n"
+                f"{retry_hint}\n"
+                f"Thai narration per shot:\n{ctx_lines}\n\n"
+                f"Return ONLY a JSON array for shots that FAILED (return [] ONLY if ALL panels truly pass every rule!).\n"
+                f"IMPORTANT for fix_prompt: Describe the scene in English cinematic atmospheric sacred realism style "
+                "(deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, rich realistic textures, modest saffron-ochre traditional robes if distant figures appear). "
+                "Frame subjects inside the middle horizontal band with generous empty headroom.\n"
+                f"Each failed item must be:\n"
+                f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English cinematic atmospheric sacred realism scene prompt>"}}'
+            )
 
     if not keys:
         return [], {"ok": False, "model": "", "error": "no_keys"}
@@ -471,11 +495,14 @@ def qc_and_repair_shots_vision(
     recheck_grids_failed = 0
 
     prof = str(qc_profile or "").strip().upper()
+    strip_photo = True
     if prof == "HISTORY":
         style_prefix = (
-            "cinematic historical documentary illustration, dramatic chiaroscuro lighting, "
-            "rich realistic textures, no oil pastel, no wax crayon"
+            "cinematic historical documentary realism, 35mm film photography aesthetic, "
+            "dramatic chiaroscuro lighting, authentic ancient period architecture and textures, "
+            "atmospheric depth, NO oil pastel, NO wax crayon, NO cartoon, NO text, NO watermark"
         )
+        strip_photo = False
     elif is_luktham_nature:
         style_prefix = "oil pastel and oil painting illustration, soft crayon texture, visible gentle brushstrokes, warm comforting storybook atmosphere, soft natural lighting"
     elif prof == "ENGLISH_DIALOGUE":
@@ -483,7 +510,13 @@ def qc_and_repair_shots_vision(
     elif is_book:
         style_prefix = "flat hand-drawn pastel wax crayon and colored pencil picture-book illustration on textured cream cotton sketchbook paper"
     else:
-        style_prefix = "flat hand-drawn warm wax crayon and soft oil pastel picture-book illustration on textured cream cotton sketchbook paper"
+        style_prefix = (
+            "cinematic ultra-detailed atmospheric realism, deep teal and emerald twilight sky, "
+            "warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
+            "dramatic depth of field, rich realistic textures, 8k film still, "
+            "NO wax crayon, NO oil pastel, NO flat illustration, NO text, NO watermark"
+        )
+        strip_photo = False
 
     for rnd in range(1, max_rounds + 1):
         if not to_check:
@@ -603,7 +636,7 @@ def qc_and_repair_shots_vision(
         elif is_book:
             attire_guard = "wide scenic storybook framing with generous headroom above small figures in the middle horizontal band, modest comfortable full-sleeve cotton clothing, relaxed empty hands at sides"
         else:
-            attire_guard = "wide scenic storybook framing with generous headroom above small distant figures in the middle horizontal band, modest full-coverage saffron-ochre traditional robes, serene relaxed posture"
+            attire_guard = "wide scenic cinematic framing with generous headroom above small distant figures in the middle horizontal band, modest full-coverage saffron-ochre traditional robes, serene relaxed posture"
         with ThreadPoolExecutor(max_workers=min(4, max(1, len(failed_capped)))) as pool:
             futs = {}
             for it in failed_capped:
@@ -615,6 +648,7 @@ def qc_and_repair_shots_vision(
                     style_suffix,
                     max_len=910,
                     style_prefix=style_prefix,
+                    strip_photo_terms=strip_photo,
                 )
                 out_p = shot_jpgs[sn - 1]
                 futs[pool.submit(smc.generate_flux_image_failfast, full_fix, out_p, (width, height), sn + rnd * 100, 40, safe_fallback_p)] = (sn, it["reason"], it)

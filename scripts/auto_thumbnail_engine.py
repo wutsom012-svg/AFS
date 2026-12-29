@@ -4,9 +4,10 @@
 
 Cover resolution priority (strictly ordered):
   1. Custom cover in `assets/covers/<mode>/<episode>.png/.jpg/.jpeg`
-  2. Paid 16:9 cover generation via `GEMINI_IMAGE_PAID_KEY` (fallback: `PAID_IMAGE_API_KEY`; longform modes 01, 03, 09, 92 only)
-  3. Sharpest frame extracted from `video_path` via FFmpeg / OpenCV
-  4. Optional `default_cover.png/.jpg` or dark gradient fallback
+  2. Paid 16:9 cover generation via `GEMINI_IMAGE_PAID_KEY` (fallback: `PAID_IMAGE_API_KEY`; ONLY when `USE_PAID_IMAGE=true`)
+  3. Clean raw scene image from free model renders
+  4. Sharpest frame extracted from clean `video_path` (when subtitles are not burned in)
+  5. Optional `default_cover.png/.jpg` or dark gradient fallback
 """
 from __future__ import annotations
 
@@ -51,6 +52,7 @@ DEFAULT_PORTRAIT_SIZE: Tuple[int, int] = (1080, 1920)
 DEFAULT_INTRO_DURATION = 2.0
 DEFAULT_OUTRO_DURATION = 4.0
 
+USE_PAID_IMAGE_ENV_VAR = "USE_PAID_IMAGE"
 PAID_IMAGE_ENV_VAR = "GEMINI_IMAGE_PAID_KEY"
 PAID_IMAGE_FALLBACK_ENV_VAR = "PAID_IMAGE_API_KEY"
 PAID_IMAGE_MODELS: Tuple[str, ...] = (
@@ -85,8 +87,8 @@ MODE_ALIASES: Dict[str, str] = {
 
 _MODE_VISUAL_MOODS: Dict[str, str] = {
     "01": "warm candlelit ancient Indian forest monastery atmosphere, serene wisdom ambiance",
-    "02": "serene ancient Indian forest monastery at twilight, sacred Bodhi tree and glowing earthen oil lamps beside tranquil lotus pond, warm amber and dusty indigo atmosphere",
-    "03": "epic historical documentary cinema atmosphere, golden-hour rim lighting, richly layered architecture",
+    "02": "cinematic atmospheric sacred realism, deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures",
+    "03": "cinematic historical documentary realism, 35mm film photography aesthetic, dramatic chiaroscuro lighting, authentic ancient period architecture and textures, atmospheric depth",
     "09": "Solo Leveling manhwa anime film still, crisp cel shading, mysterious dramatic rim lighting",
     "92": "epic theatrical documentary compilation scene, deep moody lighting rays, layered depth",
 }
@@ -259,11 +261,19 @@ def _save_fitted_image(
     return out_path.is_file() and out_path.stat().st_size > 0
 
 
+def is_paid_image_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
+    """Return True ONLY when USE_PAID_IMAGE is explicitly set to 'true'."""
+    source = os.environ if env is None else env
+    return str(source.get(USE_PAID_IMAGE_ENV_VAR) or "").strip().lower() == "true"
+
+
 def resolve_paid_image_api_key(
     explicit_key: Optional[str] = None,
     env: Optional[Mapping[str, str]] = None,
 ) -> str:
-    """Resolve paid image API key: explicit arg -> GEMINI_IMAGE_PAID_KEY -> PAID_IMAGE_API_KEY."""
+    """Resolve paid image API key ONLY when USE_PAID_IMAGE='true': explicit -> GEMINI_IMAGE_PAID_KEY -> PAID_IMAGE_API_KEY."""
+    if not is_paid_image_enabled(env):
+        return ""
     if explicit_key is not None:
         return str(explicit_key).strip()
     source = os.environ if env is None else env
@@ -288,7 +298,9 @@ def generate_paid_cover_image(
     size: Tuple[int, int] = DEFAULT_LANDSCAPE_SIZE,
     timeout: int = 65,
 ) -> bool:
-    """Generate a 16:9 background cover using `GEMINI_IMAGE_PAID_KEY` (fallback: `PAID_IMAGE_API_KEY`)."""
+    """Generate a 16:9 background cover using paid key ONLY when USE_PAID_IMAGE='true'."""
+    if not is_paid_image_enabled():
+        return False
     eff_key = resolve_paid_image_api_key(api_key)
     if not eff_key:
         return False
@@ -688,10 +700,10 @@ def resolve_cover_image(
     out_base.mkdir(parents=True, exist_ok=True)
     safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(episode or "episode")).strip("_") or "episode"
 
-    # (2) Paid 16:9 generation for longform modes (01, 02, 03, 09, 92) when GEMINI_IMAGE_PAID_KEY (or PAID_IMAGE_API_KEY) is set
+    # (2) Paid 16:9 generation for longform modes ONLY when USE_PAID_IMAGE='true'
     is_landscape = int(size[0]) >= int(size[1])
-    eff_key = _resolve_paid_image_api_key(paid_api_key)
-    if mode_code in LONGFORM_COVER_MODES and is_landscape and eff_key:
+    eff_key = _resolve_paid_image_api_key(paid_api_key) if is_paid_image_enabled() else ""
+    if is_paid_image_enabled() and mode_code in LONGFORM_COVER_MODES and is_landscape and eff_key:
         prompt = build_paid_cover_prompt(mode_code, episode, title=title, scene_hint=scene_hint)
         paid_path = out_base / f"{safe_ep}_paid_bg.jpg"
         if generate_paid_cover_image(prompt, paid_path, api_key=eff_key, size=size):
@@ -778,10 +790,10 @@ _GENERIC_SERIES_PREFIXES = (
 )
 
 _MODE_FALLBACK_HEADLINES: Dict[str, str] = {
-    "01": "ข้อคิดธรรมะ ลูกถาม แม่ตอบ",
-    "02": "พุทธพจน์ แห่ง ปัญญา พระไตรปิฎก",
-    "03": "เจาะลึก ประวัติศาสตร์ โลกและไทย",
-    "09": "ตำนาน ลึกลับ ตอนใหม่",
+    "01": "ข้อคิด แม่ตอบลูก",
+    "02": "พุทธพจน์ ตื่นรู้",
+    "03": "จุดเปลี่ยน โลก",
+    "09": "ตำนาน ลึกลับ",
 }
 
 _TRAILING_THAI_CONNECTORS = frozenset(
@@ -859,9 +871,10 @@ def _is_generic_only_phrase(phrase: str) -> bool:
     return p in _GENERIC_SERIES_PREFIXES
 
 
-def _trim_spaceless_thai(text: str, max_chars: int = 32) -> str:
+def _trim_spaceless_thai(text: str, max_chars: int = 18) -> str:
     s = text.strip()
-    if len(s) <= max_chars:
+    cap = max(1, int(max_chars))
+    if len(s) <= cap:
         return s
     try:
         from pythainlp.tokenize import word_tokenize  # type: ignore[import-not-found]
@@ -870,17 +883,19 @@ def _trim_spaceless_thai(text: str, max_chars: int = 32) -> str:
         picked: List[str] = []
         total = 0
         for w in words:
-            if picked and total + len(w) > max_chars:
+            if picked and total + len(w) > cap:
+                break
+            if not picked and len(w) > cap:
                 break
             picked.append(w)
             total += len(w)
-        while len(picked) >= 3 and picked[-1] in _TRAILING_THAI_CONNECTORS:
+        while len(picked) >= 2 and picked[-1] in _TRAILING_THAI_CONNECTORS:
             picked.pop()
         if picked:
             return "".join(picked).strip()
     except Exception:
         pass
-    cut = max_chars
+    cut = cap
     while cut > 1 and _THAI_COMBINING_RE.match(s[cut]):
         cut -= 1
     return s[:cut].rstrip()
@@ -888,12 +903,13 @@ def _trim_spaceless_thai(text: str, max_chars: int = 32) -> str:
 
 def compact_thai_headline(
     text: str,
-    max_words: int = 5,
+    max_words: int = 3,
     *,
+    max_chars: int = 18,
     mode: str = "",
     fallback_text: str = "",
 ) -> str:
-    """Clean punctuation, remove episode/English codes, and shorten to a punchy 3-5 word Thai-only thumbnail title."""
+    """Clean punctuation, remove episode/English codes, and shorten to a punchy 1-3 word (<=18 chars) Thai headline."""
     raw_in = str(text or "").strip()
     raw_fb = str(fallback_text or "").strip()
     if not raw_in and not raw_fb:
@@ -902,24 +918,41 @@ def compact_thai_headline(
     cleaned = _extract_thai_only_phrase(raw_in)
     if _is_generic_only_phrase(cleaned) or len(_THAI_CHAR_RE.findall(cleaned)) < 4:
         fb_clean = _extract_thai_only_phrase(raw_fb)
-        if not _is_generic_only_phrase(fb_clean) and len(_THAI_CHAR_RE.findall(fb_clean)) >= 6:
+        if not _is_generic_only_phrase(fb_clean) and len(_THAI_CHAR_RE.findall(fb_clean)) >= 4:
             cleaned = fb_clean
         else:
             mode_code = normalize_mode_code(mode)
-            cleaned = _MODE_FALLBACK_HEADLINES.get(mode_code, "ธรรมะ นำทาง ชีวิต")
+            cleaned = _MODE_FALLBACK_HEADLINES.get(mode_code, "ธรรมะ นำใจ")
 
-    cap = max(1, int(max_words))
-    tokens = cleaned.split(" ")
-    if len(tokens) > cap:
-        tokens = tokens[:cap]
-        while len(tokens) >= 3 and tokens[-1] in _TRAILING_THAI_CONNECTORS:
-            tokens.pop()
-        cleaned = " ".join(tokens)
-    elif len(tokens) == 1 and len(cleaned) > 32:
-        cleaned = _trim_spaceless_thai(cleaned, max_chars=32)
+    word_cap = max(1, int(max_words))
+    char_cap = max(1, int(max_chars))
+    tokens = [t for t in cleaned.split(" ") if t]
+    picked: List[str] = []
+    cur_len = 0
+    for tok in tokens:
+        if len(picked) >= word_cap:
+            break
+        add_len = len(tok) if not picked else (1 + len(tok))
+        if cur_len + add_len <= char_cap:
+            picked.append(tok)
+            cur_len += add_len
+        elif not picked:
+            trimmed = _trim_spaceless_thai(tok, max_chars=char_cap)
+            if trimmed:
+                picked.append(trimmed)
+                cur_len = len(trimmed)
+            break
+        else:
+            break
+    while len(picked) >= 2 and picked[-1] in _TRAILING_THAI_CONNECTORS:
+        picked.pop()
+    cleaned = " ".join(picked)
 
     cleaned = re.sub(r"[A-Za-z]+", "", cleaned)
-    return re.sub(r"\s+", " ", cleaned).strip(" ,.-—–|:")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-—–|:")
+    if len(cleaned) > char_cap:
+        cleaned = _trim_spaceless_thai(cleaned, max_chars=char_cap).strip(" ,.-—–|:")
+    return cleaned
 
 
 def format_episode_label(episode: str, title: str = "") -> str:
@@ -952,6 +985,69 @@ def _make_gradient_bg(size: Tuple[int, int]) -> Image.Image:
         b = int(round(40 - 16 * t))
         dr.line([(0, y), (w, y)], fill=(r, g, b))
     return img
+
+
+def detect_negative_space_side(img: Image.Image) -> str:
+    """Return 'left' or 'right' indicating which side has calmer negative space (ties prefer 'left')."""
+    gray = img.convert("L")
+    w, h = gray.size
+    if w < 10 or h < 10:
+        return "left"
+    left_crop = gray.crop((0, int(h * 0.15), int(w * 0.45), int(h * 0.85)))
+    right_crop = gray.crop((int(w * 0.55), int(h * 0.10), w, int(h * 0.78)))
+    left_score = compute_sharpness_score(left_crop) + ImageStat.Stat(left_crop).stddev[0] * 1.5
+    right_score = compute_sharpness_score(right_crop) + ImageStat.Stat(right_crop).stddev[0] * 1.5
+    # Bias slightly toward 'left' because left placement stays naturally clear of YouTube's bottom-right timestamp.
+    return "right" if right_score < (left_score * 0.85) else "left"
+
+
+def compute_thumbnail_safe_text_rect(
+    width: int,
+    height: int,
+    side: str = "left",
+) -> Tuple[int, int, int, int]:
+    """Return (x0, y0, x1, y1) strictly disjoint from YouTube's bottom-right 20% timestamp reserve."""
+    w, h = int(width), int(height)
+    if str(side or "left").strip().lower() == "right":
+        return (
+            int(round(w * 0.30)),
+            int(round(h * 0.14)),
+            int(round(w * 0.95)),
+            int(round(h * 0.74)),
+        )
+    return (
+        int(round(w * 0.05)),
+        int(round(h * 0.24)),
+        int(round(w * 0.74)),
+        int(round(h * 0.84)),
+    )
+
+
+def _apply_directional_scrim(
+    base_rgba: Image.Image,
+    side: str = "left",
+    max_alpha: int = 215,
+) -> Image.Image:
+    """Apply a smooth directional gradient shadow behind the headline side for 160px readability."""
+    w, h = base_rgba.size
+    scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(scrim)
+    is_right = str(side or "left").strip().lower() == "right"
+    if not is_right:
+        x_end = int(round(w * 0.76))
+        span = max(1, x_end)
+        for x in range(0, x_end):
+            t = 1.0 - (x / float(span))
+            alpha = int(round(max_alpha * (t ** 1.15)))
+            dr.line([(x, 0), (x, h)], fill=(0, 0, 0, alpha))
+    else:
+        x_start = int(round(w * 0.24))
+        span = max(1, w - x_start)
+        for x in range(x_start, w):
+            t = (x - x_start) / float(span)
+            alpha = int(round(max_alpha * (t ** 1.15)))
+            dr.line([(x, 0), (x, h)], fill=(0, 0, 0, alpha))
+    return Image.alpha_composite(base_rgba, scrim)
 
 
 def _apply_bottom_scrim(base_rgba: Image.Image, start_ratio: float = 0.42, max_alpha: int = 195) -> Image.Image:
@@ -1067,6 +1163,74 @@ def _draw_styled_text_lines(
     return Image.alpha_composite(out, fg_layer)
 
 
+def _draw_aligned_text_in_rect(
+    canvas_rgba: Image.Image,
+    lines: Sequence[str],
+    rect: Tuple[int, int, int, int],
+    font: Union[ImageFont.FreeTypeFont, ImageFont.ImageFont],
+    *,
+    align: str = "left",
+    fill: Tuple[int, int, int, int] = (255, 246, 214, 255),
+    stroke_width: int = 8,
+    shadow_offset: Tuple[int, int] = (5, 7),
+    shadow_blur: int = 8,
+) -> Tuple[Image.Image, Tuple[int, int, int, int]]:
+    if not lines:
+        return canvas_rgba, rect
+    w, h = canvas_rgba.size
+    x0, y0, x1, y1 = rect
+    probe = ImageDraw.Draw(canvas_rgba)
+    line_metrics = [_measure_text(probe, ln, font, stroke_width) for ln in lines]
+    line_gap = max(10, int(round(max((mh for _, mh in line_metrics), default=48) * 0.20)))
+    total_h = sum(mh for _, mh in line_metrics) + line_gap * max(0, len(lines) - 1)
+    y_start = max(y0, min(y1 - total_h, y0 + (y1 - y0 - total_h) // 2))
+
+    def _x_for(lw: int) -> int:
+        if align == "right":
+            return max(x0, x1 - lw)
+        if align == "center":
+            return max(x0, min(x1 - lw, x0 + (x1 - x0 - lw) // 2))
+        return x0
+
+    shadow_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sdr = ImageDraw.Draw(shadow_layer)
+    y_cur = y_start
+    for ln, (lw, lh) in zip(lines, line_metrics):
+        xc = _x_for(lw)
+        sdr.text(
+            (xc + shadow_offset[0], y_cur + shadow_offset[1]),
+            ln,
+            font=font,
+            fill=(0, 0, 0, 230),
+            stroke_width=stroke_width,
+            stroke_fill=(0, 0, 0, 230),
+        )
+        y_cur += lh + line_gap
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=max(1, shadow_blur)))
+    out = Image.alpha_composite(canvas_rgba, shadow_layer)
+
+    fg_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    fdr = ImageDraw.Draw(fg_layer)
+    y_cur = y_start
+    bx0, by0, bx1, by1 = x1, y1, x0, y0
+    for ln, (lw, lh) in zip(lines, line_metrics):
+        xc = _x_for(lw)
+        fdr.text(
+            (xc, y_cur),
+            ln,
+            font=font,
+            fill=fill,
+            stroke_width=stroke_width,
+            stroke_fill=(0, 0, 0, 255),
+        )
+        bx0 = min(bx0, xc)
+        by0 = min(by0, y_cur)
+        bx1 = max(bx1, xc + lw)
+        by1 = max(by1, y_cur + lh)
+        y_cur += lh + line_gap
+    return Image.alpha_composite(out, fg_layer), (bx0, by0, bx1, by1)
+
+
 def _paste_logo(
     canvas_rgba: Image.Image,
     logo_path: Optional[Union[str, Path]],
@@ -1122,8 +1286,9 @@ def _fit_headline_font_and_lines(
     max_lines: int = 2,
     font_path: Optional[Union[str, Path]] = None,
     repo_root: Optional[Union[str, Path]] = None,
+    max_width_px: Optional[int] = None,
 ) -> Tuple[Union[ImageFont.FreeTypeFont, ImageFont.ImageFont], List[str], int]:
-    max_w = int(round(canvas_w * 0.86))
+    max_w = int(max_width_px) if max_width_px is not None else int(round(canvas_w * 0.86))
     size = base_size
     best_font = _load_font(size, font_path=font_path, repo_root=repo_root)
     best_lines = [headline] if headline else []
@@ -1150,8 +1315,9 @@ def render_thumbnail(
     size: Tuple[int, int] = DEFAULT_LANDSCAPE_SIZE,
     font_path: Optional[Union[str, Path]] = None,
     repo_root: Optional[Union[str, Path]] = None,
+    placement: Optional[str] = None,
 ) -> Path:
-    """Render a bold Thai thumbnail JPEG with black stroke, drop shadow, and optional channel logo."""
+    """Render a High-CTR Thai thumbnail (1-3 words, <=18 chars) on negative space, reserving bottom-right 20%."""
     w, h = int(size[0]), int(size[1])
     base_rgb: Optional[Image.Image] = None
     if bg_image_path is not None and Path(bg_image_path).is_file():
@@ -1163,36 +1329,71 @@ def render_thumbnail(
     if base_rgb is None:
         base_rgb = _make_gradient_bg((w, h))
 
-    canvas = _apply_bottom_scrim(base_rgb.convert("RGBA"), start_ratio=0.38, max_alpha=205)
-    canvas = _paste_logo(canvas, logo_path, position="top_right", max_w_ratio=0.16, max_h_ratio=0.16, margin=max(20, int(w * 0.025)))
+    side = placement if placement in ("left", "right") else detect_negative_space_side(base_rgb)
+    if w >= h:
+        canvas = _apply_directional_scrim(base_rgb.convert("RGBA"), side=side, max_alpha=215)
+        logo_pos = "top_right" if side == "left" else "top_left"
+    else:
+        canvas = _apply_bottom_scrim(base_rgb.convert("RGBA"), start_ratio=0.40, max_alpha=215)
+        logo_pos = "top_right"
 
-    short_headline = compact_thai_headline(headline, max_words=5)
+    canvas = _paste_logo(canvas, logo_path, position=logo_pos, max_w_ratio=0.14, max_h_ratio=0.14, margin=max(20, int(w * 0.025)))
+
+    short_headline = compact_thai_headline(headline, max_words=3, max_chars=18)
     if short_headline:
-        base_sz = int(round(h * (0.125 if w >= h else 0.068)))
-        min_sz = int(round(h * (0.060 if w >= h else 0.036)))
         probe = ImageDraw.Draw(canvas)
-        font, lines, stroke_w = _fit_headline_font_and_lines(
-            probe,
-            short_headline,
-            w,
-            base_size=max(32, base_sz),
-            min_size=max(20, min_sz),
-            stroke_ratio=0.095,
-            max_lines=2,
-            font_path=font_path,
-            repo_root=repo_root,
-        )
-        center_y = int(round(h * (0.76 if w >= h else 0.72)))
-        canvas = _draw_styled_text_lines(
-            canvas,
-            lines,
-            center_y=center_y,
-            font=font,
-            fill=(255, 246, 214, 255),
-            stroke_width=stroke_w,
-            shadow_offset=(max(3, stroke_w // 2), max(4, stroke_w)),
-            shadow_blur=max(4, stroke_w),
-        )
+        if w >= h:
+            rect = compute_thumbnail_safe_text_rect(w, h, side=side)
+            max_rect_w = max(80, rect[2] - rect[0])
+            base_sz = max(48, int(round(h * 0.165)))
+            min_sz = max(28, int(round(h * 0.085)))
+            font, lines, stroke_w = _fit_headline_font_and_lines(
+                probe,
+                short_headline,
+                w,
+                base_size=base_sz,
+                min_size=min_sz,
+                stroke_ratio=0.10,
+                max_lines=2,
+                font_path=font_path,
+                repo_root=repo_root,
+                max_width_px=max_rect_w,
+            )
+            canvas, _ = _draw_aligned_text_in_rect(
+                canvas,
+                lines,
+                rect,
+                font=font,
+                align=side,
+                fill=(255, 246, 214, 255),
+                stroke_width=stroke_w,
+                shadow_offset=(max(4, stroke_w // 2), max(5, stroke_w)),
+                shadow_blur=max(5, stroke_w),
+            )
+        else:
+            base_sz = max(36, int(round(h * 0.072)))
+            min_sz = max(24, int(round(h * 0.040)))
+            font, lines, stroke_w = _fit_headline_font_and_lines(
+                probe,
+                short_headline,
+                w,
+                base_size=base_sz,
+                min_size=min_sz,
+                stroke_ratio=0.10,
+                max_lines=2,
+                font_path=font_path,
+                repo_root=repo_root,
+            )
+            canvas = _draw_styled_text_lines(
+                canvas,
+                lines,
+                center_y=int(round(h * 0.72)),
+                font=font,
+                fill=(255, 246, 214, 255),
+                stroke_width=stroke_w,
+                shadow_offset=(max(3, stroke_w // 2), max(4, stroke_w)),
+                shadow_blur=max(4, stroke_w),
+            )
 
     p_out = Path(out_path)
     p_out.parent.mkdir(parents=True, exist_ok=True)
@@ -1217,14 +1418,15 @@ def create_episode_thumbnail(
     font_path: Optional[Union[str, Path]] = None,
     paid_api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Resolve background cover, composite Thai-only headline + logo, and save `<episode>_thumb.jpg`."""
+    """Resolve background cover (free-first), composite 1-3 word High-CTR Thai headline + logo, and save `<episode>_thumb.jpg`."""
     mode_code = normalize_mode_code(mode)
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     size = DEFAULT_PORTRAIT_SIZE if str(aspect_ratio).strip() == "9:16" else DEFAULT_LANDSCAPE_SIZE
     short_headline = compact_thai_headline(
         headline,
-        max_words=5,
+        max_words=3,
+        max_chars=18,
         mode=mode_code,
         fallback_text=fallback_headline,
     )
@@ -1251,6 +1453,16 @@ def create_episode_thumbnail(
             size=size,
             paid_api_key=paid_api_key,
         )
+    placement = "left"
+    if cover_path is not None and Path(cover_path).is_file() and size[0] >= size[1]:
+        try:
+            with Image.open(cover_path) as im_cov:
+                fitted = fit_cover_image(im_cov, size[0], size[1], head_safe_landscape=True, mode="RGB")
+                placement = detect_negative_space_side(fitted)
+        except Exception:
+            placement = "left"
+    text_rect = compute_thumbnail_safe_text_rect(size[0], size[1], side=placement)
+
     logo_path = find_channel_logo(mode_code, covers_dir=covers_dir)
     safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(episode or "episode")).strip("_") or "episode"
     thumb_path = out_dir / f"{safe_ep}_thumb.jpg"
@@ -1262,6 +1474,7 @@ def create_episode_thumbnail(
         logo_path=logo_path,
         size=size,
         font_path=font_path,
+        placement=placement,
     )
     return {
         "thumb_path": thumb_path,
@@ -1269,6 +1482,8 @@ def create_episode_thumbnail(
         "cover_source": cover_source,
         "logo_path": logo_path,
         "headline": short_headline,
+        "placement": placement,
+        "text_bbox": text_rect,
         "aspect_ratio": "9:16" if size == DEFAULT_PORTRAIT_SIZE else "16:9",
         "mode": mode_code,
     }

@@ -97,6 +97,7 @@ def main() -> None:
                 skip_branding=bool(meta.get("has_branding_intro")),
                 raw_scene_images=meta.get("scene_images") or None,
                 has_burned_subtitles=True,
+                clean_video_path=meta.get("clean_video_path") or None,
             )
         except Exception as _pd_ex:
             print(f"⚠️ [ProdSuite] ข้ามชั่วคราว (ไม่ทำให้ส่งคลิปเดิมพัง): {str(_pd_ex)[:140]}", flush=True)

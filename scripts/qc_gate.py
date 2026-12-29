@@ -13,12 +13,15 @@ Returns a `QCResult(passed: bool, issues: list[str], metrics: dict, telegram_sum
 from __future__ import annotations
 
 import argparse
+import base64
+import io
 import json
 import math
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -31,6 +34,12 @@ except Exception:  # pragma: no cover - optional when only running offline check
 DEFAULT_MAX_SILENCE_SEC = 3.0
 DEFAULT_SILENCE_NOISE_DB = -50.0
 DEFAULT_MAX_PEAK_DB = 0.0
+VISUAL_QC_MODEL = "gemini-2.5-flash"
+VISUAL_QC_MODELS: Tuple[str, ...] = (
+    "gemini-2.5-flash",
+    "gemini-3.8-flash",
+    "gemini-3.1-flash-lite",
+)
 
 _SRT_TS_LINE_RE = re.compile(
     r"^(\d{2,}):([0-5]\d):([0-5]\d)[,.](\d{3})\s*-->\s*"
@@ -335,6 +344,283 @@ def check_audio_peak(
     return parsed, []
 
 
+def _probe_duration_sec(video_path: Path, timeout: int = 15) -> float:
+    try:
+        r = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        raw = (r.stdout or "").strip()
+        if r.returncode == 0 and raw:
+            val = float(raw)
+            if math.isfinite(val) and val > 0:
+                return val
+    except Exception:
+        pass
+    return 0.0
+
+
+def _capture_video_frames_b64(
+    video_path: Path,
+    max_width: int,
+    tmp_dir: Path,
+    label: str,
+    *,
+    sample_count: int = 2,
+    timeout: int = 30,
+) -> List[Tuple[str, str]]:
+    if not video_path.is_file():
+        return []
+    try:
+        if video_path.stat().st_size <= 0:
+            return []
+    except OSError:
+        return []
+
+    dur = _probe_duration_sec(video_path, timeout=min(15, timeout))
+    if dur > 1.0 and sample_count >= 2:
+        timestamps = [round(dur * 0.30, 2), round(dur * 0.70, 2)]
+    elif dur > 0.2:
+        timestamps = [round(dur * 0.50, 2)]
+    else:
+        timestamps = [0.5]
+
+    captured: List[Tuple[str, str]] = []
+    for idx, ts in enumerate(timestamps, start=1):
+        out_jpg = tmp_dir / f"{label}_{idx}.jpg"
+        try:
+            r = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-v",
+                    "error",
+                    "-ss",
+                    f"{ts:.2f}",
+                    "-i",
+                    str(video_path),
+                    "-vframes",
+                    "1",
+                    "-vf",
+                    f"scale='min({int(max_width)},iw)':-2",
+                    "-q:v",
+                    "4",
+                    str(out_jpg),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            if r.returncode == 0 and out_jpg.is_file() and out_jpg.stat().st_size > 0:
+                b64 = base64.b64encode(out_jpg.read_bytes()).decode("ascii")
+                captured.append((f"{label}_frame_{idx}@{ts:.1f}s", b64))
+        except Exception:
+            continue
+    return captured
+
+
+def _thumbnail_to_b64(thumb_path: Path, max_dim: int = 640) -> Optional[str]:
+    if not thumb_path.is_file():
+        return None
+    try:
+        if thumb_path.stat().st_size <= 0:
+            return None
+        from PIL import Image
+
+        with Image.open(thumb_path) as im:
+            rgb = im.convert("RGB")
+            rgb.thumbnail((int(max_dim), int(max_dim)))
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=82, optimize=True)
+            return base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        try:
+            return base64.b64encode(thumb_path.read_bytes()).decode("ascii")
+        except Exception:
+            return None
+
+
+def _coerce_bool(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    return str(val or "").strip().lower() in ("true", "1", "yes")
+
+
+def run_visual_qc(
+    video_path: Optional[Union[str, Path]] = None,
+    short_path: Optional[Union[str, Path]] = None,
+    thumb_path: Optional[Union[str, Path]] = None,
+    *,
+    keys: Optional[Sequence[str]] = None,
+    model: str = VISUAL_QC_MODEL,
+    timeout: int = 45,
+) -> Dict[str, Any]:
+    """Inspect real rendered frames from .mp4, _SHORT.mp4, and _thumb.jpg via Gemini Vision (free keys only)."""
+    _scripts_dir = Path(__file__).resolve().parent
+    if str(_scripts_dir) not in sys.path:
+        sys.path.insert(0, str(_scripts_dir))
+    import gemini_client
+
+    pool = (
+        list(keys)
+        if keys is not None
+        else gemini_client.get_free_gemini_keys(shuffle=True, exclude_paid_env=True)
+    )
+    if not pool:
+        return {
+            "skipped": True,
+            "reason": "no_gemini_api_keys",
+            "passed": True,
+            "double_subtitles": False,
+            "wall_of_text": False,
+            "text_clipping_or_unreadable": False,
+            "issues": [],
+            "details": "",
+            "model": "",
+            "frames_checked": [],
+        }
+
+    visual_items: List[Tuple[str, str]] = []
+    with tempfile.TemporaryDirectory(prefix="visqc_") as td:
+        td_p = Path(td)
+        if video_path is not None and str(video_path).strip():
+            visual_items.extend(
+                _capture_video_frames_b64(Path(video_path), 960, td_p, "main_video", sample_count=2)
+            )
+        if short_path is not None and str(short_path).strip():
+            visual_items.extend(
+                _capture_video_frames_b64(Path(short_path), 540, td_p, "short_9x16", sample_count=2)
+            )
+        if thumb_path is not None and str(thumb_path).strip():
+            tb64 = _thumbnail_to_b64(Path(thumb_path), max_dim=640)
+            if tb64:
+                visual_items.append(("youtube_thumb", tb64))
+
+    if not visual_items:
+        return {
+            "skipped": True,
+            "reason": "no_visual_inputs",
+            "passed": True,
+            "double_subtitles": False,
+            "wall_of_text": False,
+            "text_clipping_or_unreadable": False,
+            "issues": [],
+            "details": "",
+            "model": "",
+            "frames_checked": [],
+        }
+
+    labels = [lbl for lbl, _ in visual_items]
+    prompt = (
+        "คุณคือผู้ตรวจสอบคุณภาพภาพและซับไตเติล (Visual QC) ของวิดีโอ YouTube / Shorts\n"
+        f"ภาพที่แนบตามลำดับ: {', '.join(labels)}\n"
+        "ตรวจหาความผิดปกติ 3 ข้อต่อไปนี้อย่างเคร่งครัด:\n"
+        "1. double_subtitles: มีซับไตเติลซ้อนกัน 2 ชั้น หรือมีตัวหนังสือซับเดิม+ซับใหม่ทับซ้อนกันหรือไม่\n"
+        "2. wall_of_text: มีซับไตเติลบนจอเกิน 2 บรรทัดพร้อมกัน (>2 บรรทัด) หรือเป็นกำแพงตัวหนังสือหรือไม่\n"
+        "3. text_clipping_or_unreadable: มีข้อความบนวิดีโอ/Shorts/ปก ถูกตัดขอบ ล้นจอ จมพื้นหลัง อ่านไม่ออก หรือโดนมุมขวาล่าง timestamp ทับหรือไม่\n\n"
+        "ตอบกลับเป็น JSON object เท่านั้น:\n"
+        "{\n"
+        '  "double_subtitles": false,\n'
+        '  "wall_of_text": false,\n'
+        '  "text_clipping_or_unreadable": false,\n'
+        '  "summary": "คำอธิบายสั้นๆ ภาษาไทย"\n'
+        "}"
+    )
+    parts: List[Dict[str, Any]] = [{"text": prompt}]
+    for lbl, b64 in visual_items:
+        parts.append({"text": f"[Image: {lbl}]"})
+        parts.append({"inlineData": {"mimeType": "image/jpeg", "data": b64}})
+
+    def _validate_vis_json(raw_t: str) -> Tuple[bool, Any, str]:
+        obj, ok = gemini_client.parse_json_lenient(raw_t, expect="dict")
+        if not ok or not isinstance(obj, dict):
+            return False, None, "bad_json"
+        req_keys = ("double_subtitles", "wall_of_text", "text_clipping_or_unreadable")
+        if not all(k in obj for k in req_keys):
+            return False, None, "missing_qc_keys"
+        return True, obj, ""
+
+    models_chain = tuple(dict.fromkeys([m for m in (model, *VISUAL_QC_MODELS) if m]))
+    try:
+        _, meta = gemini_client.generate_content_with_rotation(
+            parts=parts,
+            models=models_chain,
+            keys=pool,
+            temperature=0.1,
+            response_mime_type="application/json",
+            timeout=timeout,
+            quota_sleep_sec=0.0,
+            transient_sleep_sec=0.0,
+            validator=_validate_vis_json,
+        )
+    except Exception as ex:
+        return {
+            "skipped": True,
+            "reason": f"api_error:{type(ex).__name__}",
+            "passed": True,
+            "double_subtitles": False,
+            "wall_of_text": False,
+            "text_clipping_or_unreadable": False,
+            "issues": [],
+            "details": "",
+            "model": "",
+            "frames_checked": labels,
+        }
+
+    if not meta.get("ok") or not isinstance(meta.get("value"), dict):
+        return {
+            "skipped": True,
+            "reason": str(meta.get("error") or "api_failed"),
+            "passed": True,
+            "double_subtitles": False,
+            "wall_of_text": False,
+            "text_clipping_or_unreadable": False,
+            "issues": [],
+            "details": "",
+            "model": "",
+            "frames_checked": labels,
+        }
+
+    data = meta["value"]
+    dbl = _coerce_bool(data.get("double_subtitles"))
+    wall = _coerce_bool(data.get("wall_of_text"))
+    clip = _coerce_bool(data.get("text_clipping_or_unreadable"))
+    details = _clean_thai_punctuation(data.get("summary") or "")
+    vis_issues: List[str] = []
+    if dbl:
+        vis_issues.append("ตรวจพบซับซ้อนกัน 2 ชั้น (double_subtitles)")
+    if wall:
+        vis_issues.append("ตรวจพบซับเกิน 2 บรรทัดเป็นกำแพงตัวหนังสือ (wall_of_text)")
+    if clip:
+        vis_issues.append("ตรวจพบข้อความถูกตัดขอบหรืออ่านไม่ออก (text_clipping_or_unreadable)")
+
+    return {
+        "skipped": False,
+        "reason": "",
+        "passed": len(vis_issues) == 0,
+        "double_subtitles": dbl,
+        "wall_of_text": wall,
+        "text_clipping_or_unreadable": clip,
+        "issues": vis_issues,
+        "details": details,
+        "model": str(meta.get("model") or model),
+        "frames_checked": labels,
+    }
+
+
 def format_telegram_summary(
     result: QCResult,
     *,
@@ -350,6 +636,7 @@ def format_telegram_summary(
     max_sil = metrics.get("max_silence_sec")
     cue_cnt = metrics.get("srt_cue_count")
     max_vol = metrics.get("max_volume_db")
+    vis_qc = metrics.get("visual_qc")
 
     dur_txt = f"{dur:.1f}s" if isinstance(dur, (int, float)) else "-"
     sil_txt = f"{max_sil:.2f}s" if isinstance(max_sil, (int, float)) else "-"
@@ -366,8 +653,10 @@ def format_telegram_summary(
             f"- ช่วงเงียบสูงสุด: {sil_txt} (เกณฑ์ <= {max_silence_sec:.1f}s)",
             f"- ซับไตเติล SRT: {srt_txt}",
             f"- Audio peak: {vol_txt} (เกณฑ์ <= {max_peak_db:.1f} dB)",
-            "พร้อมส่งออกและอัปโหลด",
         ]
+        if isinstance(vis_qc, dict) and not vis_qc.get("skipped"):
+            lines.append(f"- Vision QC: PASS ({vis_qc.get('model') or VISUAL_QC_MODEL})")
+        lines.append("พร้อมส่งออกและอัปโหลด")
     else:
         lines = [
             f"❌ QC FAILED | {label}",
@@ -386,14 +675,18 @@ def run_qc_gate(
     video_path: Union[str, Path],
     srt_path: Optional[Union[str, Path]] = None,
     *,
+    short_path: Optional[Union[str, Path]] = None,
+    thumb_path: Optional[Union[str, Path]] = None,
     episode: str = "",
     max_silence_sec: float = DEFAULT_MAX_SILENCE_SEC,
     silence_noise_db: float = DEFAULT_SILENCE_NOISE_DB,
     max_peak_db: float = DEFAULT_MAX_PEAK_DB,
     require_srt: bool = True,
+    enable_visual_qc: bool = True,
+    notify_on_fail: bool = True,
     timeout: int = 120,
 ) -> QCResult:
-    """Run all 4 pre-delivery QC checks and return a populated `QCResult`."""
+    """Run all pre-delivery QC checks (duration, silence, SRT, peak, and Gemini Vision QC)."""
     vp = Path(video_path)
     issues: List[str] = []
     metrics: Dict[str, Any] = {}
@@ -448,6 +741,19 @@ def run_qc_gate(
         metrics["max_volume_db"] = None
         metrics["mean_volume_db"] = None
 
+    # 5) Gemini Vision QC (free keys only; graceful skip when GEMINI_API_KEYS is unset)
+    vis_res: Dict[str, Any] = {"skipped": True, "reason": "disabled", "passed": True, "issues": []}
+    if enable_visual_qc:
+        vis_res = run_visual_qc(
+            vp if can_scan_video else None,
+            short_path=short_path,
+            thumb_path=thumb_path,
+        )
+    metrics["visual_qc"] = vis_res
+    vis_failed = (not vis_res.get("skipped")) and (not vis_res.get("passed"))
+    if vis_failed:
+        issues.extend(list(vis_res.get("issues") or []))
+
     result = QCResult(
         passed=(len(issues) == 0),
         issues=issues,
@@ -460,6 +766,8 @@ def run_qc_gate(
         max_silence_sec=max_silence_sec,
         max_peak_db=max_peak_db,
     )
+    if vis_failed and notify_on_fail:
+        send_qc_telegram_alert(result)
     return result
 
 
@@ -493,10 +801,12 @@ def send_qc_telegram_alert(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run automated pre-delivery QC gate checks on video and SRT files."
+        description="Run automated pre-delivery QC gate checks on video, SRT, Short, and thumbnail files."
     )
     parser.add_argument("--video", required=True, help="Video file path to validate.")
     parser.add_argument("--srt", default="", help="SRT subtitle file path to validate.")
+    parser.add_argument("--short", default="", help="Optional 9:16 _SHORT.mp4 file for Vision QC.")
+    parser.add_argument("--thumb", default="", help="Optional _thumb.jpg file for Vision QC.")
     parser.add_argument("--episode", default="", help="Optional episode label for Telegram summary.")
     parser.add_argument("--max-silence", type=float, default=DEFAULT_MAX_SILENCE_SEC, help="Max allowed silence (seconds).")
     parser.add_argument("--silence-noise", type=float, default=DEFAULT_SILENCE_NOISE_DB, help="Silence threshold (dB).")
@@ -509,6 +819,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     result = run_qc_gate(
         args.video,
         srt_path=args.srt or None,
+        short_path=args.short or None,
+        thumb_path=args.thumb or None,
         episode=args.episode,
         max_silence_sec=args.max_silence,
         silence_noise_db=args.silence_noise,

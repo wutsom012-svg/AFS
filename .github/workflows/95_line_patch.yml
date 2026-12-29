@@ -36,6 +36,11 @@ on:
         type: string
         required: true
         default: ''
+      use_paid_image:
+        description: 'ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,6 +54,8 @@ jobs:
   patch-lines:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
     steps:
       - name: Validate Line Patch Inputs (Fail-Fast)
         env:
@@ -104,6 +111,7 @@ jobs:
 
       - name: Patch Lines, Re-mux (-14 LUFS), Run QC & Deliver
         env:
+          USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}

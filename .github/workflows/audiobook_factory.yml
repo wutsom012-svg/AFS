@@ -85,6 +85,11 @@ on:
         type: string
         required: false
         default: ''
+      use_paid_image:
+        description: 'ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -99,6 +104,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
       PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
     steps:

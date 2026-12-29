@@ -46,6 +46,11 @@ on:
         type: string
         required: false
         default: '50'
+      use_paid_image:
+        description: 'ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -71,6 +76,7 @@ jobs:
       SECONDS_PER_IMAGE: ${{ inputs.seconds_per_image || '15' }}
       MAX_IMAGES_CAP: ${{ inputs.max_images_cap || '50' }}
       FPS: "24"
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}

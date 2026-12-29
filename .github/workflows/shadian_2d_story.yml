@@ -26,6 +26,11 @@ on:
         options:
           - '🎭 ใช้ตัวละครที่มีในคลัง (แนะนำ)'
           - '📝 คิดบทก่อน เช็กตัวละครขาด'
+      use_paid_image:
+        description: 'ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -51,6 +56,7 @@ jobs:
       USE_GITHUB_CHARACTERS: 'true'
       CASTING_MODE_RAW: ${{ inputs.casting_mode || 'USE_EXISTING_ONLY' }}
       ENABLE_PRODUCTION_SUITE: 'true'
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}

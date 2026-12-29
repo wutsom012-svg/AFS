@@ -109,6 +109,13 @@ FALLBACK_VISUAL_PROMPTS = [
     "gentle mist rolling across a peaceful sacred lotus lake framed by ancient gnarled Bodhi branches at twilight",
 ]
 
+TRIPITAKA_STYLE_PREFIX = (
+    "cinematic ultra-detailed atmospheric realism, deep teal and emerald twilight sky, "
+    "warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, "
+    "dramatic depth of field, rich realistic textures, 8k film still, "
+    "NO wax crayon, NO oil pastel, NO flat illustration, NO text, NO watermark"
+)
+
 _TTS_COOLDOWN_LOCK = threading.Lock()
 _TTS_FAIL_STREAK = 0
 _TTS_PAUSE_UNTIL = 0.0
@@ -838,17 +845,17 @@ def _plan_visual_prompts_zero_llm(n_images: int, is_landscape: bool) -> List[str
     import shared_media_core as smc
 
     n_images = max(2, int(n_images))
-    frame_tag = "wide 16:9 horizontal storybook illustration with generous headroom" if is_landscape else "vertical 9:16 portrait storybook illustration"
-    style_prefix = "flat hand-drawn pastel wax crayon and colored pencil picture-book illustration on textured cream cotton sketchbook paper"
+    frame_tag = "wide 16:9 cinematic composition with generous headroom" if is_landscape else "vertical 9:16 cinematic portrait composition"
+    style_prefix = TRIPITAKA_STYLE_PREFIX
     style_suffix = (
-        f"gentle smudged waxy pastel strokes and chalky grainy matte texture, authentic ancient Indian forest and Thai teakwood sandstone Buddhist monastery atmosphere, "
-        f"warm honey-amber clay oil lamp glow contrasting soft muted dusty-indigo twilight shadows, gentle floating warm golden dust motes, "
-        f"peaceful contemplative healing mood, delicate hand-colored charm, {frame_tag}, no text, no watermark, no letters"
+        f"authentic ancient Indian forest and Thai teakwood sandstone Buddhist monastery atmosphere, "
+        f"deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, "
+        f"soft glowing golden lotus and floating fireflies, peaceful contemplative mood, {frame_tag}, no text, no watermark, no letters"
     )
     chosen = list(FALLBACK_VISUAL_PROMPTS)
     random.shuffle(chosen)
     return [
-        smc.compose_flux_prompt(chosen[i % len(chosen)], style_prefix=style_prefix, tail_parts=[style_suffix], max_len=910, strip_photo_terms=True)
+        smc.compose_flux_prompt(chosen[i % len(chosen)], style_prefix=style_prefix, tail_parts=[style_suffix], max_len=910, strip_photo_terms=False)
         for i in range(n_images)
     ]
 
@@ -1356,6 +1363,7 @@ def _render_long_video_ffmpeg(
     work_dir: Path,
     seg_wavs: Optional[List[Path]] = None,
     branding: Optional[Dict[str, Optional[Path]]] = None,
+    clean_mp4: Optional[Path] = None,
 ) -> Path:
     width, height = _parse_resolution(cfg)
     fps = int(cfg.get("fps") or 15)
@@ -1437,6 +1445,8 @@ def _render_long_video_ffmpeg(
     motions = ("zoom_in", "pan_left", "zoom_out", "pan_right")
     prep_cache: Dict[Path, Path] = {}
     seg_mp4s: List[Path] = []
+    clean_seg_mp4s: List[Path] = []
+    emit_clean = (clean_mp4 is not None) and bool(sub_pngs)
     shown_imgs = set()
     cum_t = 0.0
     rendered_frames = 0
@@ -1483,7 +1493,13 @@ def _render_long_video_ffmpeg(
             fc_parts.append(f"[{last_lbl}][{next_in_idx}:v]overlay=W-w-{pad_x}:{pad_y}:format=auto[vlogo]")
             last_lbl = "vlogo"
             next_in_idx += 1
-        if sub_pngs and s_cues:
+
+        seg_mp4 = work_dir / f"_seg_{r_idx:03d}.mp4"
+        has_seg_subs = bool(sub_pngs and s_cues)
+        if emit_clean and has_seg_subs:
+            fc_parts.append(f"[{last_lbl}]split=2[vclean_in][vsub_in]")
+            fc_parts.append(f"[vclean_in]format=yuv420p,setsar=1,setdar={dar}[vclean]")
+            last_lbl = "vsub_in"
             for ci, (st_r, en_r, g_i) in enumerate(s_cues):
                 adj_st = max(0.0, min(exact_dur, st_r - frame_err))
                 adj_en = max(adj_st + 0.04, min(exact_dur, en_r - frame_err))
@@ -1492,23 +1508,52 @@ def _render_long_video_ffmpeg(
                 nxt_lbl = f"vs{ci}"
                 fc_parts.append(f"[{last_lbl}][{in_idx}:v]overlay=0:{sub_y}:enable='between(t,{adj_st:.3f},{adj_en:.3f})'[{nxt_lbl}]")
                 last_lbl = nxt_lbl
-        fc_parts.append(f"[{last_lbl}]format=yuv420p,setsar=1,setdar={dar}[vout]")
+            fc_parts.append(f"[{last_lbl}]format=yuv420p,setsar=1,setdar={dar}[vout]")
+            clean_seg_mp4 = work_dir / f"_clean_seg_{r_idx:03d}.mp4"
+            cmd = [
+                "ffmpeg", "-y", "-v", "error",
+                *inputs,
+                "-filter_complex", ";".join(fc_parts),
+                "-map", "[vout]",
+                "-frames:v", str(n_fr),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+                "-pix_fmt", "yuv420p", "-r", str(fps), "-an",
+                str(seg_mp4),
+                "-map", "[vclean]",
+                "-frames:v", str(n_fr),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+                "-pix_fmt", "yuv420p", "-r", str(fps), "-an",
+                str(clean_seg_mp4),
+            ]
+        else:
+            if has_seg_subs:
+                for ci, (st_r, en_r, g_i) in enumerate(s_cues):
+                    adj_st = max(0.0, min(exact_dur, st_r - frame_err))
+                    adj_en = max(adj_st + 0.04, min(exact_dur, en_r - frame_err))
+                    inputs.extend(["-i", str(sub_pngs[g_i])])
+                    in_idx = next_in_idx + ci
+                    nxt_lbl = f"vs{ci}"
+                    fc_parts.append(f"[{last_lbl}][{in_idx}:v]overlay=0:{sub_y}:enable='between(t,{adj_st:.3f},{adj_en:.3f})'[{nxt_lbl}]")
+                    last_lbl = nxt_lbl
+            fc_parts.append(f"[{last_lbl}]format=yuv420p,setsar=1,setdar={dar}[vout]")
+            clean_seg_mp4 = seg_mp4
+            cmd = [
+                "ffmpeg", "-y", "-v", "error",
+                *inputs,
+                "-filter_complex", ";".join(fc_parts),
+                "-map", "[vout]",
+                "-frames:v", str(n_fr),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+                "-pix_fmt", "yuv420p", "-r", str(fps), "-an",
+                str(seg_mp4),
+            ]
 
-        seg_mp4 = work_dir / f"_seg_{r_idx:03d}.mp4"
-        cmd = [
-            "ffmpeg", "-y", "-v", "error",
-            *inputs,
-            "-filter_complex", ";".join(fc_parts),
-            "-map", "[vout]",
-            "-frames:v", str(n_fr),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
-            "-pix_fmt", "yuv420p", "-r", str(fps), "-an",
-            str(seg_mp4),
-        ]
         subprocess.run(cmd, check=True)
         if not seg_mp4.exists() or seg_mp4.stat().st_size < 1000:
             raise RuntimeError(f"เรนเดอร์ท่อน {r_idx + 1} ไม่สำเร็จ: {seg_mp4}")
         seg_mp4s.append(seg_mp4)
+        if emit_clean:
+            clean_seg_mp4s.append(clean_seg_mp4)
         rendered_frames = target_end_fr
         cum_t = target_end_t
         if (r_idx + 1) % 5 == 0 or r_idx == len(render_items) - 1:
@@ -1532,6 +1577,34 @@ def _render_long_video_ffmpeg(
         ],
         check=True,
     )
+
+    if emit_clean and clean_mp4 is not None and clean_seg_mp4s:
+        clean_list_txt = work_dir / "_concat_clean_segs.txt"
+        clean_list_txt.write_text("\n".join(f"file '{p.resolve()}'" for p in clean_seg_mp4s), encoding="utf-8")
+        clean_raw_mp4 = work_dir / "clean_raw.mp4"
+        try:
+            clean_mp4.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(clean_list_txt), "-c", "copy", str(clean_raw_mp4)],
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-v", "error",
+                    "-i", str(clean_raw_mp4), "-i", str(master_wav),
+                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+                    "-shortest", "-movflags", "+faststart",
+                    str(clean_mp4),
+                ],
+                check=True,
+            )
+        finally:
+            clean_raw_mp4.unlink(missing_ok=True)
+            for csp in clean_seg_mp4s:
+                if csp not in seg_mp4s:
+                    csp.unlink(missing_ok=True)
+
     for sp in seg_mp4s:
         sp.unlink(missing_ok=True)
     raw_mp4.unlink(missing_ok=True)
@@ -2006,8 +2079,9 @@ def _build_grounded_sutta_storytelling(
 # -------------------- Long-Form History & English Dialogue A/B Channels --------------------
 
 HISTORY_STYLE_PREFIX = (
-    "cinematic historical documentary illustration, dramatic chiaroscuro lighting, "
-    "rich realistic textures, no oil pastel, no wax crayon"
+    "cinematic historical documentary realism, 35mm film photography aesthetic, "
+    "dramatic chiaroscuro lighting, authentic ancient period architecture and textures, "
+    "atmospheric depth, NO oil pastel, NO wax crayon, NO cartoon, NO text, NO watermark"
 )
 
 ENGLISH_AMBIENT_STYLE_PREFIX = (
@@ -3031,6 +3105,8 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         _fb_frame = (
             ("wide 16:9 panoramic landscape composition with balanced horizon" if is_land else "vertical 9:16 portrait landscape illustration with balanced margins")
             if (_is_luktham_nature or is_en_ab_mode) else
+            ("wide 16:9 cinematic composition with generous headroom" if is_land else "vertical 9:16 cinematic portrait composition")
+            if (is_history_mode or cfg["source_mode"] != "BOOK_FILE") else
             ("wide 16:9 horizontal storybook illustration with generous headroom" if is_land else "vertical 9:16 portrait storybook illustration")
         )
         if _is_luktham_nature:
@@ -3056,9 +3132,8 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
             )
         else:
             safe_fallback_p = (
-                f"flat hand-drawn warm wax crayon and soft oil pastel picture-book illustration on visible textured cream cotton sketchbook paper, "
-                f"gentle smudged chalky pastel strokes and matte grainy edges, tranquil ancient Indian forest clearing with sacred Bodhi tree, "
-                f"glowing honey-amber earthen oil lamp, soft muted dusty-indigo twilight sky, {_fb_frame}, no text, no watermark, no letters"
+                f"{TRIPITAKA_STYLE_PREFIX}, tranquil ancient Indian forest clearing with sacred Bodhi tree, "
+                f"glowing golden amber temple lantern, deep teal and emerald twilight sky, {_fb_frame}, no text, no watermark, no letters"
             )
         ok_map: Dict[int, Path] = {}
 
@@ -3197,20 +3272,18 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                     _qc_style = f"{_qc_frame}, {LUKTHAM_NATURE_HARD_EXCLUSION}"
                     _qc_fb = safe_fallback_p
                 elif is_history_mode:
-                    _qc_frame = "wide 16:9 panoramic historical composition with generous headroom" if is_land else "vertical 9:16 portrait historical illustration"
-                    _qc_style = f"cinematic historical documentary illustration, dramatic chiaroscuro lighting, rich realistic textures, authentic period architecture and lighting, {_qc_frame}, no text, no watermark, no letters"
+                    _qc_frame = "wide 16:9 panoramic historical composition with generous headroom" if is_land else "vertical 9:16 portrait historical composition"
+                    _qc_style = f"cinematic historical documentary realism, 35mm film photography aesthetic, dramatic chiaroscuro lighting, authentic ancient period architecture and textures, atmospheric depth, {_qc_frame}, no text, no watermark, no letters"
                     _qc_fb = safe_fallback_p
                 else:
-                    _qc_frame = "wide 16:9 horizontal storybook illustration with generous headroom" if is_land else "vertical 9:16 portrait storybook illustration"
-                    _qc_style = (
-                        f"chalky matte pastel crayon strokes, textured cream cotton paper grain, cozy earthy pastel tones, gentle warm lighting, {_qc_frame}, no text, no watermark, no letters"
-                        if _qc_is_book else
-                        f"chalky matte pastel crayon strokes, textured cream cotton paper grain, ancient Indian forest monastery and Bodhi tree, warm amber oil lamp and dusty-indigo twilight, {_qc_frame}, no text, no watermark, no letters"
-                    )
-                    _qc_fb = (
-                        f"flat hand-drawn soft muted warm wax crayon storybook illustration of a peaceful sunlit wildflower meadow on cream paper, {_qc_frame}, no text, no watermark, no letters"
-                        if _qc_is_book else safe_fallback_p
-                    )
+                    if _qc_is_book:
+                        _qc_frame = "wide 16:9 horizontal storybook illustration with generous headroom" if is_land else "vertical 9:16 portrait storybook illustration"
+                        _qc_style = f"chalky matte pastel crayon strokes, textured cream cotton paper grain, cozy earthy pastel tones, gentle warm lighting, {_qc_frame}, no text, no watermark, no letters"
+                        _qc_fb = f"flat hand-drawn soft muted warm wax crayon storybook illustration of a peaceful sunlit wildflower meadow on cream paper, {_qc_frame}, no text, no watermark, no letters"
+                    else:
+                        _qc_frame = "wide 16:9 cinematic composition with generous headroom" if is_land else "vertical 9:16 cinematic portrait composition"
+                        _qc_style = f"deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures, {_qc_frame}, no text, no watermark, no letters"
+                        _qc_fb = safe_fallback_p
                 _qc_vis = _qc_ag.qc_and_repair_shots_vision(
                     shot_jpgs, _qc_buckets, _qc_style, _qc_fb,
                     is_book=_qc_is_book,
@@ -3283,6 +3356,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         height=height,
     )
     final_mp4 = REPO_ROOT / f"tripitaka_{ep_code.lower()}.mp4"
+    clean_mp4 = (HF_PROJECT_DIR / f"clean_{ep_code.lower()}.mp4") if (is_land and cfg.get("subtitles_enabled", True)) else None
     _render_long_video_ffmpeg(
         segments,
         seg_durs,
@@ -3294,6 +3368,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         HF_PROJECT_DIR,
         seg_wavs=seg_wavs,
         branding=branding_assets,
+        clean_mp4=clean_mp4,
     )
     mb = final_mp4.stat().st_size / (1024 * 1024)
     print(
@@ -3406,6 +3481,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         "height": height,
         "audio_wav": str(master_audio_wav.resolve()),
         "final_mp4": str(final_mp4.resolve()),
+        "clean_video_path": str(clean_mp4.resolve()) if (clean_mp4 is not None and clean_mp4.is_file()) else "",
         "scene_images": [str(Path(p).resolve()) for p in shot_jpgs if Path(p).is_file()],
         "srt_path": _srt_path_str,
         "bgm_path": _bgm_path_str,
@@ -3796,7 +3872,7 @@ def _plan_visual_prompts_zero_llm(n_images: int, is_landscape: bool, is_luktham_
         import shared_media_core as smc
 
         n_images = max(2, int(n_images))
-        frame_tag = "wide 16:9 panoramic historical composition with generous headroom" if is_landscape else "vertical 9:16 portrait historical illustration"
+        frame_tag = "wide 16:9 panoramic historical cinematic composition with generous headroom" if is_landscape else "vertical 9:16 portrait historical cinematic composition"
         chosen = list(HISTORY_FALLBACK_VISUAL_PROMPTS)
         random.shuffle(chosen)
         return [
@@ -3805,7 +3881,7 @@ def _plan_visual_prompts_zero_llm(n_images: int, is_landscape: bool, is_luktham_
                 style_prefix=HISTORY_STYLE_PREFIX,
                 tail_parts=[frame_tag, "no text, no watermark, no letters"],
                 max_len=910,
-                strip_photo_terms=True,
+                strip_photo_terms=False,
             )
             for i in range(n_images)
         ]
@@ -4013,14 +4089,14 @@ def _v126_plan_scene_matched_prompts(
     is_en_ambient = vp_up == "ENGLISH_DIALOGUE" and not is_luktham_nature
     if is_history:
         frame_tag = (
-            "wide 16:9 panoramic historical composition with generous headroom"
+            "wide 16:9 panoramic historical cinematic composition with generous headroom"
             if is_landscape else
-            "vertical 9:16 portrait historical illustration with balanced margins"
+            "vertical 9:16 portrait historical cinematic composition with balanced margins"
         )
         style_prefix = HISTORY_STYLE_PREFIX
-        style_suffix = f"authentic period architecture and historical atmosphere, {frame_tag}, no text, no watermark, no letters"
+        style_suffix = f"authentic ancient period architecture and historical atmosphere, {frame_tag}, no text, no watermark, no letters"
         fallback_pool = list(HISTORY_FALLBACK_VISUAL_PROMPTS)
-        theme_hint = "cinematic historical documentary illustration with dramatic chiaroscuro lighting and rich realistic textures (world and Thai history: ancient cities, harbors, palaces, battlefields, trade routes, period architecture)"
+        theme_hint = "cinematic historical documentary realism with 35mm film photography aesthetic, dramatic chiaroscuro lighting, authentic ancient period architecture and textures, and atmospheric depth (world and Thai history: ancient cities, harbors, palaces, battlefields, trade routes, period architecture)"
     elif is_en_ambient:
         frame_tag = (
             "wide 16:9 panoramic landscape composition with balanced horizon"
@@ -4049,12 +4125,12 @@ def _v126_plan_scene_matched_prompts(
             "rain on leaves, warm sunset clouds, serene empty wooden bench under a tree — strictly ZERO humans and ZERO animals)"
         )
     else:
-        frame_tag = (
-            "wide 16:9 panoramic storybook composition with generous empty headroom above subjects in the middle horizontal band"
-            if is_landscape else
-            "vertical 9:16 portrait storybook illustration with balanced margins"
-        )
         if is_book:
+            frame_tag = (
+                "wide 16:9 panoramic storybook composition with generous empty headroom above subjects in the middle horizontal band"
+                if is_landscape else
+                "vertical 9:16 portrait storybook illustration with balanced margins"
+            )
             style_prefix = "flat hand-drawn pastel wax crayon and colored pencil picture-book illustration on textured cream cotton sketchbook paper"
             style_suffix = (
                 f"chalky grainy matte crayon strokes, cozy muted earthy honey-amber peach and sage-green palette, "
@@ -4064,14 +4140,20 @@ def _v126_plan_scene_matched_prompts(
             fallback_pool = list(COZY_BOOK_VISUAL_PROMPTS)
             theme_hint = "flat hand-drawn muted wax-crayon and oil-pastel picture-book illustration for a Thai mother-and-child reflection audiobook (planting a small tree, sunlit wildflowers, cozy modest daily life, calm nature)"
         else:
-            style_prefix = "flat hand-drawn warm wax crayon and soft oil pastel picture-book illustration on textured cream cotton sketchbook paper"
+            frame_tag = (
+                "wide 16:9 panoramic cinematic composition with generous empty headroom above subjects in the middle horizontal band"
+                if is_landscape else
+                "vertical 9:16 cinematic portrait composition with balanced margins"
+            )
+            style_prefix = TRIPITAKA_STYLE_PREFIX
             style_suffix = (
-                f"chalky grainy matte crayon strokes, serene ancient Indian forest monastery and Bodhi tree atmosphere, "
-                f"warm honey-amber clay oil lamp glow contrasting soft muted dusty-indigo twilight shadows, peaceful contemplative healing mood, "
+                f"serene ancient Indian forest monastery and Bodhi tree atmosphere, "
+                f"deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, "
+                f"soft glowing golden lotus and floating fireflies, dramatic depth of field, rich realistic textures, "
                 f"modest full-coverage saffron-ochre traditional robes when distant figures appear, {frame_tag}, no text, no watermark, no letters"
             )
             fallback_pool = list(FALLBACK_VISUAL_PROMPTS)
-            theme_hint = "serene ancient Buddhist Tripitaka illustrated storybook (ancient Indian forest, Bodhi tree, lotus pond, sandstone stupa, glowing clay oil lamps, peaceful nature, rendered in flat warm wax crayon and oil pastel art)"
+            theme_hint = "Cinematic Atmospheric Sacred Realism Buddhist Tripitaka documentary film stills (ancient Indian forest monastery, Bodhi tree, glowing golden lotus pond, sandstone stupa, warm golden amber temple lanterns, deep teal and emerald twilight sky, volumetric god rays, floating fireflies)"
 
     buckets = _v126_build_time_window_buckets(segments, seg_durs, n_images, max_excerpt=260)
     keys = list(pure_engine._get_gemini_keys() or [])
@@ -4094,14 +4176,14 @@ def _v126_plan_scene_matched_prompts(
             )
             if is_history:
                 prompt = (
-                    f"You are a historical documentary illustrator creating {need} English cinematic historical documentary illustration prompts for Cloudflare FLUX (scene {st + 1}-{en} of {n_images}).\n"
+                    f"You are a historical documentary cinematographer creating {need} English cinematic historical documentary realism prompts for Cloudflare FLUX (scene {st + 1}-{en} of {n_images}).\n"
                     f"Theme: {theme_hint}\n"
                     f"Read each numbered Thai narration excerpt and create 1 distinct, concrete historical scene prompt per number.\n"
                     f"Rules:\n"
-                    f"1. Every scene is a cinematic historical documentary illustration with dramatic chiaroscuro lighting and rich realistic textures.\n"
+                    f"1. Every scene must use cinematic historical documentary realism with a 35mm film photography aesthetic, dramatic chiaroscuro lighting, authentic ancient period architecture and textures, and atmospheric depth.\n"
                     f"2. Match the era, place, architecture, and landscape in the excerpt (world or Thai history); period attire is allowed.\n"
                     f"3. Use wide scenic or medium-wide framing with generous headroom above any figure; no tight close-ups of faces or hands.\n"
-                    f"4. Write ONLY positive visual descriptions; never camera/photo terms and never negative phrases.\n"
+                    f"4. Cinematic, realism, and 35mm film photography terms are encouraged; NO oil pastel, NO wax crayon, NO cartoon.\n"
                     f'Return ONLY a JSON array of exactly {need} concise English strings (25-45 words each): ["prompt 1", "prompt 2", ...]\n\n'
                     f"Narration excerpts:\n{scene_lines}"
                 )
@@ -4130,7 +4212,7 @@ def _v126_plan_scene_matched_prompts(
                     f'Return ONLY a JSON array of exactly {need} concise English nature scene strings (25-45 words each): ["prompt 1", "prompt 2", ...]\n\n'
                     f"Narration excerpts (for mood/metaphor only — zero humans/animals in output):\n{scene_lines}"
                 )
-            else:
+            elif is_book:
                 prompt = (
                     f"You are a warm healing picture-book illustrator creating {need} English wax crayon and oil pastel illustration prompts for Cloudflare FLUX (scene {st + 1}-{en} of {n_images}).\n"
                     f"Theme: {theme_hint}\n"
@@ -4139,8 +4221,22 @@ def _v126_plan_scene_matched_prompts(
                     f"1. Match the exact metaphor/mood/object mentioned in each excerpt (e.g. planting a tree, quiet desk, lotus, forest, rain, cozy home).\n"
                     f"2. Describe every scene purely as a flat, cozy, hand-drawn wax crayon and soft oil pastel picture-book illustration on textured cream paper with chalky matte strokes and muted pastel colors.\n"
                     f"3. FRAMING FOR 16:9 SAFE CROP: Because FLUX outputs 1:1 before cropping to landscape, ALWAYS use wide scenic framing or medium-wide views with generous empty sky/ceiling headroom above any figure, placing people/key objects cleanly in the middle horizontal band (never tight close-ups of faces or hands).\n"
-                    f"4. MODESTY & CLEAN ANATOMY: When people appear, keep them small or medium-distant in modest full-sleeve cotton clothes (or traditional saffron robes for Tripitaka), with arms resting naturally at their sides and empty hands (do NOT put random objects in characters' hands unless directly required by the narration).\n"
+                    f"4. MODESTY & CLEAN ANATOMY: When people appear, keep them small or medium-distant in modest full-sleeve cotton clothes, with arms resting naturally at their sides and empty hands (do NOT put random objects in characters' hands unless directly required by the narration).\n"
                     f"5. POSITIVE-ONLY PROMPTING: Write ONLY positive visual descriptions inside each output string. NEVER put negative phrases like 'NO photo', 'NO bare skin', 'NO close-up hands', or camera terms ('35mm', 'bokeh', 'DSLR') inside the output prompts because FLUX has no negative prompt channel.\n"
+                    f'Return ONLY a JSON array of exactly {need} concise English strings (25-45 words each): ["prompt 1", "prompt 2", ...]\n\n'
+                    f"Narration excerpts:\n{scene_lines}"
+                )
+            else:
+                prompt = (
+                    f"You are a documentary cinematographer creating {need} English Cinematic Atmospheric Sacred Realism prompts for Buddhist Tripitaka scenes on Cloudflare FLUX (scene {st + 1}-{en} of {n_images}).\n"
+                    f"Theme: {theme_hint}\n"
+                    f"Read each numbered Thai narration excerpt below and create 1 distinct, concrete English cinematic film still prompt per number.\n"
+                    f"Rules:\n"
+                    f"1. Match the exact setting, metaphor, mood, or object mentioned in each excerpt (ancient Indian forest monastery, Bodhi tree, lotus pond, sandstone stupa, temple courtyard, river at twilight).\n"
+                    f"2. Describe every scene in Cinematic Atmospheric Sacred Realism: deep teal and emerald twilight sky, warm golden amber temple lantern glow, volumetric god rays, soft glowing golden lotus and floating fireflies, dramatic depth of field, and rich realistic textures.\n"
+                    f"3. FRAMING FOR 16:9 SAFE CROP: Always use wide scenic framing or medium-wide cinematic views with generous headroom above any figure, placing key subjects cleanly in the middle horizontal band.\n"
+                    f"4. MODESTY & AUTHENTICITY: When people or monks appear, keep them small or medium-distant in modest full-coverage saffron-ochre traditional robes with serene relaxed posture.\n"
+                    f"5. Cinematic, realism, and photography lighting terms are encouraged; NO wax crayon, NO oil pastel, NO flat illustration.\n"
                     f'Return ONLY a JSON array of exactly {need} concise English strings (25-45 words each): ["prompt 1", "prompt 2", ...]\n\n'
                     f"Narration excerpts:\n{scene_lines}"
                 )
@@ -4189,13 +4285,14 @@ def _v126_plan_scene_matched_prompts(
             chosen_slots[i] = fallback_pool[fb_i % len(fallback_pool)]
             fb_i += 1
     print(f"📊 [V12.6 Scene-Matched Summary] Gemini={api_ok}/{n_images} ฉาก | Fallback={n_images - api_ok}/{n_images} ฉาก", flush=True)
+    strip_photo = bool(is_luktham_nature or is_en_ambient or is_book)
     return [
         smc.compose_flux_prompt(
             chosen_slots[i],
             style_prefix=style_prefix,
             tail_parts=[style_suffix],
             max_len=910,
-            strip_photo_terms=True,
+            strip_photo_terms=strip_photo,
         )
         for i in range(n_images)
     ]

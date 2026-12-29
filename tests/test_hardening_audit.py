@@ -203,10 +203,19 @@ class TestSuttaCentralThreeTierHardening(unittest.TestCase):
 
 class TestPaidImageSecretAndWorkflowWiring(unittest.TestCase):
     def test_paid_image_key_precedence_across_all_scripts(self) -> None:
-        both = {"GEMINI_IMAGE_PAID_KEY": "primary_k", "PAID_IMAGE_API_KEY": "legacy_k"}
-        fallback_only = {"GEMINI_IMAGE_PAID_KEY": "", "PAID_IMAGE_API_KEY": "legacy_k"}
-        empty = {"GEMINI_IMAGE_PAID_KEY": " ", "PAID_IMAGE_API_KEY": ""}
+        both_off = {"GEMINI_IMAGE_PAID_KEY": "primary_k", "PAID_IMAGE_API_KEY": "legacy_k"}
+        both = {"USE_PAID_IMAGE": "true", "GEMINI_IMAGE_PAID_KEY": "primary_k", "PAID_IMAGE_API_KEY": "legacy_k"}
+        fallback_only = {"USE_PAID_IMAGE": "true", "GEMINI_IMAGE_PAID_KEY": "", "PAID_IMAGE_API_KEY": "legacy_k"}
+        empty = {"USE_PAID_IMAGE": "true", "GEMINI_IMAGE_PAID_KEY": " ", "PAID_IMAGE_API_KEY": ""}
 
+        # Default OFF (USE_PAID_IMAGE unset or false) must return empty string across image engines
+        self.assertEqual(ate.resolve_paid_image_api_key(env=both_off), "")
+        self.assertEqual(pd.resolve_paid_image_api_key(env=both_off), "")
+        with mock.patch.dict(os.environ, both_off, clear=True):
+            self.assertEqual(nbh.get_paid_image_key(), "")
+            self.assertFalse(nbh.is_hybrid_enabled())
+
+        # Opt-in ON (USE_PAID_IMAGE=true) preserves primary -> legacy precedence
         self.assertEqual(ate.resolve_paid_image_api_key(env=both), "primary_k")
         self.assertEqual(ate.resolve_paid_image_api_key(env=fallback_only), "legacy_k")
         self.assertEqual(ate.resolve_paid_image_api_key(env=empty), "")
@@ -215,7 +224,7 @@ class TestPaidImageSecretAndWorkflowWiring(unittest.TestCase):
         self.assertEqual(pd.resolve_paid_image_api_key(env=fallback_only), "legacy_k")
         self.assertEqual(pd.resolve_paid_image_api_key(env=empty), "")
 
-        self.assertEqual(shc.resolve_paid_image_api_key(both), "primary_k")
+        self.assertEqual(shc.resolve_paid_image_api_key(both_off), "primary_k")
         self.assertEqual(shc.check_secrets(fallback_only)["secrets"]["GEMINI_IMAGE_PAID_KEY"], "SET")
         self.assertEqual(shc.check_secrets(empty)["secrets"]["GEMINI_IMAGE_PAID_KEY"], "MISSING")
 
@@ -238,6 +247,7 @@ class TestPaidImageSecretAndWorkflowWiring(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as td,
+            mock.patch.dict(os.environ, {"USE_PAID_IMAGE": "true"}, clear=False),
             mock.patch.object(ate.requests, "post", side_effect=fake_post),
             mock.patch.object(ate.time, "sleep") as m_sleep,
         ):

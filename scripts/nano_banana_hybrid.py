@@ -28,7 +28,18 @@ EST_THB_PER_IMAGE = {
 ENV_ONLY_CATEGORIES = {"environment", "visual_metaphor", "hero_prop", "background", "empty_walkway"}
 
 
+USE_PAID_IMAGE_ENV_VAR = "USE_PAID_IMAGE"
+
+
+def is_paid_image_enabled(env=None) -> bool:
+    """Return True ONLY when USE_PAID_IMAGE is explicitly set to 'true'."""
+    source = os.environ if env is None else env
+    return str(source.get(USE_PAID_IMAGE_ENV_VAR) or "").strip().lower() == "true"
+
+
 def get_paid_image_key() -> str:
+    if not is_paid_image_enabled():
+        return ""
     return (
         os.environ.get("GEMINI_IMAGE_PAID_KEY", "").strip()
         or os.environ.get("PAID_IMAGE_API_KEY", "").strip()
@@ -44,16 +55,10 @@ def get_budget_cap(studio: str = "anime") -> int:
 
 
 def is_hybrid_enabled() -> bool:
-    # V9.0.2 Strict Free-by-Default: ปิดจ่ายเงินเป็นค่าเริ่มต้นเสมอ (รวมถึง cron) จะเปิดเฉพาะเมื่อติ๊ก checkbox เท่านั้น
-    tick = os.environ.get("USE_PAID_NANO_BANANA", "").strip().lower()
-    if tick in ("true", "1", "yes", "on"):
-        return bool(get_paid_image_key())
-    if tick in ("false", "0", "no", "off"):
+    # Strict Free-by-Default: block all paid image calls unless USE_PAID_IMAGE == "true".
+    if not is_paid_image_enabled():
         return False
-    mode = os.environ.get("IMAGE_ENGINE", "FREE_FLUX_ONLY").strip().upper()
-    if mode in ("HYBRID_NANO_BANANA", "NANO_BANANA", "PAID"):
-        return bool(get_paid_image_key())
-    return False
+    return bool(get_paid_image_key())
 
 
 def load_char_manifest(studio: str = "anime") -> list:
@@ -145,7 +150,7 @@ def try_generate_hybrid_image(
     aspect_ratio: str = "9:16",
     force_paid: bool = False,
 ) -> bool:
-    if not is_hybrid_enabled():
+    if not is_paid_image_enabled() or not is_hybrid_enabled():
         return False
 
     low_p = str(prompt or "").lower()

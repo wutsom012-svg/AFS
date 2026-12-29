@@ -77,6 +77,11 @@ name: '09 🎬 อนิเมะเรื่องยาว & ตำนาน�
         type: string
         required: false
         default: ''
+      use_paid_image:
+        description: 'ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        required: false
+        type: boolean
+        default: false
 permissions:
   actions: write
   contents: write
@@ -195,6 +200,7 @@ jobs:
         GAS_URL: ${{ secrets.GAS_URL }}
         GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
         GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
         USE_PAID_NANO_BANANA: ${{ github.event.inputs.use_paid_nano_banana || 'false' }}
         ENABLE_TRANSITION_SFX: ${{ github.event.inputs.enable_transition_sfx || 'false' }}
         ENABLE_SINGLE_SHOT_TTS: ${{ github.event.inputs.use_single_shot_tts == 'false' && 'false' || 'true' }}
@@ -231,6 +237,7 @@ jobs:
       env:
         IN_EP_NUM: ${{ github.event.inputs.ep_number || '' }}
     env:
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
       KEY_PRIORITY: ${{ github.event.inputs.key_priority || 'FREE_ONLY' }}
   render-episode:
@@ -240,6 +247,8 @@ jobs:
     if: needs.plan-and-script.result == 'success' && needs.plan-and-script.outputs.should_render == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
     steps:
     - name: Checkout Repo
       uses: actions/checkout@v4
@@ -274,6 +283,7 @@ jobs:
         CF_ACCOUNTS: ${{ secrets.CF_ACCOUNTS }}
         HF_TOKEN: ${{ secrets.HF_TOKEN }}
         GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+        USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
         GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
         PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
         USE_PAID_NANO_BANANA: ${{ github.event.inputs.use_paid_nano_banana || 'false' }}
@@ -308,6 +318,7 @@ jobs:
         EP_DIR: ${{ env.EP_DIR }}
         ASPECT_RATIO: ${{ needs.plan-and-script.outputs.aspect_ratio || '9:16' }}
         GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+        USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
         GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
         PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
         ENABLE_PRODUCTION_SUITE: 'true'

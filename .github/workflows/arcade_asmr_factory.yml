@@ -78,6 +78,11 @@ on:
         - '📱 แนวตั้ง 9:16 (Shorts/Reels)'
         - '📺 แนวนอน 16:9 (YouTube)'
         required: false
+      use_paid_image:
+        description: 'ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: write
 
@@ -184,6 +189,7 @@ jobs:
     env:
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
       PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
@@ -324,6 +330,7 @@ jobs:
     env:
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
       PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
@@ -424,6 +431,7 @@ jobs:
     env:
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
       PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}

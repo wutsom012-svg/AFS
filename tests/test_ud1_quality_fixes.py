@@ -261,7 +261,7 @@ class TestCleanCoversAndThaiOnlyHeadlines(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             with (
-                mock.patch.dict(os.environ, {"GEMINI_IMAGE_PAID_KEY": "paid_k_02"}, clear=True),
+                mock.patch.dict(os.environ, {"USE_PAID_IMAGE": "true", "GEMINI_IMAGE_PAID_KEY": "paid_k_02"}, clear=True),
                 mock.patch("auto_thumbnail_engine.requests.post", return_value=paid_resp) as m_post,
             ):
                 p16, s16 = ate.resolve_cover_image("02", "UD1.1", title="พระไตรปิฎก EP.1 (UD1.1) — Upon Awakening (1st)", covers_dir=td_p / "c", work_dir=td_p / "w1", size=(1280, 720))
@@ -341,7 +341,8 @@ class TestCleanCoversAndThaiOnlyHeadlines(unittest.TestCase):
         self.assertNotIn("UD1.1", h1)
         self.assertNotIn("Upon", h1)
         self.assertNotIn("EP.1", h1)
-        self.assertTrue(3 <= len(h1.split()) <= 5, f"Expected 3-5 words, got: {h1!r}")
+        self.assertTrue(1 <= len(h1.split()) <= 3, f"Expected 1-3 words, got: {h1!r}")
+        self.assertLessEqual(len(h1), 18)
 
         h2 = ate.compact_thai_headline(
             "พระไตรปิฎก EP.1 (UD1.1) — ปฐมโพธิสูตร การตรัสรู้ ใต้ ต้นโพธิ์ ของ พระพุทธเจ้า",
@@ -349,14 +350,18 @@ class TestCleanCoversAndThaiOnlyHeadlines(unittest.TestCase):
         )
         self.assertNotRegex(h2, r"[A-Za-z]")
         self.assertNotIn("UD1.1", h2)
-        self.assertEqual(h2, "ปฐมโพธิสูตร การตรัสรู้ ใต้ ต้นโพธิ์")
+        self.assertEqual(h2, "ปฐมโพธิสูตร")
+        self.assertTrue(1 <= len(h2.split()) <= 3)
+        self.assertLessEqual(len(h2), 18)
 
         h3 = ate.compact_thai_headline(
             "พระไตรปิฎก EP.1 (UD1.1) — Upon Awakening (1st)",
             mode="02",
             fallback_text="ปฏิจจสมุปบาท จุดเริ่มต้น การตรัสรู้",
         )
-        self.assertEqual(h3, "ปฏิจจสมุปบาท จุดเริ่มต้น การตรัสรู้")
+        self.assertEqual(h3, "ปฏิจจสมุปบาท")
+        self.assertTrue(1 <= len(h3.split()) <= 3)
+        self.assertLessEqual(len(h3), 18)
 
         # Thai-adjacent numbers preserved while English ordinals removed
         h4 = ate.compact_thai_headline("โพธิสูตรที่ 1 (1st)", mode="02")
@@ -367,12 +372,19 @@ class TestStyleIsolation(unittest.TestCase):
     def test_mode_01_keeps_oil_painting_and_mode_03_uses_documentary_style(self) -> None:
         self.assertIn("oil pastel and oil painting illustration", ab.LUKTHAM_NATURE_STYLE_PREFIX.lower())
 
+        trip_pre = ab.TRIPITAKA_STYLE_PREFIX.lower()
+        self.assertIn("cinematic ultra-detailed atmospheric realism", trip_pre)
+        self.assertIn("deep teal and emerald twilight sky", trip_pre)
+        self.assertIn("no wax crayon", trip_pre)
+        self.assertIn("no oil pastel", trip_pre)
+
         hist_pre = ab.HISTORY_STYLE_PREFIX.lower()
-        self.assertIn("cinematic historical documentary illustration", hist_pre)
+        self.assertIn("cinematic historical documentary realism", hist_pre)
+        self.assertIn("35mm film photography aesthetic", hist_pre)
         self.assertIn("dramatic chiaroscuro lighting", hist_pre)
-        self.assertIn("rich realistic textures", hist_pre)
         self.assertIn("no oil pastel", hist_pre)
         self.assertIn("no wax crayon", hist_pre)
+        self.assertIn("no cartoon", hist_pre)
         self.assertNotIn("oil painting", hist_pre)
 
         # Mode 03 zero-LLM planner
@@ -380,7 +392,8 @@ class TestStyleIsolation(unittest.TestCase):
             hist_zero = ab._plan_visual_prompts_zero_llm(2, is_landscape=True, is_luktham_nature=False)
         for p in hist_zero:
             low = p.lower()
-            self.assertIn("cinematic historical documentary illustration", low)
+            self.assertIn("cinematic historical documentary realism", low)
+            self.assertIn("35mm film photography aesthetic", low)
             self.assertNotIn("oil painting", low)
 
         # Mode 03 scene-matched planner
@@ -424,15 +437,19 @@ class TestStyleIsolation(unittest.TestCase):
 
         for hp in hist_prompts:
             low = hp.lower()
-            self.assertIn("cinematic historical documentary illustration", low)
+            self.assertIn("cinematic historical documentary realism", low)
+            self.assertIn("35mm film photography aesthetic", low)
             self.assertNotIn("oil painting", low)
         for ep in en_prompts:
             low = ep.lower()
             self.assertIn("editorial watercolor and gouache", low)
             self.assertNotIn("oil pastel and oil painting", low)
         for mp in mode02_prompts:
+            low = mp.lower()
+            self.assertIn("cinematic ultra-detailed atmospheric realism", low)
             self.assertIn("saffron-ochre traditional robes", mp)
-            self.assertNotIn("oil pastel and oil painting illustration", mp.lower())
+            self.assertNotIn("flat hand-drawn pastel wax crayon", low)
+            self.assertNotIn("oil pastel and oil painting illustration", low)
 
         # Mode 03 Vision QC rubric & repair prefix
         with tempfile.TemporaryDirectory() as td:
@@ -458,9 +475,9 @@ class TestStyleIsolation(unittest.TestCase):
                     [shot_p], ["ประวัติศาสตร์"], "wide 16:9", "fallback", is_book=False, width=1280, height=720,
                     keys=["AIzaFake"], smc=FakeSMC(), max_rounds=2, qc_profile="HISTORY",
                 )
-            self.assertIn("cinematic historical documentary illustration", seen_rubrics[0].lower())
+            self.assertIn("cinematic historical documentary realism", seen_rubrics[0].lower())
             self.assertIn("no oil pastel", seen_rubrics[0].lower())
-            self.assertIn("cinematic historical documentary illustration", seen_repairs[0].lower())
+            self.assertIn("cinematic historical documentary realism", seen_repairs[0].lower())
             self.assertNotIn("oil painting", seen_repairs[0].lower())
 
 

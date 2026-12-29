@@ -43,6 +43,7 @@ BUNDLE_FILENAME = "_delivery_bundle.json"
 DEFAULT_ENABLED_MODES = frozenset({"01", "02", "03", "05", "07", "08", "09", "92"})
 HIGHLIGHT_LONGFORM_MODES = frozenset({"01", "02", "03", "09"})
 SHORTFORM_WATERMARK_MODES = frozenset({"05", "07", "08"})
+USE_PAID_IMAGE_ENV_VAR = "USE_PAID_IMAGE"
 PAID_IMAGE_ENV_VAR = "GEMINI_IMAGE_PAID_KEY"
 PAID_IMAGE_FALLBACK_ENV_VAR = "PAID_IMAGE_API_KEY"
 
@@ -64,11 +65,19 @@ def _env_flag(name: str, default: bool) -> bool:
     return default
 
 
+def is_paid_image_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
+    """Return True ONLY when USE_PAID_IMAGE is explicitly set to 'true'."""
+    source = os.environ if env is None else env
+    return str(source.get(USE_PAID_IMAGE_ENV_VAR) or "").strip().lower() == "true"
+
+
 def resolve_paid_image_api_key(
     explicit_key: Optional[str] = None,
     env: Optional[Mapping[str, str]] = None,
 ) -> str:
-    """Resolve paid image key: explicit -> GEMINI_IMAGE_PAID_KEY -> PAID_IMAGE_API_KEY."""
+    """Resolve paid image key ONLY when USE_PAID_IMAGE='true': explicit -> GEMINI_IMAGE_PAID_KEY -> PAID_IMAGE_API_KEY."""
+    if not is_paid_image_enabled(env):
+        return ""
     if explicit_key is not None:
         return str(explicit_key).strip()
     source = os.environ if env is None else env
@@ -278,7 +287,8 @@ def apply_branding_to_video(
                 applied = True
             return {"branding_type": "watermark", "applied": applied, "intro_duration": 0.0, "outro_duration": 0.0}
 
-        eff_paid_key = resolve_paid_image_api_key(paid_api_key)
+        paid_enabled = is_paid_image_enabled()
+        eff_paid_key = resolve_paid_image_api_key(paid_api_key) if paid_enabled else ""
         cover_kwargs: Dict[str, Any] = {
             "video_path": None if has_burned_subtitles else v_path,
             "raw_scene_images": raw_scene_images,
@@ -288,7 +298,7 @@ def apply_branding_to_video(
             "work_dir": w_dir,
             "size": (vw, vh),
         }
-        if eff_paid_key or paid_api_key is not None:
+        if paid_enabled and eff_paid_key:
             cover_kwargs["paid_api_key"] = eff_paid_key
         cover_path, cover_source = auto_thumbnail_engine.resolve_cover_image(
             mc,
@@ -444,8 +454,9 @@ def run_delivery_production_suite(
     paid_api_key: Optional[str] = None,
     raw_scene_images: Optional[Sequence[Union[str, Path]]] = None,
     has_burned_subtitles: Optional[bool] = None,
+    clean_video_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
-    """Run branding, -14 LUFS mastering, QC gate, SEO pack, clean thumbnail, and optional 9:16 highlight Short."""
+    """Run branding, -14 LUFS mastering, SEO pack, clean thumbnail, 9:16 highlight Short, and QC Gate (with Vision QC)."""
     v_path = Path(video_path)
     mc = segment_cache.normalize_mode_code(mode)
     if not is_production_suite_enabled(mc):
@@ -467,8 +478,21 @@ def run_delivery_production_suite(
     out_dir.mkdir(parents=True, exist_ok=True)
     eff_title = str(title or episode_id).strip()
     eff_srt = Path(srt_path) if (srt_path is not None and str(srt_path).strip()) else None
+    orig_srt_text = ""
+    if eff_srt is not None and eff_srt.is_file():
+        try:
+            orig_srt_text = eff_srt.read_text(encoding="utf-8")
+        except Exception:
+            orig_srt_text = ""
+
     eff_script = Path(script_path) if (script_path is not None and str(script_path).strip()) else None
-    eff_paid_key = resolve_paid_image_api_key(paid_api_key)
+    paid_enabled = is_paid_image_enabled()
+    eff_paid_key = resolve_paid_image_api_key(paid_api_key) if paid_enabled else ""
+    eff_clean_video = (
+        Path(clean_video_path)
+        if (clean_video_path is not None and str(clean_video_path).strip() and Path(clean_video_path).is_file())
+        else None
+    )
     eff_burned_subs = (
         bool(has_burned_subtitles)
         if has_burned_subtitles is not None
@@ -495,7 +519,7 @@ def run_delivery_production_suite(
                 "has_burned_subtitles": eff_burned_subs,
                 "cover_cache_path": cover_cache_p,
             }
-            if eff_paid_key or paid_api_key is not None:
+            if paid_enabled and eff_paid_key:
                 brand_kwargs["paid_api_key"] = eff_paid_key
             branding_info = apply_branding_to_video(v_path, **brand_kwargs)
             print(
@@ -534,32 +558,7 @@ def run_delivery_production_suite(
             errors.append(msg)
             print(f"⚠️ [ProdSuite] {msg}", flush=True)
 
-    # 3) QC Gate
-    qc_passed: Optional[bool] = None
-    qc_summary = ""
-    qc_issues: List[str] = []
-    if _env_flag("ENABLE_QC_GATE", True):
-        try:
-            has_srt = bool(eff_srt is not None and eff_srt.is_file())
-            qc_res = qc_gate.run_qc_gate(
-                v_path,
-                srt_path=eff_srt if has_srt else None,
-                episode=episode_id,
-                require_srt=has_srt,
-            )
-            qc_passed = bool(qc_res.passed)
-            qc_summary = str(qc_res.telegram_summary or "")
-            qc_issues = list(qc_res.issues or [])
-            print(qc_summary, flush=True)
-        except Exception as ex:
-            msg = f"qc_gate: {type(ex).__name__}: {str(ex)[:140]}"
-            errors.append(msg)
-            print(f"⚠️ [ProdSuite] {msg}", flush=True)
-
-    if qc_passed is False and _env_flag("STRICT_QC_GATE", False):
-        raise RuntimeError(f"STRICT_QC_GATE blocked delivery for {episode_id}: {'; '.join(qc_issues)[:200]}")
-
-    # 4) Auto SEO Pack (<episode>_caption.txt + <episode>_meta.json) — runs before thumbnail so Thai SEO titles can feed English-titled episodes
+    # 3) Auto SEO Pack (<episode>_caption.txt + <episode>_meta.json) — runs before thumbnail so Thai SEO titles can feed English-titled episodes
     caption_path = ""
     meta_json_path = ""
     seo_headline_hint = ""
@@ -589,7 +588,7 @@ def run_delivery_production_suite(
         errors.append(msg)
         print(f"⚠️ [ProdSuite] {msg}", flush=True)
 
-    # 5) Auto Thumbnail (<episode>_thumb.jpg) — never pulls frames from subtitle-burned MP4
+    # 4) Auto Thumbnail (<episode>_thumb.jpg) — never pulls frames from subtitle-burned MP4; paid opt-in only
     thumb_path = ""
     try:
         thumb_kwargs: Dict[str, Any] = {
@@ -606,7 +605,7 @@ def run_delivery_production_suite(
                 Path(cached_cov_raw),
                 str(branding_info.get("cover_source") or "paid_api"),
             )
-        if eff_paid_key or paid_api_key is not None:
+        if paid_enabled and eff_paid_key:
             thumb_kwargs["paid_api_key"] = eff_paid_key
         th_res = auto_thumbnail_engine.create_episode_thumbnail(
             mc or "02",
@@ -624,28 +623,71 @@ def run_delivery_production_suite(
         errors.append(msg)
         print(f"⚠️ [ProdSuite] {msg}", flush=True)
 
-    # 6) 9:16 Highlight Short (longform modes 01, 02, 03, 09)
+    # 5) 9:16 Highlight Short (longform modes 01, 02, 03, 09) — prefers clean pre-subtitle MP4 with unshifted SRT
     short_mp4_path = ""
     _, _, probed_dur = shared_media_core.ffprobe_video_meta(v_path, {"width": 1280, "height": 720, "total_duration": 0})
     is_longform_clip = (str(aspect_ratio).strip() == "16:9") or (probed_dur >= 90.0)
     if mc in HIGHLIGHT_LONGFORM_MODES and is_longform_clip and _env_flag("ENABLE_HIGHLIGHT_CUTTER", True):
         try:
-            hl_res = auto_highlight_cutter.cut_highlight_short(
-                v_path,
-                eff_srt if (eff_srt and eff_srt.is_file()) else None,
-                out_dir,
-                episode=episode_id,
-                mode=mc,
-                title=eff_title,
-            )
+            with tempfile.TemporaryDirectory(prefix="hl_srt_") as hl_td:
+                if eff_clean_video is not None:
+                    hl_video_src = eff_clean_video
+                    hl_burned = False
+                    if orig_srt_text and float(branding_info.get("intro_duration") or 0.0) > 0.0:
+                        unshifted_srt = Path(hl_td) / f"{safe_ep}_clean_src.srt"
+                        unshifted_srt.write_text(orig_srt_text, encoding="utf-8")
+                        hl_srt_src: Optional[Path] = unshifted_srt
+                    else:
+                        hl_srt_src = eff_srt if (eff_srt and eff_srt.is_file()) else None
+                else:
+                    hl_video_src = v_path
+                    hl_burned = eff_burned_subs
+                    hl_srt_src = eff_srt if (eff_srt and eff_srt.is_file()) else None
+
+                hl_res = auto_highlight_cutter.cut_highlight_short(
+                    hl_video_src,
+                    hl_srt_src,
+                    out_dir,
+                    episode=episode_id,
+                    mode=mc,
+                    title=eff_title,
+                    has_burned_subtitles=hl_burned,
+                )
             out_sh = hl_res.get("output_path")
             if not hl_res.get("skipped") and out_sh is not None and Path(out_sh).is_file():
                 short_mp4_path = str(out_sh)
-                print(f"✂️ [ProdSuite Highlight] {Path(out_sh).name}", flush=True)
+                print(f"✂️ [ProdSuite Highlight] {Path(out_sh).name} (clean_src={eff_clean_video is not None})", flush=True)
         except Exception as ex:
             msg = f"highlight_cutter: {type(ex).__name__}: {str(ex)[:140]}"
             errors.append(msg)
             print(f"⚠️ [ProdSuite] {msg}", flush=True)
+
+    # 6) QC Gate (technical checks + Gemini Vision QC over main MP4, _SHORT.mp4, and _thumb.jpg)
+    qc_passed: Optional[bool] = None
+    qc_summary = ""
+    qc_issues: List[str] = []
+    if _env_flag("ENABLE_QC_GATE", True):
+        try:
+            has_srt = bool(eff_srt is not None and eff_srt.is_file())
+            qc_res = qc_gate.run_qc_gate(
+                v_path,
+                srt_path=eff_srt if has_srt else None,
+                short_path=short_mp4_path or None,
+                thumb_path=thumb_path or None,
+                episode=episode_id,
+                require_srt=has_srt,
+            )
+            qc_passed = bool(qc_res.passed)
+            qc_summary = str(qc_res.telegram_summary or "")
+            qc_issues = list(qc_res.issues or [])
+            print(qc_summary, flush=True)
+        except Exception as ex:
+            msg = f"qc_gate: {type(ex).__name__}: {str(ex)[:140]}"
+            errors.append(msg)
+            print(f"⚠️ [ProdSuite] {msg}", flush=True)
+
+    if qc_passed is False and _env_flag("STRICT_QC_GATE", False):
+        raise RuntimeError(f"STRICT_QC_GATE blocked delivery for {episode_id}: {'; '.join(qc_issues)[:200]}")
 
     bundle = {
         "enabled": True,
@@ -654,6 +696,7 @@ def run_delivery_production_suite(
         "title": eff_title,
         "aspect_ratio": aspect_ratio,
         "video_path": str(v_path),
+        "clean_video_path": str(eff_clean_video) if eff_clean_video is not None else "",
         "srt_path": str(eff_srt) if (eff_srt and eff_srt.is_file()) else "",
         "thumb_path": thumb_path,
         "caption_path": caption_path,
@@ -800,6 +843,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--episode-id", default=os.environ.get("EP_NUMBER", ""))
     parser.add_argument("--ep-dir", default=os.environ.get("EP_DIR", ""))
     parser.add_argument("--video", default=os.environ.get("VIDEO_FILE", ""))
+    parser.add_argument("--clean-video", default=os.environ.get("CLEAN_VIDEO_FILE", ""))
     parser.add_argument("--aspect-ratio", default=os.environ.get("ASPECT_RATIO", "9:16"))
     parser.add_argument("--title", default=os.environ.get("CLIP_TITLE", ""))
     parser.add_argument("--srt", default="")
@@ -829,6 +873,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ep_id = str(args.episode_id or delivery_meta.get("episode_id") or ep_dir_name or video_p.stem).strip()
     title = str(args.title or delivery_meta.get("title") or ep_id).strip()
     aspect = str(delivery_meta.get("aspect_ratio") or args.aspect_ratio or "9:16").strip()
+    clean_video_p = str(args.clean_video or delivery_meta.get("clean_video_path") or "").strip()
     srt_p = str(args.srt or delivery_meta.get("srt_path") or "").strip()
     if not srt_p and ep_dir_name:
         cand_srt = REPO_ROOT / "episodes" / ep_dir_name / f"{ep_dir_name}.srt"
@@ -860,6 +905,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         output_dir=args.output_dir,
         already_has_bgm=eff_already_bgm,
         bgm_path=bgm_rel or None,
+        clean_video_path=clean_video_p or None,
     )
     print(f"✅ [ProdSuite CLI] done mode={mc} ep={ep_id} errors={len(bundle.get('errors') or [])}", flush=True)
     return 0
