@@ -279,6 +279,7 @@ jobs:
           path: |
             tripitaka_*.mp4
             dharma_*.mp4
+            _delivery_out/*
             !_hf_project/**
           if-no-files-found: ignore
           retention-days: 7
