@@ -452,6 +452,25 @@ class TestAutoThumbnailEngine(unittest.TestCase):
         )
         self.assertEqual(h2, "ต้นตอความทุกข์")
 
+    def test_spaceless_thai_headline_wrap_and_connector_trim(self) -> None:
+        h = ate.compact_thai_headline(
+            "สารคดีประวัติศาสตร์ EP.1 — คณะทูตโกษาปานสู่วังแวร์ซายส์: เบื้องหลังการทูตสยาม",
+            max_words=3,
+            max_chars=18,
+            mode="03",
+        )
+        self.assertFalse(h.endswith("สู่"), f"Dangling connector 'สู่' in headline: {h!r}")
+        self.assertIn("โกษาปาน", h)
+
+        img = Image.new("RGB", (640, 360), (0, 0, 0))
+        dr = ImageDraw.Draw(img)
+        font = ate._load_font(96)
+        lines = ate._wrap_headline_lines(dr, "คณะทูตโกษาปาน", font, max_width=320, stroke_width=8, max_lines=2)
+        self.assertEqual(len(lines), 2)
+        self.assertFalse(lines[0].endswith("โก"), f"Mid-word split detected: {lines!r}")
+        self.assertTrue(lines[1].startswith("โกษา") or lines[1].startswith("ปาน"), f"Unexpected wrap: {lines!r}")
+        self.assertEqual("".join(lines), "คณะทูตโกษาปาน")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

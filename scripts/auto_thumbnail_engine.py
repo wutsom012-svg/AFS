@@ -797,7 +797,7 @@ _MODE_FALLBACK_HEADLINES: Dict[str, str] = {
 }
 
 _TRAILING_THAI_CONNECTORS = frozenset(
-    {"ที่", "ของ", "และ", "กับ", "ใน", "จาก", "เพื่อ", "โดย", "แห่ง", "ซึ่ง"}
+    {"ที่", "ของ", "และ", "กับ", "ใน", "จาก", "เพื่อ", "โดย", "แห่ง", "ซึ่ง", "สู่"}
 )
 
 _LATIN_OR_PALI_RE = re.compile(r"[A-Za-z\u0100-\u024F\u1E00-\u1EFF]")
@@ -1111,8 +1111,35 @@ def _wrap_headline_lines(
             lines.append(cur)
         return lines[:max_lines]
 
-    # Spaceless Thai fallback: split cleanly near the midpoint.
+    # Spaceless Thai fallback: split on a Thai word boundary nearest the midpoint.
+    try:
+        from pythainlp.tokenize import word_tokenize  # type: ignore[import-not-found]
+
+        toks = [t for t in word_tokenize(clean, keep_whitespace=False) if t.strip()]
+        if len(toks) >= 2:
+            best_i = 1
+            best_diff = float("inf")
+            acc = 0
+            half = len(clean) / 2.0
+            for i in range(1, len(toks)):
+                acc += len(toks[i - 1])
+                diff = abs(acc - half)
+                if diff < best_diff:
+                    best_diff = diff
+                    best_i = i
+            l1 = "".join(toks[:best_i]).strip()
+            l2 = "".join(toks[best_i:]).strip()
+            if l1 and l2:
+                return [l1, l2]
+    except Exception:
+        pass
     mid = len(clean) // 2
+    while mid < len(clean) and _THAI_COMBINING_RE.match(clean[mid]):
+        mid += 1
+    if mid >= len(clean):
+        mid = len(clean) // 2
+        while mid > 1 and _THAI_COMBINING_RE.match(clean[mid]):
+            mid -= 1
     return [clean[:mid].strip(), clean[mid:].strip()]
 
 
