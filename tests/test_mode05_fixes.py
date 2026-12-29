@@ -54,6 +54,15 @@ class TestMode05Fixes(unittest.TestCase):
                 found_fb = pd._discover_clean_raw_scene_images(None, video_path=vid)
             self.assertEqual(found_fb, [cached])
 
+    def test_karaoke_sync_safe_zone_and_paging(self) -> None:
+        js_path = ROOT / "engine" / "karaoke_sync.js"
+        js_txt = js_path.read_text(encoding="utf-8")
+        self.assertIn("left:56px;right:164px;bottom:22%", js_txt)
+        self.assertIn("function buildWordPages(", js_txt)
+        self.assertIn("buildWordPages(rawWords, 44)", js_txt)
+        self.assertIn("font-size:38px;", js_txt)
+        self.assertIn("font-size:36px;", js_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

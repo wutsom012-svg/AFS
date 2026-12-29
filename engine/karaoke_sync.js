@@ -23,28 +23,28 @@
     st.id = "v92-karaoke-style";
     if (MODE === "anime") {
       st.textContent =
-        "#v92-karaoke-wrap{position:fixed;left:50%;bottom:15.5%;transform:translateX(-50%);" +
-        "width:88%;max-width:940px;z-index:65;pointer-events:none;text-align:center;" +
+        "#v92-karaoke-wrap{position:fixed;left:56px;right:164px;bottom:22%;transform:none;" +
+        "width:auto;max-width:none;z-index:65;pointer-events:none;text-align:center;" +
         "font-family:'Prompt','Kanit','Sarabun','Noto Sans Thai',sans-serif;}" +
-        ".v92-k-pill{display:inline-block;padding:14px 24px;border-radius:20px;" +
-        "background:rgba(10,14,26,0.58);backdrop-filter:blur(4px);" +
-        "box-shadow:0 8px 28px rgba(0,0,0,0.45);line-height:1.45;}" +
-        ".v92-k-word{display:inline-block;margin:0 3px;font-size:44px;font-weight:800;" +
-        "color:#f8fafc;opacity:0.78;transition:transform 0.08s ease-out,color 0.08s ease-out;" +
+        ".v92-k-pill{display:inline-block;max-width:100%;padding:12px 22px;border-radius:18px;" +
+        "background:rgba(10,14,26,0.62);backdrop-filter:blur(4px);" +
+        "box-shadow:0 8px 28px rgba(0,0,0,0.45);line-height:1.42;}" +
+        ".v92-k-word{display:inline-block;margin:0 3px;font-size:38px;font-weight:800;" +
+        "color:#f8fafc;opacity:0.82;transition:transform 0.08s ease-out,color 0.08s ease-out;" +
         "text-shadow:-3px -3px 0 #090d16,3px -3px 0 #090d16,-3px 3px 0 #090d16,3px 3px 0 #090d16,0 5px 14px rgba(0,0,0,0.85);}" +
         ".v92-k-word.past{color:#e2e8f0;opacity:0.96;}" +
-        ".v92-k-word.active{color:#fde047;opacity:1;transform:scale(1.13) translateY(-3px);" +
+        ".v92-k-word.active{color:#fde047;opacity:1;transform:scale(1.10) translateY(-2px);" +
         "text-shadow:-3px -3px 0 #090d16,3px -3px 0 #090d16,-3px 3px 0 #090d16,3px 3px 0 #090d16,0 0 22px rgba(250,204,21,0.75);}";
     } else {
       st.textContent =
-        "#v92-karaoke-wrap{position:fixed;left:50%;bottom:14.5%;transform:translateX(-50%);" +
-        "width:86%;max-width:920px;z-index:65;pointer-events:none;text-align:center;" +
+        "#v92-karaoke-wrap{position:fixed;left:56px;right:164px;bottom:22%;transform:none;" +
+        "width:auto;max-width:none;z-index:65;pointer-events:none;text-align:center;" +
         "font-family:'Sarabun','Prompt','Noto Sans Thai',sans-serif;}" +
-        ".v92-k-pill{display:inline-block;padding:16px 28px;border-radius:18px;" +
-        "background:rgba(20,16,10,0.56);border:1px solid rgba(245,208,138,0.28);" +
-        "box-shadow:0 8px 26px rgba(0,0,0,0.38);line-height:1.52;}" +
-        ".v92-k-word{display:inline-block;margin:0 3px;font-size:40px;font-weight:700;" +
-        "color:#f5f0e6;opacity:0.72;transition:color 0.12s ease,opacity 0.12s ease;" +
+        ".v92-k-pill{display:inline-block;max-width:100%;padding:14px 24px;border-radius:18px;" +
+        "background:rgba(20,16,10,0.60);border:1px solid rgba(245,208,138,0.28);" +
+        "box-shadow:0 8px 26px rgba(0,0,0,0.38);line-height:1.48;}" +
+        ".v92-k-word{display:inline-block;margin:0 3px;font-size:36px;font-weight:700;" +
+        "color:#f5f0e6;opacity:0.76;transition:color 0.12s ease,opacity 0.12s ease;" +
         "text-shadow:0 3px 10px rgba(0,0,0,0.85);}" +
         ".v92-k-word.past{color:#fef3c7;opacity:0.94;}" +
         ".v92-k-word.active{color:#fcd34d;opacity:1;transform:scale(1.06);" +
@@ -72,6 +72,8 @@
   var wrapEl = null;
   var pillEl = null;
   var lastSceneId = -1;
+  var lastPageIdx = -1;
+  var cachedPages = [];
   var wordSpans = [];
 
   function ensureDOM() {
@@ -99,6 +101,39 @@
     return null;
   }
 
+  function buildWordPages(words, maxChars) {
+    var cap = maxChars || 44;
+    var pages = [];
+    var cur = [];
+    var curLen = 0;
+    for (var i = 0; i < words.length; i++) {
+      var w = String((words[i] && words[i].w) || "");
+      var wLen = w.length + (cur.length ? 1 : 0);
+      if (cur.length && (curLen + wLen > cap)) {
+        pages.push(cur);
+        cur = [words[i]];
+        curLen = w.length;
+      } else {
+        cur.push(words[i]);
+        curLen += wLen;
+      }
+    }
+    if (cur.length) pages.push(cur);
+    return pages.length ? pages : [words];
+  }
+
+  function findPageIndex(pages, t) {
+    for (var p = 0; p < pages.length; p++) {
+      var pg = pages[p];
+      if (!pg || !pg.length) continue;
+      var firstS = Number(pg[0].s) || 0;
+      var lastE = Number(pg[pg.length - 1].e) || firstS;
+      if (t < firstS) return p;
+      if (t >= firstS && t < lastE) return p;
+    }
+    return Math.max(0, pages.length - 1);
+  }
+
   function renderKaraokeAt(tSec) {
     var t = Number(tSec) || 0;
     ensureDOM();
@@ -113,9 +148,17 @@
 
     if (sc.id !== lastSceneId) {
       lastSceneId = sc.id;
+      lastPageIdx = -1;
+      var rawWords = (sc.words && sc.words.length) ? sc.words : [{ w: sc.text, s: sc.start, e: sc.end }];
+      cachedPages = buildWordPages(rawWords, 44);
+    }
+
+    var pageIdx = findPageIndex(cachedPages, t);
+    if (pageIdx !== lastPageIdx) {
+      lastPageIdx = pageIdx;
       pillEl.innerHTML = "";
       wordSpans = [];
-      var words = (sc.words && sc.words.length) ? sc.words : [{ w: sc.text, s: sc.start, e: sc.end }];
+      var words = cachedPages[pageIdx] || [];
       for (var i = 0; i < words.length; i++) {
         var sp = document.createElement("span");
         sp.className = "v92-k-word";
