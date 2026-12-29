@@ -471,6 +471,26 @@ class TestAutoThumbnailEngine(unittest.TestCase):
         self.assertTrue(lines[1].startswith("โกษา") or lines[1].startswith("ปาน"), f"Unexpected wrap: {lines!r}")
         self.assertEqual("".join(lines), "คณะทูตโกษาปาน")
 
+    def test_book_chapter_title_uses_seo_fallback_hook(self) -> None:
+        h = ate.compact_thai_headline(
+            "บทพูดแม่ลูก บทที่ 1_4 (ตอนที่ 1/5)",
+            max_words=3,
+            max_chars=18,
+            mode="01",
+            fallback_text="ทำดีแต่ไม่ได้ผล",
+        )
+        self.assertEqual(h, "ทำดีแต่ไม่ได้ผล")
+        self.assertNotIn("บทที่", h)
+        self.assertNotIn("บทพูดแม่ลูก", h)
+
+        h2 = ate.compact_thai_headline(
+            "ธรรมะดี บทที่ 2_3 (ตอนที่ 1/2)",
+            max_words=3,
+            max_chars=18,
+            mode="01",
+        )
+        self.assertEqual(h2, "ธรรมะดี")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

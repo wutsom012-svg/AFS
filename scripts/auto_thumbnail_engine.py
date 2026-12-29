@@ -787,6 +787,7 @@ _GENERIC_SERIES_PREFIXES = (
     "สารคดีประวัติศาสตร์",
     "หนังสือเสียงธรรมะ",
     "หนังสือเสียง",
+    "บทพูดแม่ลูก",
 )
 
 _MODE_FALLBACK_HEADLINES: Dict[str, str] = {
@@ -797,7 +798,7 @@ _MODE_FALLBACK_HEADLINES: Dict[str, str] = {
 }
 
 _TRAILING_THAI_CONNECTORS = frozenset(
-    {"ที่", "ของ", "และ", "กับ", "ใน", "จาก", "เพื่อ", "โดย", "แห่ง", "ซึ่ง", "สู่"}
+    {"ที่", "ของ", "และ", "กับ", "ใน", "จาก", "เพื่อ", "โดย", "แห่ง", "ซึ่ง", "สู่", "บทที่", "ตอนที่"}
 )
 
 _LATIN_OR_PALI_RE = re.compile(r"[A-Za-z\u0100-\u024F\u1E00-\u1EFF]")
@@ -876,7 +877,10 @@ def _is_generic_only_phrase(phrase: str) -> bool:
     p = phrase.strip()
     if not p:
         return True
-    return p in _GENERIC_SERIES_PREFIXES
+    if p in _GENERIC_SERIES_PREFIXES:
+        return True
+    stripped = re.sub(r"(?:\s+(?:บทที่|ตอนที่|ภาคที่|ชุดที่)(?:\s*\d+[\d_/-]*)?)+\s*$", "", p).strip()
+    return not stripped or stripped in _GENERIC_SERIES_PREFIXES
 
 
 def _trim_spaceless_thai(text: str, max_chars: int = 18) -> str:

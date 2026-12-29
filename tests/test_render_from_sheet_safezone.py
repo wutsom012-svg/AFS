@@ -2,7 +2,9 @@
 """Offline unit tests for Mode 09 9:16 Safe Zone and zero-black-dip scene transitions."""
 from __future__ import annotations
 
+import os
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -16,8 +18,14 @@ if str(SCRIPTS) not in sys.path:
 if "tts_pipeline" not in sys.modules:
     _fake_tts = types.ModuleType("tts_pipeline")
     _fake_tts.generate_scene_audios = lambda *_a, **_kw: []
-    with mock.patch.dict(sys.modules, {"tts_pipeline": _fake_tts}):
-        import render_from_sheet as rfs  # noqa: E402
+    _orig_cwd = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as _td:
+            os.chdir(_td)
+            with mock.patch.dict(sys.modules, {"tts_pipeline": _fake_tts}):
+                import render_from_sheet as rfs  # noqa: E402
+    finally:
+        os.chdir(_orig_cwd)
 else:
     import render_from_sheet as rfs  # noqa: E402
 

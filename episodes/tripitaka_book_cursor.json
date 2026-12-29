@@ -1,15 +1,4 @@
 {
-  "active_book": "บทพูดแม่ลูก บทที่ 1_4.docx",
-  "books": {
-    "บทพูดแม่ลูก บทที่ 1_4.docx": {
-      "part_idx": 2,
-      "total_parts": 5,
-      "episode_no": 2,
-      "max_chars": 2800,
-      "source_hash": "",
-      "last_episode_id": "BOOK-CH1-P1",
-      "last_title": "บทพูดแม่ลูก บทที่ 1_4 (ตอนที่ 1/5)",
-      "completed": false
-    }
-  }
+  "active_book": "",
+  "books": {}
 }
