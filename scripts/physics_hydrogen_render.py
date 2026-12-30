@@ -725,8 +725,15 @@ window.stepAndDraw = function(ctx, t, dt, frameIdx, sfx) {
             _sparks.push({ x: b.x, y: _slotTriggerY, vx: Math.cos(sa) * ss, vy: Math.sin(sa) * ss, col: slot.color, life: 0.9 });
           }
         }
-        if (_popups.length < 18) {
-          _popups.push({ x: slot.cx, y: _slotTop - 10 * _scale, text: `+${pts}`, col: slot.color, life: 1.0, big: slot.mult >= 5 });
+        const existingPp = _popups.find(p => p.slotIdx === sIdx);
+        if (existingPp) {
+          existingPp.y = _slotTop - 14 * _scale;
+          existingPp.text = `+${pts}`;
+          existingPp.col = slot.color;
+          existingPp.life = 1.0;
+          existingPp.big = slot.mult >= 5;
+        } else if (_popups.length < 8) {
+          _popups.push({ slotIdx: sIdx, x: slot.cx, y: _slotTop - 14 * _scale, text: `+${pts}`, col: slot.color, life: 1.0, big: slot.mult >= 5 });
         }
         if (t - _lastSlotSfxT > 0.09) {
           if (slot.mult >= 5 && typeof sfx.chord === "function") {
@@ -828,14 +835,6 @@ window.stepAndDraw = function(ctx, t, dt, frameIdx, sfx) {
   ctx.fillStyle = _PAL.accent;
   ctx.beginPath(); ctx.arc(_nozzleX, nozY + 6 * _scale, 5 * _scale, 0, Math.PI * 2); ctx.fill();
 
-  // Holographic oscillating x2 gate
-  const gx0 = _gateX - _gateW * 0.5, gy0 = _gateY - _gateH * 0.5;
-  _drawGlassPill(ctx, gx0, gy0, _gateW, _gateH, _gateH * 0.5, "rgba(251, 191, 36, 0.22)", "rgba(254, 240, 138, 0.90)", _PAL.gold, 0.24);
-  ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = `800 ${Math.round(13.5 * _scale)}px ${_FONT_STACK}`;
-  ctx.fillStyle = "#fef9c3";
-  ctx.fillText("x2 GATE", _gateX, _gateY + 0.5, _gateW * 0.85);
-
   // Multiplier trays (bottom pockets with glowing background + divider walls)
   for (const sl of _slots) {
     const padS = _divW * 0.5;
@@ -885,6 +884,14 @@ window.stepAndDraw = function(ctx, t, dt, frameIdx, sfx) {
     const drawSz = spr.half * 2 * scl;
     ctx.drawImage(spr.cv, pg.x - drawSz * 0.5, pg.y - drawSz * 0.5, drawSz, drawSz);
   }
+
+  // Holographic oscillating x2 gate (drawn above pegs so label stays crisp & unobstructed)
+  const gx0 = _gateX - _gateW * 0.5, gy0 = _gateY - _gateH * 0.5;
+  _drawGlassPill(ctx, gx0, gy0, _gateW, _gateH, _gateH * 0.5, "rgba(18, 22, 42, 0.88)", "rgba(254, 240, 138, 0.92)", _PAL.gold, 0.26);
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.font = `800 ${Math.round(13.5 * _scale)}px ${_FONT_STACK}`;
+  ctx.fillStyle = "#fef9c3";
+  ctx.fillText("x2 GATE", _gateX, _gateY + 0.5, _gateW * 0.85);
 
   // Motion trails (fast tapered comet dots — crisp and bright)
   for (const b of _balls) {
