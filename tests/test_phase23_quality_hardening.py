@@ -287,6 +287,11 @@ class TestPhase3ModeFixes(unittest.TestCase):
             self.assertIn("linear=false", seen_fb[1])
             self.assertIn("alimiter=limit=0.841", seen_fb[1])
 
+    def test_tripitaka_engine_has_shutil_for_qc_replace(self) -> None:
+        import tripitaka_audiobook_engine as tae
+        self.assertTrue(hasattr(tae, "shutil"))
+        self.assertTrue(callable(tae.shutil.copy2))
+
 
 if __name__ == "__main__":
     unittest.main()
