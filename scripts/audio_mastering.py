@@ -196,7 +196,10 @@ def _measure_loudnorm_stats(
     timeout: int = 120,
 ) -> Optional[Dict[str, float]]:
     """Run FFmpeg loudnorm pass 1 to measure program loudness stats for non-pumping linear gain."""
-    probe_af = f"{build_loudnorm_filter(target_lufs=target_lufs, true_peak_db=true_peak_db, lra=lra)}:print_format=json"
+    probe_af = (
+        "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
+        f"{build_loudnorm_filter(target_lufs=target_lufs, true_peak_db=true_peak_db, lra=lra)}:print_format=json"
+    )
     try:
         r = subprocess.run(
             [
@@ -313,6 +316,7 @@ def normalize_and_duck_audio(
     audio_bitrate: str = "192k",
     sample_rate: int = 44100,
     two_pass_linear: bool = False,
+    compress_transients: bool = False,
     timeout: int = 300,
 ) -> Dict[str, Any]:
     """Master audio/video to -14 LUFS (TP=-1.5) with optional sidechaincompress BGM auto-ducking.
@@ -321,6 +325,8 @@ def normalize_and_duck_audio(
     normalizes voice-only (or premixed) audio to -14 LUFS without synthesizing any drone/sine bed.
     When `two_pass_linear=True` and `bgm_path`/auto-pick is disabled, applies 2-pass linear loudnorm
     so premixed BGM is never dynamically pumped during silent pauses.
+    When `compress_transients=True` (e.g., high-crest Mode 08 SFX), gently compresses sharp peaks
+    before dynamic loudnorm so integrated loudness reaches target without hitting true-peak ceiling.
     """
     in_p = Path(input_path)
     out_p = Path(output_path)
@@ -383,22 +389,27 @@ def normalize_and_duck_audio(
         zero_drone_fallback = False
         ducking_enabled = True
     else:
-        if two_pass_linear:
-            measured_stats = _measure_loudnorm_stats(
-                in_p,
-                target_lufs=target_lufs,
-                true_peak_db=true_peak_db,
-                lra=lra,
-                timeout=min(timeout, 120),
+        if compress_transients:
+            af = (
+                f"aformat=sample_fmts=fltp:sample_rates={int(sample_rate)}:channel_layouts=stereo,"
+                "acompressor=threshold=-16dB:ratio=3:attack=5:release=60,"
+                f"loudnorm=I={_fmt_num(target_lufs)}:TP={_fmt_num(true_peak_db)}:LRA={_fmt_num(lra)}:linear=false,"
+                "alimiter=limit=0.841:level=disabled:attack=5:release=50"
             )
-        af = build_loudnorm_filter(
-            target_lufs=target_lufs,
-            true_peak_db=true_peak_db,
-            lra=lra,
-            measured=measured_stats,
-            linear=True,
-        )
-        af = f"{af},alimiter=limit=0.81:level=disabled:attack=5:release=50"
+        else:
+            if two_pass_linear:
+                measured_stats = _measure_loudnorm_stats(
+                    in_p,
+                    target_lufs=target_lufs,
+                    true_peak_db=true_peak_db,
+                    lra=lra,
+                    timeout=min(timeout, 120),
+                )
+            af = (
+                f"aformat=sample_fmts=fltp:sample_rates={int(sample_rate)}:channel_layouts=stereo,"
+                f"{build_loudnorm_filter(target_lufs=target_lufs, true_peak_db=true_peak_db, lra=lra, measured=measured_stats, linear=True)}"
+                ",alimiter=limit=0.841:level=disabled:attack=5:release=50"
+            )
         cmd = [
             "ffmpeg",
             "-y",

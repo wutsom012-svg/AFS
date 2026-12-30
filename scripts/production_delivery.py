@@ -702,6 +702,7 @@ def run_delivery_production_suite(
                 target_lufs=-14.5,
                 true_peak_db=-1.5,
                 two_pass_linear=bool(already_has_bgm),
+                compress_transients=(mc == "08"),
             )
             master_info = {
                 "target_lufs": master_res.get("target_lufs"),

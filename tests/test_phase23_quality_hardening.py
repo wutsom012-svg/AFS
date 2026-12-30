@@ -239,6 +239,28 @@ class TestPhase3ModeFixes(unittest.TestCase):
             files = [p.name for p in dest.glob("*.mp4")]
             self.assertEqual(files, ["12345_tripitaka_ud1.mp4"])
 
+    def test_audio_mastering_stereo_first_and_transient_rescue(self) -> None:
+        import audio_mastering as am
+
+        with tempfile.TemporaryDirectory() as td:
+            inp = Path(td) / "mono.mp4"
+            out = Path(td) / "out.mp4"
+            inp.write_bytes(b"MP4")
+            seen_afs = []
+
+            def fake_run(cmd, **_kw):
+                af = cmd[cmd.index("-af") + 1] if "-af" in cmd else ""
+                seen_afs.append(af)
+                Path(cmd[-1]).write_bytes(b"OUT")
+                return _mock_proc(0)
+
+            with mock.patch("audio_mastering.subprocess.run", side_effect=fake_run):
+                am.normalize_and_duck_audio(inp, out, auto_pick_bgm=False, compress_transients=True, target_lufs=-14.5, true_peak_db=-1.5)
+            self.assertEqual(len(seen_afs), 1)
+            self.assertTrue(seen_afs[0].startswith("aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"))
+            self.assertIn("acompressor=", seen_afs[0])
+            self.assertIn("linear=false", seen_afs[0])
+
 
 if __name__ == "__main__":
     unittest.main()
