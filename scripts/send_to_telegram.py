@@ -69,16 +69,30 @@ def ffprobe_video_meta(p: Path):
     w, h, dur = 0, 0, 0
     try:
         r = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(p)],
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height,duration:format=duration",
+                "-of", "json", str(p),
+            ],
             capture_output=True, text=True, timeout=20,
         )
-        parts = r.stdout.strip().split("x")
-        if len(parts) == 2:
-            w, h = int(parts[0]), int(parts[1])
+        if r.returncode == 0 and r.stdout.strip():
+            info = json.loads(r.stdout)
+            streams = info.get("streams") or []
+            sdur = None
+            if streams:
+                st0 = streams[0]
+                w = int(st0.get("width") or 0)
+                h = int(st0.get("height") or 0)
+                sdur = st0.get("duration")
+            fdur = (info.get("format") or {}).get("duration")
+            raw_dur = fdur if fdur is not None else sdur
+            if raw_dur is not None:
+                dur = max(1, int(round(float(raw_dur))))
     except Exception:
         pass
-    dur = int(round(ffprobe_duration(p)))
+    if dur <= 0:
+        dur = int(round(ffprobe_duration(p)))
     return w, h, dur
 
 
@@ -181,6 +195,8 @@ def main():
 
     vw, vh, vdur = ffprobe_video_meta(send_path)
     print(f"📐 Video meta: {vw}x{vh} | {vdur}s", flush=True)
+    if vw <= 0 or vh <= 0:
+        print(f"⚠️ คำเตือน: ffprobe อ่านขนาดวิดีโอไม่ได้ ({vw}x{vh}) -> Telegram อาจแสดงสัดส่วนเพี้ยน!", flush=True)
     try:
         with open(send_path, "rb") as vf:
             resp = requests.post(

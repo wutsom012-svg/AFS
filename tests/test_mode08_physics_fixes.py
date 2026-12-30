@@ -26,6 +26,8 @@ import audio_mastering as am  # noqa: E402
 import auto_seo_pack as seo  # noqa: E402
 import physics_hydrogen_render as phr  # noqa: E402
 import qc_gate as qg  # noqa: E402
+import send_to_telegram as stg  # noqa: E402
+import shared_media_core as smc  # noqa: E402
 
 
 def _jpg_bytes(img: Image.Image) -> bytes:
@@ -295,6 +297,125 @@ class TestMode08PhysicsFixes(unittest.TestCase):
         wf92 = yaml.safe_load(wf92_raw)
         steps92 = "\n".join(str(st.get("run", "")) for st in wf92["jobs"]["compile"]["steps"])
         self.assertIn("pythainlp", steps92)
+
+    def test_mode08_canvas_and_encode_aspect_ratio_contract(self) -> None:
+        self.assertEqual((phr.W, phr.H), (1080, 1920))
+        self.assertIn('width: __W__px; height: __H__px;', phr.HTML_SHELL)
+        self.assertIn('<canvas id="c" width="__W__" height="__H__"></canvas>', phr.HTML_SHELL)
+
+        for tpl in ("MULTIPLY_DROP", "BOUNCING_RING", "BATTLE_ARENA"):
+            js = phr.build_studio_game_js(tpl, "cyber_cyan")
+            self.assertNotIn("ctx.scale(", js, f"Non-uniform ctx.scale found in {tpl}")
+            self.assertIn("_scale = Math.min(W, H) / 720.0", js)
+
+        src = (SCRIPTS / "physics_hydrogen_render.py").read_text(encoding="utf-8")
+        self.assertIn("device_scale_factor=1", src)
+        self.assertIn('in_range=full:out_range=tv,format=yuv420p,setsar=1,setdar={dar_str}', src)
+        self.assertIn('"-map_metadata", "-1"', src)
+        self.assertIn('"-color_range", "tv"', src)
+        self.assertIn('"-colorspace", "bt709"', src)
+
+        if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+            with tempfile.TemporaryDirectory() as td:
+                mp4 = Path(td) / "mode08_9x16.mp4"
+                jpg = _jpg_bytes(Image.new("RGB", (1080, 1920), (16, 28, 60)))
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-v", "error",
+                        "-f", "image2pipe", "-vcodec", "mjpeg", "-r", "30", "-i", "-",
+                        "-vf", "scale=1080:1920:in_range=full:out_range=tv,format=yuv420p,setsar=1,setdar=9/16",
+                        "-map_metadata", "-1",
+                        "-c:v", "libx264", "-preset", "ultrafast",
+                        "-color_range", "tv", "-colorspace", "bt709",
+                        "-color_primaries", "bt709", "-color_trc", "bt709",
+                        "-pix_fmt", "yuv420p",
+                        str(mp4),
+                    ],
+                    input=jpg * 30,
+                    check=True,
+                    timeout=30,
+                )
+                probe = subprocess.run(
+                    [
+                        "ffprobe", "-v", "error", "-select_streams", "v:0",
+                        "-show_entries", "stream=width,height,sample_aspect_ratio,display_aspect_ratio,pix_fmt",
+                        "-of", "json", str(mp4),
+                    ],
+                    capture_output=True, text=True, check=True, timeout=20,
+                )
+                st0 = json.loads(probe.stdout)["streams"][0]
+                self.assertEqual(st0["width"], 1080)
+                self.assertEqual(st0["height"], 1920)
+                self.assertEqual(st0["sample_aspect_ratio"], "1:1")
+                self.assertEqual(st0["display_aspect_ratio"], "9:16")
+                self.assertEqual(st0["pix_fmt"], "yuv420p")
+                self.assertEqual(stg.ffprobe_video_meta(mp4), (1080, 1920, 1))
+                self.assertEqual(smc.ffprobe_video_meta(mp4), (1080, 1920, 1))
+
+    def test_ffprobe_video_meta_handles_side_data_list_and_sendvideo_payload(self) -> None:
+        portrait_json = json.dumps({
+            "streams": [{
+                "width": 1080,
+                "height": 1920,
+                "duration": "30.000000",
+                "side_data_list": [{"side_data_type": "ICC Profile"}],
+            }],
+            "format": {"duration": "30.000000"},
+        })
+        landscape_json = json.dumps({
+            "streams": [{
+                "width": 1280,
+                "height": 720,
+                "duration": "45.400000",
+                "side_data_list": [{"side_data_type": "ICC Profile"}],
+            }],
+            "format": {"duration": "45.400000"},
+        })
+        with mock.patch("send_to_telegram.subprocess.run") as m_run:
+            m_run.return_value = subprocess.CompletedProcess([], 0, stdout=portrait_json, stderr="")
+            self.assertEqual(stg.ffprobe_video_meta(Path("dummy.mp4")), (1080, 1920, 30))
+            cmd_used = m_run.call_args[0][0]
+            self.assertIn("json", cmd_used)
+
+        with mock.patch("shared_media_core.subprocess.run") as m_run:
+            m_run.return_value = subprocess.CompletedProcess([], 0, stdout=landscape_json, stderr="")
+            self.assertEqual(smc.ffprobe_video_meta(Path("land.mp4")), (1280, 720, 45))
+            m_run.return_value = subprocess.CompletedProcess([], 0, stdout=portrait_json, stderr="")
+            self.assertEqual(smc.ffprobe_video_meta(Path("port.mp4")), (1080, 1920, 30))
+
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = Path(td) / "physics_hydrogen_999.mp4"
+            mp4.write_bytes(b"\x00" * 50_000)
+
+            fake_resp = mock.MagicMock(status_code=200)
+            fake_resp.json.return_value = {"ok": True}
+
+            with mock.patch.object(stg, "VIDEO_FILE_HINT", str(mp4)), \
+                 mock.patch.object(stg, "ANIME_BOT_TOKEN", "tok_test"), \
+                 mock.patch.object(stg, "ANIME_CHAT_ID", "chat_test"), \
+                 mock.patch.object(stg, "PHYSICS_BOT_TOKEN", "tok_phys"), \
+                 mock.patch.object(stg, "PHYSICS_CHAT_ID", "chat_phys"), \
+                 mock.patch.object(stg, "TELEGRAM_TARGET", "PHYSICS"), \
+                 mock.patch("send_to_telegram.subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=portrait_json, stderr="")), \
+                 mock.patch("send_to_telegram.requests.post", return_value=fake_resp) as m_post, \
+                 mock.patch("production_delivery.load_delivery_bundle", return_value={}):
+                stg.main()
+                sent_data = m_post.call_args.kwargs["data"]
+                self.assertEqual(sent_data["width"], "1080")
+                self.assertEqual(sent_data["height"], "1920")
+                self.assertEqual(sent_data["duration"], "30")
+                self.assertEqual(sent_data["supports_streaming"], "true")
+
+            with mock.patch("shared_media_core.subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=portrait_json, stderr="")), \
+                 mock.patch.object(smc, "make_tg_thumbnail", return_value=None), \
+                 mock.patch("shared_media_core.requests.post", return_value=fake_resp) as m_smc_post:
+                ok = smc.send_telegram_video(mp4, "cap", "tok_phys", "chat_phys")
+                self.assertTrue(ok)
+                smc_data = m_smc_post.call_args.kwargs["data"]
+                self.assertEqual(smc_data["width"], "1080")
+                self.assertEqual(smc_data["height"], "1920")
+                self.assertEqual(smc_data["duration"], "30")
+                self.assertEqual(smc_data["supports_streaming"], "true")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import os
 import re
 import subprocess
@@ -558,21 +559,28 @@ def ffprobe_video_meta(mp4_path: Path, meta: Optional[dict] = None) -> Tuple[int
     dur = int(round(float(meta.get("total_duration") or 0)))
     try:
         r = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(mp4_path)],
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height,duration:format=duration",
+                "-of", "json", str(mp4_path),
+            ],
             capture_output=True, text=True, timeout=20,
         )
-        parts = r.stdout.strip().split("x")
-        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-            w, h = int(parts[0]), int(parts[1])
-    except Exception:
-        pass
-    try:
-        r_d = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(mp4_path)],
-            capture_output=True, text=True, timeout=20,
-        )
-        if r_d.stdout.strip():
-            dur = max(1, int(round(float(r_d.stdout.strip()))))
+        if r.returncode == 0 and r.stdout.strip():
+            info = json.loads(r.stdout)
+            streams = info.get("streams") or []
+            sdur = None
+            if streams:
+                st0 = streams[0]
+                pw = int(st0.get("width") or 0)
+                ph = int(st0.get("height") or 0)
+                if pw > 0 and ph > 0:
+                    w, h = pw, ph
+                sdur = st0.get("duration")
+            fdur = (info.get("format") or {}).get("duration")
+            raw_dur = fdur if fdur is not None else sdur
+            if raw_dur is not None:
+                dur = max(1, int(round(float(raw_dur))))
     except Exception:
         pass
     return w, h, max(1, dur)
