@@ -7,6 +7,7 @@ import math
 import os
 import random
 import re
+import shutil
 import subprocess
 import time
 import wave
@@ -3368,11 +3369,21 @@ def main():
     safe_code = re.sub(r"[^a-zA-Z0-9_-]", "", str(script.get("episode_code") or "v32")).lower() or "v32"
     final_mp4 = Path(f"dharma_{safe_code}.mp4")
     if bgm_wav.exists() and bgm_wav.stat().st_size > 4000:
+        import audio_mastering as _am
+
+        _duck_fc = _am.build_ducking_and_master_filter(
+            duration_sec=total_dur,
+            target_lufs=-14.5,
+            true_peak_db=-1.5,
+            bgm_volume=_am.get_default_bgm_volume(str(os.environ.get("MODE_CODE") or "10")),
+            fade_in_sec=1.2,
+            fade_out_sec=2.0,
+        )
         subprocess.run(
             [
                 "ffmpeg", "-y", "-v", "error",
                 "-i", str(merged_raw), "-i", str(bgm_wav),
-                "-filter_complex", "[0:a]volume=1.08[v];[1:a]volume=0.16[b];[v][b]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+                "-filter_complex", _duck_fc,
                 "-map", "0:v", "-map", "[aout]",
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
                 str(final_mp4),

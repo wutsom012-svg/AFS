@@ -40,11 +40,11 @@ import shared_media_core  # noqa: E402
 
 DEFAULT_DELIVERY_DIR = REPO_ROOT / "_delivery_out"
 BUNDLE_FILENAME = "_delivery_bundle.json"
-DEFAULT_ENABLED_MODES = frozenset({"01", "02", "03", "05", "07", "08", "09", "11", "92"})
-HIGHLIGHT_LONGFORM_MODES = frozenset({"01", "02", "03", "09"})
-SHORTFORM_WATERMARK_MODES = frozenset({"05", "07", "08", "09", "11"})
-LONGFORM_DELIVERY_MODES = frozenset({"01", "02", "03", "92"})
-SHORTFORM_DELIVERY_MODES = frozenset({"05", "07", "08", "09", "11"})
+DEFAULT_ENABLED_MODES = frozenset({"01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "92"})
+HIGHLIGHT_LONGFORM_MODES = frozenset({"01", "02", "03", "04", "09"})
+SHORTFORM_WATERMARK_MODES = frozenset({"05", "06", "07", "08", "09", "10", "11"})
+LONGFORM_DELIVERY_MODES = frozenset({"01", "02", "03", "04", "92"})
+SHORTFORM_DELIVERY_MODES = frozenset({"05", "06", "07", "08", "09", "10", "11"})
 ENGINE_NATIVE_WATERMARK_MODES = shared_media_core.ENGINE_NATIVE_WATERMARK_MODES
 
 MODE_DELIVERY_PROFILES: Dict[str, Dict[str, Any]] = {
@@ -78,6 +78,16 @@ MODE_DELIVERY_PROFILES: Dict[str, Dict[str, Any]] = {
         "generate_thumbnail": True,
         "caption_platforms": ("youtube_long", "facebook"),
     },
+    "04": {
+        "group": "longform",
+        "aspect_ratio": "16:9",
+        "expected_width": 1280,
+        "expected_height": 720,
+        "branding": "intro_outro",
+        "generate_short": False,
+        "generate_thumbnail": True,
+        "caption_platforms": ("youtube_long", "facebook"),
+    },
     "92": {
         "group": "longform",
         "aspect_ratio": "16:9",
@@ -89,6 +99,16 @@ MODE_DELIVERY_PROFILES: Dict[str, Dict[str, Any]] = {
         "caption_platforms": ("youtube_long", "facebook"),
     },
     "05": {
+        "group": "shortform",
+        "aspect_ratio": "9:16",
+        "expected_width": 1080,
+        "expected_height": 1920,
+        "branding": "watermark",
+        "generate_short": False,
+        "generate_thumbnail": False,
+        "caption_platforms": ("youtube_shorts", "tiktok", "facebook_reels"),
+    },
+    "06": {
         "group": "shortform",
         "aspect_ratio": "9:16",
         "expected_width": 1080,
@@ -119,6 +139,16 @@ MODE_DELIVERY_PROFILES: Dict[str, Dict[str, Any]] = {
         "caption_platforms": ("youtube_shorts", "tiktok", "facebook_reels"),
     },
     "09": {
+        "group": "shortform",
+        "aspect_ratio": "9:16",
+        "expected_width": 1080,
+        "expected_height": 1920,
+        "branding": "watermark",
+        "generate_short": False,
+        "generate_thumbnail": False,
+        "caption_platforms": ("youtube_shorts", "tiktok", "facebook_reels"),
+    },
+    "10": {
         "group": "shortform",
         "aspect_ratio": "9:16",
         "expected_width": 1080,

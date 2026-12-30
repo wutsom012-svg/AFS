@@ -158,15 +158,26 @@ def build_jcut_master_audio(scene_wavs: list, scene_durs: list, mode_key: str, o
 
     amb_wav = work_dir / "mode_ambient.wav"
     if synthesize_mode_ambient(total_dur, mode_key, amb_wav) and amb_wav.exists() and amb_wav.stat().st_size > 4000:
+        import audio_mastering as _am
+
+        _m_hint = str(os.environ.get("MODE_CODE") or ("06" if "NEN" in str(mode_key or "").upper() else "10")).strip()
+        duck_fc = _am.build_ducking_and_master_filter(
+            duration_sec=total_dur,
+            target_lufs=-14.5,
+            true_peak_db=-1.5,
+            bgm_volume=_am.get_default_bgm_volume(_m_hint),
+            fade_in_sec=1.0,
+            fade_out_sec=1.8,
+        )
         subprocess.run(
             [
                 "ffmpeg", "-y", "-v", "error",
                 "-i", str(voice_track),
                 "-i", str(amb_wav),
-                "-filter_complex", "[0:a]volume=1.08[v];[1:a]volume=0.22[b];[v][b]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+                "-filter_complex", duck_fc,
                 "-map", "[aout]",
                 "-t", f"{total_dur:.3f}",
-                "-ar", "44100", "-ac", "2",
+                "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
                 str(out_wav),
             ],
             check=True,
@@ -1063,6 +1074,16 @@ def main():
         _v7_sync_drive_and_sheet(script, str(script.get('story_mode') or os.environ.get('STORY_MODE', '')), [], status_label='รอผู้รู้รีเช็ก')
         print('📝 [SCRIPT_ONLY_REVIEW] บันทึกบทพูด + หลักธรรม + JSON ลงชีตครบ 13 คอลัมน์แล้ว (หยุดก่อนเรนเดอร์ตามสั่ง)', flush=True)
         return
+
+    import visual_bank as _vb_hf
+
+    _hf_mode_code = str(os.environ.get("MODE_CODE") or ("06" if "NEN" in str(resolved_mode or "").upper() else "10")).strip()
+    _vb_hf.preflight_image_quota_check(
+        mode=_hf_mode_code,
+        aspect_ratio="9:16",
+        current_ep=1,
+        raise_on_block=True,
+    )
 
     scene_wavs = []
     scene_durs = []

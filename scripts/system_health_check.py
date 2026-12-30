@@ -490,16 +490,111 @@ def send_health_report_telegram(
         return False
 
 
+def check_gas_endpoints(
+    env: Optional[Mapping[str, str]] = None,
+    *,
+    timeout: int = 25,
+) -> Dict[str, Any]:
+    """Probe DHARMA_GAS_URL V7.6 actions (ping, list_visual_bank_images, list_videos) without leaking URL."""
+    source = os.environ if env is None else env
+    gas_url = str(source.get("DHARMA_GAS_URL") or "").strip()
+    if not gas_url:
+        return {"skipped": True, "reason": "missing_gas_url", "ok": False, "actions": {}}
+    if requests is None:
+        return {"skipped": True, "reason": "missing_requests", "ok": False, "actions": {}}
+
+    actions: Dict[str, Dict[str, Any]] = {}
+    # 1) GET ?action=ping (or get_settings fallback)
+    try:
+        sep = "&" if "?" in gas_url else "?"
+        r_ping = requests.get(f"{gas_url}{sep}action=ping", timeout=timeout)
+        j_ping = r_ping.json() if r_ping.status_code == 200 else {}
+        ok_ping = bool(r_ping.status_code == 200 and isinstance(j_ping, dict) and j_ping.get("ok"))
+        actions["ping"] = {"ok": ok_ping, "http": r_ping.status_code, "version": str(j_ping.get("version") or "")}
+    except Exception as ex:
+        actions["ping"] = {"ok": False, "http": 0, "error": type(ex).__name__}
+
+    # 2) POST list_visual_bank_images
+    try:
+        r_vb = requests.post(gas_url, json={"action": "list_visual_bank_images", "mode": ""}, timeout=timeout)
+        j_vb = r_vb.json() if r_vb.status_code == 200 else {}
+        ok_vb = bool(r_vb.status_code == 200 and isinstance(j_vb, dict) and j_vb.get("ok"))
+        actions["list_visual_bank_images"] = {
+            "ok": ok_vb,
+            "http": r_vb.status_code,
+            "count": len(j_vb.get("files") or []) if isinstance(j_vb, dict) else 0,
+        }
+    except Exception as ex:
+        actions["list_visual_bank_images"] = {"ok": False, "http": 0, "error": type(ex).__name__}
+
+    # 3) POST list_videos
+    try:
+        r_lv = requests.post(gas_url, json={"action": "list_videos", "subfolder": ""}, timeout=timeout)
+        j_lv = r_lv.json() if r_lv.status_code == 200 else {}
+        ok_lv = bool(r_lv.status_code == 200 and isinstance(j_lv, dict) and j_lv.get("ok"))
+        actions["list_videos"] = {
+            "ok": ok_lv,
+            "http": r_lv.status_code,
+            "count": len(j_lv.get("files") or []) if isinstance(j_lv, dict) else 0,
+        }
+    except Exception as ex:
+        actions["list_videos"] = {"ok": False, "http": 0, "error": type(ex).__name__}
+
+    all_ok = all(bool(v.get("ok")) for v in actions.values())
+    return {"skipped": False, "ok": all_ok, "actions": actions}
+
+
+def check_cf_pool_summary(env: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+    """Count configured Cloudflare accounts without leaking any account ID or token."""
+    source = os.environ if env is None else env
+    raw_pool = str(source.get("CF_ACCOUNTS") or "").strip()
+    ids = set()
+    if raw_pool:
+        for item in re.split(r"[\n,;]+", raw_pool):
+            item = item.strip()
+            if ":" in item:
+                aid, tok = item.split(":", 1)
+                if aid.strip() and tok.strip():
+                    ids.add(aid.strip())
+    s_id = str(source.get("CF_ACCOUNT_ID") or "").strip()
+    s_tk = str(source.get("CF_API_TOKEN") or "").strip()
+    if s_id and s_tk:
+        ids.add(s_id)
+    return {
+        "accounts_count": len(ids),
+        "nvidia_nim_set": bool(str(source.get("NVIDIA_API_KEY") or "").strip()),
+    }
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Preflight health check for AFS secrets and repository resources.")
     parser.add_argument("--repo-root", default=str(REPO_ROOT), help="Path to repository root.")
     parser.add_argument("--json", action="store_true", help="Print JSON output instead of Thai summary.")
     parser.add_argument("--no-telegram", action="store_true", help="Skip Telegram notification.")
     parser.add_argument("--strict", action="store_true", help="Exit 1 if any core secret is MISSING.")
+    parser.add_argument("--probe-gas", action="store_true", help="Probe DHARMA_GAS_URL V7.6 endpoints (ping, list_visual_bank_images, list_videos).")
     args = parser.parse_args(argv)
 
     report = run_health_check(repo_root=args.repo_root)
+    report["cf_pool"] = check_cf_pool_summary()
+    if args.probe_gas:
+        report["gas_probe"] = check_gas_endpoints()
     text_report = format_health_report_th(report)
+    extra_lines: List[str] = []
+    cf_info = report.get("cf_pool") or {}
+    extra_lines.append(
+        f"- Cloudflare FLUX Pool: {int(cf_info.get('accounts_count') or 0)} บัญชี | NVIDIA_API_KEY={'SET' if cf_info.get('nvidia_nim_set') else 'MISSING'}"
+    )
+    if args.probe_gas:
+        gp = report.get("gas_probe") or {}
+        if gp.get("skipped"):
+            extra_lines.append(f"- GAS V7.6 Probe: SKIPPED ({gp.get('reason')})")
+        else:
+            acts = gp.get("actions") or {}
+            parts = [f"{k}={'OK' if (v or {}).get('ok') else 'FAIL'}" for k, v in acts.items()]
+            extra_lines.append(f"- GAS V7.6 Probe: {'ALL OK' if gp.get('ok') else 'PARTIAL/FAIL'} ({', '.join(parts)})")
+    if extra_lines:
+        text_report = text_report + "\n\n🌐 สถานะ Endpoint & Image Pool\n" + "\n".join(extra_lines)
 
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)

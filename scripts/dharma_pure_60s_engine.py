@@ -777,6 +777,16 @@ def build_pure_dharma_bundle(script: Dict[str, Any], out_dir: Path) -> Path:
 
     print(f"🔑 [DHARMA_60S_PURE V9.8-B Epic Cinema] Cloudflare Pool: {len(core.CF_POOL)} บัญชี | Fallback: {'NVIDIA_NIM+' if os.environ.get('NVIDIA_API_KEY') else ''}VisualBank", flush=True)
 
+    import visual_bank as _vb_pure
+
+    _pure_mode_code = str(os.environ.get("MODE_CODE") or "10").strip() or "10"
+    _vb_pure.preflight_image_quota_check(
+        mode=_pure_mode_code,
+        aspect_ratio="9:16",
+        current_ep=1,
+        raise_on_block=True,
+    )
+
     scenes = script.get("scenes") or []
     texts = [_strip_production_tags(sc.get("narration", "")) for sc in scenes]
     voice_name = str(os.environ.get("DHARMA_VOICE_NAME") or script.get("voice_preset") or "").strip()
@@ -827,6 +837,17 @@ def build_pure_dharma_bundle(script: Dict[str, Any], out_dir: Path) -> Path:
             except Exception:
                 shot_ok[gi] = False
 
+    if shot_jobs and not any(shot_ok.values()):
+        raise _vb_pure.PreFlightCircuitBreakerError(
+            f"{_vb_pure.STATUS_WAITING_CF_RESET}: Mode {_pure_mode_code} generated 0 valid images (no gradient placeholder allowed)"
+        )
+
+    valid_shot_files = [
+        out_dir / f"shot_{gi:02d}.jpg"
+        for (gi, _, _, _, _) in shot_jobs
+        if shot_ok.get(gi, False) and (out_dir / f"shot_{gi:02d}.jpg").exists()
+    ]
+
     timings: List[Dict[str, Any]] = []
     cache_segments: List[Dict[str, Any]] = []
     shot_html_blocks: List[str] = []
@@ -849,11 +870,16 @@ def build_pure_dharma_bundle(script: Dict[str, Any], out_dir: Path) -> Path:
             img_file = out_dir / f"shot_{gi:02d}.jpg"
             if shot_ok.get(gi, False) and img_file.exists():
                 ok_img_count += 1
-                if not first_scene_img:
-                    first_scene_img = str(img_file)
-                bg_css = f"background-image:url('data:image/jpeg;base64,{base64.b64encode(img_file.read_bytes()).decode('ascii')}');"
+                chosen_img = img_file
+            elif valid_shot_files:
+                chosen_img = valid_shot_files[(gi - 1) % len(valid_shot_files)]
             else:
-                bg_css = "background:radial-gradient(circle at 50% 35%, #24304c 0%, #0a0e1a 100%);"
+                raise _vb_pure.PreFlightCircuitBreakerError(
+                    f"{_vb_pure.STATUS_WAITING_CF_RESET}: Missing valid image for shot #{gi}"
+                )
+            if not first_scene_img:
+                first_scene_img = str(chosen_img)
+            bg_css = f"background-image:url('data:image/jpeg;base64,{base64.b64encode(chosen_img.read_bytes()).decode('ascii')}');"
 
             shot_html_blocks.append(
                 f'<section class="pure-shot" id="sh-{gi}" data-start="{sh_st}" data-end="{sh_en}" data-motion="{mo}">\n'

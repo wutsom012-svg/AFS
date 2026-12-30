@@ -675,10 +675,30 @@ def send_telegram_video(
                     finally:
                         if tf_handle:
                             tf_handle.close()
-                print(f"📨 [{channel_label}] sendVideo HTTP {r.status_code}: {r.text[:160]}", flush=True)
-                return r.status_code == 200
-            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, TimeoutError) as ex:
-                print(f"⚠️ [{channel_label}] sendVideo timeout/connection (รอบ {attempt}/{max_attempts}): {str(ex)[:120]}", flush=True)
+                if r.status_code in (429, 500, 502, 503, 504) and attempt <= len(retry_backoffs):
+                    wait_s = retry_backoffs[attempt - 1]
+                    print(f"⚠️ [{channel_label}] sendVideo HTTP {r.status_code} (รอบ {attempt}/{max_attempts}) -> รอ {wait_s} วิ...", flush=True)
+                    time.sleep(wait_s)
+                    continue
+                if r.status_code == 200:
+                    try:
+                        tg_body = r.json()
+                    except Exception:
+                        tg_body = {}
+                    if not isinstance(tg_body, dict) or tg_body.get("ok", True) is not False:
+                        tg_video = ((tg_body.get("result") or {}).get("video") or {}) if isinstance(tg_body, dict) else {}
+                        tw = tg_video.get("width")
+                        th = tg_video.get("height")
+                        td = tg_video.get("duration")
+                        confirm_str = f" (TG confirmed: {tw}x{th}, {td}s)" if (tw and th) else ""
+                        print(f"📨 [{channel_label}] sendVideo HTTP 200{confirm_str}", flush=True)
+                        return True
+                safe_txt = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", str(r.text or "")[:160])
+                print(f"⚠️ [{channel_label}] sendVideo HTTP {r.status_code}: {safe_txt}", flush=True)
+                return False
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, TimeoutError, OSError) as ex:
+                safe_ex = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", str(ex)[:120])
+                print(f"⚠️ [{channel_label}] sendVideo timeout/connection (รอบ {attempt}/{max_attempts}): {safe_ex}", flush=True)
                 if attempt <= len(retry_backoffs):
                     wait_s = retry_backoffs[attempt - 1]
                     print(f"⏳ [{channel_label}] รอ {wait_s} วิ แล้วลองส่ง Telegram ใหม่...", flush=True)
@@ -686,7 +706,8 @@ def send_telegram_video(
                     continue
                 return False
             except Exception as ex:
-                print(f"⚠️ [{channel_label}] sendVideo error: {str(ex)[:120]}", flush=True)
+                safe_ex = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", str(ex)[:120])
+                print(f"⚠️ [{channel_label}] sendVideo error: {safe_ex}", flush=True)
                 return False
         return False
     finally:

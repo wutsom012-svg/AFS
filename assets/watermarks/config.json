@@ -29,8 +29,8 @@
   "04": {
     "handle": "",
     "logo": "04.png",
-    "style": "top_left",
-    "aspect": "9:16",
+    "style": "top_right",
+    "aspect": "16:9",
     "opacity": 0.22,
     "scale_width": 120,
     "shadow": true
@@ -84,7 +84,7 @@
   "10": {
     "handle": "",
     "logo": "10.png",
-    "style": "top_right",
+    "style": "top_left",
     "aspect": "9:16",
     "opacity": 0.20,
     "scale_width": 120,

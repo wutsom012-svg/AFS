@@ -2,7 +2,12 @@ import os
 import sys
 import json
 import subprocess
+from pathlib import Path
 import requests
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
@@ -28,31 +33,33 @@ def get_video_meta(video_path: str):
         return 1080, 1920, 1
 
 def send_video(video_path: str, caption: str):
-    if not TOKEN or not CHAT_ID:
+    tok = os.getenv("TELEGRAM_BOT_TOKEN", TOKEN).strip()
+    cid = os.getenv("TELEGRAM_CHAT_ID", CHAT_ID).strip()
+    if not tok or not cid:
         print("⚠️ Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID")
         return
+    import shared_media_core as smc
+
     w, h, dur = get_video_meta(video_path)
-    print(f"📤 Sending video to Telegram ({w}x{h}, {dur}s)...", flush=True)
-    url = f"https://api.telegram.org/bot{TOKEN}/sendVideo"
-    data = {
-        "chat_id": CHAT_ID,
-        "caption": caption[:1000],
-        "width": str(w),
-        "height": str(h),
-        "duration": str(max(1, int(dur))),
-        "supports_streaming": "true",
-    }
-    with open(video_path, "rb") as f:
-        resp = requests.post(url, data=data, files={"video": f}, timeout=180)
-    if not resp.ok:
-        raise RuntimeError(f"Telegram sendVideo failed: {resp.status_code} {resp.text}")
+    ok = smc.send_telegram_video(
+        Path(video_path),
+        caption,
+        tok,
+        cid,
+        meta={"width": w, "height": h, "total_duration": dur},
+        channel_label="TelegramBot",
+    )
+    if not ok:
+        raise RuntimeError(f"Telegram sendVideo failed for {video_path}")
     print("✅ Sent video to Telegram!", flush=True)
 
 def send_message(text: str):
-    if not TOKEN or not CHAT_ID:
+    tok = os.getenv("TELEGRAM_BOT_TOKEN", TOKEN).strip()
+    cid = os.getenv("TELEGRAM_CHAT_ID", CHAT_ID).strip()
+    if not tok or not cid:
         return
-    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-    requests.post(url, data={"chat_id": CHAT_ID, "text": text[:4000]}, timeout=30)
+    url = f"https://api.telegram.org/bot{tok}/sendMessage"
+    requests.post(url, data={"chat_id": cid, "text": text[:4000]}, timeout=30)
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "text"

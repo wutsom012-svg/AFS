@@ -30,7 +30,9 @@ def _infer_mode_code(meta: dict, story_mode: str) -> str:
         return "07"
     if "DHARMA_CAST_B" in profile_u or "NEN_DHARMA_WALK" in sm_u:
         return "06"
-    return ""
+    if sm_u:
+        return "10"
+    return "10"
 
 
 def main() -> None:
