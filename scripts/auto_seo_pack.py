@@ -45,6 +45,8 @@ YOUTUBE_TITLE_MAX_LEN = 65
 HASHTAG_COUNT = 5
 LONGFORM_MODES = frozenset({"01", "02", "03", "92"})
 SHORTFORM_MODES = frozenset({"05", "07", "08", "09"})
+ENGLISH_ONLY_MODES = frozenset({"08"})
+_THAI_CHAR_RE = re.compile(r"[\u0E00-\u0E7F]+")
 
 _DEFAULT_HASHTAGS: Tuple[str, ...] = (
     "#เรื่องเล่า",
@@ -60,18 +62,32 @@ _MODE_HASHTAGS: Dict[str, Tuple[str, ...]] = {
     "03": ("#ประวัติศาสตร์", "#สารคดีประวัติศาสตร์", "#เรื่องเล่าในอดีต", "#ความรู้", "#History"),
     "05": ("#จิตวิทยา", "#เรื่องรอบตัว", "#2Dแอนิเมชัน", "#ความรู้รอบตัว", "#Shorts"),
     "07": ("#นิทาน2D", "#Shadian", "#เล่าเรื่องสั้น", "#แอนิเมชัน", "#Shorts"),
-    "08": ("#ASMR", "#เกมฟิสิกส์", "#Satisfying", "#คลิปเพลินๆ", "#Shorts"),
+    "08": ("#oddlysatisfying", "#physics", "#asmr", "#simulation", "#shorts"),
     "09": ("#อนิเมะ", "#ตำนานลึกลับ", "#เรื่องลึกลับ", "#เล่าเรื่อง", "#Shorts"),
     "92": ("#รวมคลิป", "#ฟังยาวๆ", "#สารคดี", "#เรื่องเล่า", "#ความรู้"),
 }
 
 
+def _norm_mode_code(mode: str = "") -> str:
+    raw = str(mode or "").strip()
+    return raw.zfill(2) if raw.isdigit() and len(raw) == 1 else raw
+
+
+def _is_english_only_mode(mode: str = "") -> bool:
+    return _norm_mode_code(mode) in ENGLISH_ONLY_MODES
+
+
+def _strip_thai_chars(text: Any) -> str:
+    s = _THAI_CHAR_RE.sub(" ", str(text or ""))
+    s = re.sub(r"[ \t]+", " ", s)
+    s = re.sub(r"\n[ \t]+", "\n", s)
+    s = re.sub(r"[ \t]+\n", "\n", s)
+    return s.strip()
+
+
 def resolve_delivery_group(mode: str = "") -> str:
     """Return ``'shortform'`` for modes 05/07/08/09 and ``'longform'`` for 01/02/03/92 (default longform)."""
-    raw = str(mode or "").strip()
-    if raw.isdigit() and len(raw) == 1:
-        raw = raw.zfill(2)
-    return "shortform" if raw in SHORTFORM_MODES else "longform"
+    return "shortform" if _norm_mode_code(mode) in SHORTFORM_MODES else "longform"
 
 
 def _clean_thai_punctuation(text: Any) -> str:
@@ -291,6 +307,7 @@ def _normalize_hashtags(
     *,
     require_shorts: bool = False,
     forbid_shorts: bool = False,
+    english_only: bool = False,
 ) -> List[str]:
     if isinstance(raw_tags, str):
         tokens = re.findall(r"#[^\s#,;]+|[^\s#,;]+", raw_tags)
@@ -307,9 +324,14 @@ def _normalize_hashtags(
         tag = re.sub(r"^#+", "", tag)
         if not tag:
             return
+        if english_only and _THAI_CHAR_RE.search(tag):
+            return
         if forbid_shorts and tag.lower() == "shorts":
             return
-        formatted = "#Shorts" if tag.lower() == "shorts" else f"#{tag}"
+        if tag.lower() == "shorts":
+            formatted = "#shorts" if english_only else "#Shorts"
+        else:
+            formatted = f"#{tag.lower()}" if english_only else f"#{tag}"
         low = formatted.lower()
         if low in seen:
             return
@@ -322,16 +344,18 @@ def _normalize_hashtags(
             break
 
     if len(out) < count:
-        for fallback_tag in (*_mode_hashtag_pool(mode), *_DEFAULT_HASHTAGS):
+        pool = _mode_hashtag_pool(mode) if english_only else (*_mode_hashtag_pool(mode), *_DEFAULT_HASHTAGS)
+        for fallback_tag in pool:
             _add(fallback_tag)
             if len(out) >= count:
                 break
 
     if require_shorts and "#shorts" not in seen:
+        shorts_tag = "#shorts" if english_only else "#Shorts"
         if len(out) >= count:
-            out[-1] = "#Shorts"
+            out[-1] = shorts_tag
         else:
-            out.append("#Shorts")
+            out.append(shorts_tag)
 
     return out[:count]
 
@@ -459,6 +483,11 @@ def normalize_seo_pack(
     thumb_hook = _sanitize_json_leak_text(data.get("thumbnail_hook") or (data.get("youtube") or {}).get("thumbnail_hook") or "")
 
     if group == "shortform":
+        eng_only = _is_english_only_mode(mode)
+        if eng_only:
+            clean_title = _strip_thai_chars(clean_title) or "Neon Physics ASMR Simulation"
+            clean_ep = _strip_thai_chars(clean_ep) or "physics_asmr"
+            thumb_hook = _strip_thai_chars(thumb_hook)
         ys_raw = data.get("youtube_shorts") if isinstance(data.get("youtube_shorts"), dict) else {}
         if not ys_raw and isinstance(data.get("youtube"), dict):
             ys_raw = data["youtube"]
@@ -468,27 +497,60 @@ def normalize_seo_pack(
             fbr_raw = data["facebook"]
 
         ys_title_cand = ys_raw.get("title") or ((ys_raw.get("titles") or [None])[0] if isinstance(ys_raw.get("titles"), list) else "")
-        ys_title = _clamp_title(str(ys_title_cand or clean_title), YOUTUBE_TITLE_MAX_LEN)
+        ys_title_raw = _strip_thai_chars(ys_title_cand) if eng_only else str(ys_title_cand or "")
+        ys_title = _clamp_title(ys_title_raw or clean_title, YOUTUBE_TITLE_MAX_LEN)
         ys_cap_raw = _strip_timestamps_lines(_strip_inline_hashtags(ys_raw.get("caption") or ys_raw.get("description_intro") or ""))
-        ys_default = f"{clean_title}\nดูจบแล้วคิดยังไง พิมพ์คุยกันได้เลย"
+        if eng_only:
+            ys_cap_raw = _strip_thai_chars(ys_cap_raw)
+            ys_default = f"{clean_title}\nWatch until the final drop — which multiplier wins?"
+        else:
+            ys_default = f"{clean_title}\nดูจบแล้วคิดยังไง พิมพ์คุยกันได้เลย"
         ys_caption = _clamp_max_lines(ys_cap_raw, ys_default, max_lines=2)
-        ys_hashtags = _normalize_hashtags(ys_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT, require_shorts=True)
+        ys_hashtags = _normalize_hashtags(
+            ys_raw.get("hashtags"),
+            mode=mode,
+            count=HASHTAG_COUNT,
+            require_shorts=True,
+            english_only=eng_only,
+        )
         ys_full_text = f"{ys_title}\n{ys_caption}\n\n" + " ".join(ys_hashtags)
 
-        tt_default = (
-            f"{clean_title} ฟังแล้วสะดุดใจไหม\n"
-            "คุณคิดอย่างไรกับเรื่องนี้ พิมพ์บอกกันในคอมเมนต์"
+        tt_cap_raw = _strip_timestamps_lines(_strip_inline_hashtags(tt_raw.get("caption")))
+        if eng_only:
+            tt_cap_raw = _strip_thai_chars(tt_cap_raw)
+            tt_default = f"{clean_title}\nWhich slot wins at the end? Comment your guess!"
+        else:
+            tt_default = (
+                f"{clean_title} ฟังแล้วสะดุดใจไหม\n"
+                "คุณคิดอย่างไรกับเรื่องนี้ พิมพ์บอกกันในคอมเมนต์"
+            )
+        tt_caption = _clamp_max_lines(tt_cap_raw, tt_default, max_lines=2)
+        tt_hashtags = _normalize_hashtags(
+            tt_raw.get("hashtags"),
+            mode=mode,
+            count=HASHTAG_COUNT,
+            require_shorts=eng_only,
+            english_only=eng_only,
         )
-        tt_caption = _clamp_max_lines(_strip_timestamps_lines(_strip_inline_hashtags(tt_raw.get("caption"))), tt_default, max_lines=2)
-        tt_hashtags = _normalize_hashtags(tt_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT)
         tt_full_text = f"{tt_caption}\n\n" + " ".join(tt_hashtags)
 
-        fbr_default = (
-            f"{clean_title}\n"
-            "ถ้าชอบคลิปสั้นแบบนี้ กดติดตามและแชร์ให้เพื่อนดูได้เลยครับ"
+        fbr_cap_raw = _strip_timestamps_lines(_strip_inline_hashtags(fbr_raw.get("caption")))
+        if eng_only:
+            fbr_cap_raw = _strip_thai_chars(fbr_cap_raw)
+            fbr_default = f"{clean_title}\nTurn sound ON for satisfying neon physics ASMR."
+        else:
+            fbr_default = (
+                f"{clean_title}\n"
+                "ถ้าชอบคลิปสั้นแบบนี้ กดติดตามและแชร์ให้เพื่อนดูได้เลยครับ"
+            )
+        fbr_caption = _clamp_max_lines(fbr_cap_raw, fbr_default, max_lines=2)
+        fbr_hashtags = _normalize_hashtags(
+            fbr_raw.get("hashtags"),
+            mode=mode,
+            count=HASHTAG_COUNT,
+            require_shorts=eng_only,
+            english_only=eng_only,
         )
-        fbr_caption = _clamp_max_lines(_strip_timestamps_lines(_strip_inline_hashtags(fbr_raw.get("caption"))), fbr_default, max_lines=2)
-        fbr_hashtags = _normalize_hashtags(fbr_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT)
         fbr_full_text = f"{fbr_caption}\n\n" + " ".join(fbr_hashtags)
 
         return {
@@ -612,6 +674,42 @@ def build_seo_prompt(
     group = resolve_delivery_group(mode)
     ref_line = reference or "(สรุปจากเนื้อหาตอน)"
     snippet = str(content_text or "").strip()[:12000]
+
+    if group == "shortform" and _is_english_only_mode(mode):
+        eng_title = _strip_thai_chars(title) or "Neon Physics ASMR Simulation"
+        eng_ep = _strip_thai_chars(episode) or "physics_asmr"
+        eng_snippet = _strip_thai_chars(snippet)
+        return (
+            "You are a viral Global English YouTube Shorts / TikTok / Facebook Reels SEO specialist.\n"
+            "Write a 100% ENGLISH JSON caption pack for this 9:16 oddly satisfying neon physics ASMR video.\n"
+            "Strict rules:\n"
+            "- STRICTLY 100% ENGLISH ONLY. Zero Thai characters anywhere.\n"
+            "- Do NOT stack question or exclamation marks (no ?? or !!).\n"
+            "- Do NOT include timestamps (no 00:00).\n"
+            "- youtube_shorts.title <= 65 chars, punchy curiosity hook.\n"
+            "- youtube_shorts.caption, tiktok.caption, facebook_reels.caption: 1-2 short viral lines inviting replays/comments.\n"
+            "- Include exactly 5 lowercase English hashtags per platform including #oddlysatisfying #physics #asmr #simulation #shorts.\n\n"
+            f"Mode: {mode or '08'}\n"
+            f"Episode ID: {eng_ep}\n"
+            f"Title: {eng_title}\n"
+            f"Context:\n{eng_snippet}\n\n"
+            "Respond strictly with JSON:\n"
+            "{\n"
+            '  "youtube_shorts": {\n'
+            '    "title": "Short viral English title <= 65 chars",\n'
+            '    "caption": "Line 1\\nLine 2",\n'
+            '    "hashtags": ["#oddlysatisfying", "#physics", "#asmr", "#simulation", "#shorts"]\n'
+            "  },\n"
+            '  "tiktok": {\n'
+            '    "caption": "Line 1\\nLine 2",\n'
+            '    "hashtags": ["#oddlysatisfying", "#physics", "#asmr", "#simulation", "#shorts"]\n'
+            "  },\n"
+            '  "facebook_reels": {\n'
+            '    "caption": "Line 1\\nLine 2",\n'
+            '    "hashtags": ["#oddlysatisfying", "#physics", "#asmr", "#simulation", "#shorts"]\n'
+            "  }\n"
+            "}"
+        )
 
     if group == "shortform":
         return (

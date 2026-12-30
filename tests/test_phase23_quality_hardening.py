@@ -198,7 +198,10 @@ class TestPhase3ModeFixes(unittest.TestCase):
         self.assertNotIn("?!", phr.FALLBACK_JS)
         prompt = phr.build_generation_prompt("", "BOUNCING_RING")
         self.assertIn("ctx.scale", prompt)
-        self.assertIn("Loma", prompt)
+        self.assertIn("Liberation Sans", prompt)
+        self.assertIn("ENGLISH", prompt.upper())
+        self.assertIsNone(phr.THAI_CHAR_RE.search(phr.FALLBACK_JS))
+        self.assertIsNone(phr.THAI_CHAR_RE.search(prompt))
 
     def test_mode92_github_artifact_fallback_and_fps_norm(self) -> None:
         self.assertEqual(acl._normalize_fps(23.98), 24.0)

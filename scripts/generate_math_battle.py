@@ -120,26 +120,33 @@ def synthesize_audio(events, total_sec: float, out_wav: Path):
     buf_r = np.zeros(n_samples, dtype=np.float32)
 
     scale = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51]
+    events = sorted(events or [], key=lambda e: float(e[0]))
+    if not events or float(events[0][0]) > 0.35:
+        events.insert(0, (0.05, "hit", 0, 0))
     last_hit_t = -1.0
+    active_ends = []
 
     for ev in events:
         t, kind, side, intensity = ev
         idx = int(t * sr)
         if idx < 0 or idx >= n_samples:
             continue
+        active_ends = [et for et in active_ends if et > t]
         if kind == "hit":
-            if t - last_hit_t < 0.022:
+            if t - last_hit_t < 0.032 or len(active_ends) >= 7:
                 continue
             last_hit_t = t
-            dur = 0.09
+            dur = 0.14
             m = min(int(sr * dur), n_samples - idx)
             tt = np.arange(m, dtype=np.float32) / sr
-            freq = scale[intensity % len(scale)] * (1.0 if side == 0 else 1.122)
-            env = np.exp(-tt * 38.0)
-            wave_s = (0.75 * np.sin(2 * np.pi * freq * tt) + 0.25 * np.sin(2 * np.pi * freq * 2.0 * tt)) * env * 0.14
+            freq = scale[intensity % len(scale)] * (1.0 if side == 0 else 1.0)
+            env = np.minimum(1.0, tt / 0.004) * np.exp(-tt * 22.0)
+            poly_scale = 1.0 / math.sqrt(len(active_ends) + 1)
+            wave_s = (0.75 * np.sin(2 * np.pi * freq * tt) + 0.25 * np.sin(2 * np.pi * freq * 2.0 * tt)) * env * 0.16 * poly_scale
             pan_l = 0.72 if side == 0 else 0.35
             buf_l[idx:idx + m] += wave_s * pan_l
             buf_r[idx:idx + m] += wave_s * (1.07 - pan_l)
+            active_ends.append(t + dur)
         elif kind == "break":
             dur = 0.28
             m = min(int(sr * dur), n_samples - idx)
@@ -151,6 +158,7 @@ def synthesize_audio(events, total_sec: float, out_wav: Path):
             sig = thump + shatter
             buf_l[idx:idx + m] += sig
             buf_r[idx:idx + m] += sig
+            active_ends.append(t + dur)
         elif kind == "win":
             dur = 1.4
             m = min(int(sr * dur), n_samples - idx)
@@ -163,6 +171,7 @@ def synthesize_audio(events, total_sec: float, out_wav: Path):
                     sig[delay:] += np.sin(2 * np.pi * f * sub) * np.exp(-sub * 3.2) * 0.18
             buf_l[idx:idx + m] += sig
             buf_r[idx:idx + m] += sig
+            active_ends.append(t + dur)
 
     peak = max(1e-5, float(max(np.max(np.abs(buf_l)), np.max(np.abs(buf_r)))))
     if peak > 0.92:
@@ -478,7 +487,9 @@ def main():
         [
             "ffmpeg", "-y", "-v", "error",
             "-i", str(tmp_vid), "-i", str(tmp_wav),
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+            "-vf", "scale=1080:1920:flags=lanczos,setsar=1,setdar=9/16",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
             str(out_mp4),
         ],
         check=True,

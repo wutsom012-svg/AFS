@@ -1021,6 +1021,8 @@ def check_caption_and_meta(
             issues.append("แคปชั่น Short-form ขาดแท็ก #Shorts")
         if re.search(r"(?i)timestamps\s*:", cap_txt):
             issues.append("แคปชั่น Short-form ห้ามมี Timestamps ยาว")
+        if mc == "08" and re.search(r"[\u0E00-\u0E7F]", cap_txt):
+            issues.append("แคปชั่น Mode 08 ต้องเป็นภาษาอังกฤษ 100% (พบอักษรไทยใน _caption.txt)")
 
     return {
         "group": grp,
@@ -1213,7 +1215,12 @@ def _mode_visual_guidance(mode: str, has_thumb: bool) -> str:
     elif mc == "07":
         parts.append("- โหมด 07 การ์ตูน 2D: ห้ามมีสติกเกอร์/ข้อความทับตา ใบหน้า หรือตัวละคร และห้ามมี danmaku/ตัวหนังสือถูกตัดขอบ")
     elif mc == "08":
-        parts.append("- โหมด 08 เกมฟิสิกส์: วงแหวน/ลูกบอลต้องกลมสมมาตรไม่ยืดเบี้ยว ไม่หลุดขอบจอ และข้อความหัวเรื่องต้องสอดคล้องกับเกมที่เห็นในเฟรม")
+        parts.append(
+            "- โหมด 08 เกมฟิสิกส์ (Global English Neon Physics ASMR): "
+            "ข้อความบนจอทั้งหมดต้องเป็นภาษาอังกฤษ 100% (หากพบภาษาไทยให้ตั้ง style_violation=true), "
+            "ลูกบอลและวงแหวนต้องกลมสมมาตรและอยู่ภายในผนังซ้าย-ขวาต่ำกว่าแถบ HUD ด้านบนเท่านั้น (ห้ามบอลทับตัวหนังสือ), "
+            "ห้ามลูกบอลร่วงทะลุขอบล่างหรือกองทับถมเละช่วงท้ายคลิป"
+        )
     elif mc == "09":
         parts.append("- โหมด 09 อนิเมะ 9:16: สไตล์อนิเมะคมชัด ห้ามมีตัวอักษรประหลาด/ภาษาจีนเพี้ยนบนป้ายหรือธงฉากหลัง")
     if has_thumb:

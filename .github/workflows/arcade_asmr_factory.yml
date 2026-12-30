@@ -251,7 +251,7 @@ jobs:
     - name: Install Playwright Chromium, FFmpeg & Thai Fonts
       run: |
         sudo apt-get update -qq
-        sudo apt-get install -y -qq ffmpeg fonts-tlwg-waree fonts-tlwg-loma fonts-thai-tlwg fontconfig >/dev/null
+        sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-liberation fonts-tlwg-waree fonts-tlwg-loma fonts-thai-tlwg fontconfig >/dev/null
         mkdir -p _fonts
         curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
         fc-cache -f >/dev/null 2>&1 || true
