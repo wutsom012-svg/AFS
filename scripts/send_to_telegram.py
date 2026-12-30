@@ -96,6 +96,21 @@ def ffprobe_video_meta(p: Path):
     return w, h, dur
 
 
+def make_tg_thumbnail(mp4_path: Path, w: int, h: int):
+    thumb_path = mp4_path.with_name(mp4_path.stem + "_tgthumb.jpg")
+    scale_expr = "scale=-2:320,setsar=1" if h >= w else "scale=320:-2,setsar=1"
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-ss", "1.0", "-i", str(mp4_path), "-vframes", "1", "-vf", scale_expr, "-q:v", "4", str(thumb_path)],
+            capture_output=True, text=True, timeout=25,
+        )
+        if r.returncode == 0 and thumb_path.exists() and 1000 < thumb_path.stat().st_size <= 195_000:
+            return thumb_path
+    except Exception:
+        pass
+    return None
+
+
 def compress_if_over_limit(mp4_path: Path, max_mb: float = 48.5) -> Path:
     size_mb = mp4_path.stat().st_size / (1024 * 1024)
     if size_mb <= max_mb:
@@ -110,6 +125,7 @@ def compress_if_over_limit(mp4_path: Path, max_mb: float = 48.5) -> Path:
         "ffmpeg", "-y", "-v", "error",
         "-i", str(mp4_path),
         "-c:v", "libx264", "-preset", "fast",
+        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1", "-pix_fmt", "yuv420p",
         "-b:v", f"{video_kbps}k", "-maxrate", f"{int(video_kbps * 1.15)}k", "-bufsize", f"{video_kbps * 2}k",
         "-c:a", "aac", "-b:a", f"{audio_kbps}k",
         "-movflags", "+faststart",
@@ -194,29 +210,44 @@ def main():
     print(f"📤 กำลังส่ง {send_path.name} ({send_path.stat().st_size / (1024*1024):.1f} MB) -> {group_label}...", flush=True)
 
     vw, vh, vdur = ffprobe_video_meta(send_path)
-    print(f"📐 Video meta: {vw}x{vh} | {vdur}s", flush=True)
     if vw <= 0 or vh <= 0:
-        print(f"⚠️ คำเตือน: ffprobe อ่านขนาดวิดีโอไม่ได้ ({vw}x{vh}) -> Telegram อาจแสดงสัดส่วนเพี้ยน!", flush=True)
+        vw, vh = (1280, 720) if "16:9" in ASPECT_RATIO else (1080, 1920)
+        print(f"⚠️ คำเตือน: ffprobe อ่านขนาดวิดีโอไม่ได้ -> ใช้ค่าตาม ASPECT_RATIO ({vw}x{vh})", flush=True)
+    vdur = max(1, int(vdur))
+    thumb_path = make_tg_thumbnail(send_path, vw, vh)
+    print(f"📐 Video meta: {vw}x{vh} | {vdur}s | supports_streaming=true | thumb={'OK' if thumb_path else 'none'}", flush=True)
     try:
         with open(send_path, "rb") as vf:
-            resp = requests.post(
-                url,
-                data={
-                    "chat_id": chat_id,
-                    "caption": caption,
-                    "supports_streaming": "true",
-                    **({"width": str(vw), "height": str(vh)} if vw > 0 and vh > 0 else {}),
-                    **({"duration": str(vdur)} if vdur > 0 else {}),
-                },
-                files={"video": (mp4_path.name, vf, "video/mp4")},
-                timeout=180,
-            )
+            files_dict = {"video": (mp4_path.name, vf, "video/mp4")}
+            tf_handle = None
+            try:
+                if thumb_path and thumb_path.exists():
+                    tf_handle = open(thumb_path, "rb")
+                    files_dict["thumbnail"] = (thumb_path.name, tf_handle, "image/jpeg")
+                resp = requests.post(
+                    url,
+                    data={
+                        "chat_id": chat_id,
+                        "caption": caption,
+                        "supports_streaming": "true",
+                        "width": str(vw),
+                        "height": str(vh),
+                        "duration": str(vdur),
+                    },
+                    files=files_dict,
+                    timeout=180,
+                )
+            finally:
+                if tf_handle:
+                    tf_handle.close()
         if resp.status_code == 200 and resp.json().get("ok"):
             print(f"✅ ส่งวิดีโอเข้ากลุ่ม [{group_label}] สำเร็จ!", flush=True)
         else:
             safe_txt = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", resp.text[:300])
             raise RuntimeError(f"Telegram API error (HTTP {resp.status_code}): {safe_txt}")
     finally:
+        if thumb_path and thumb_path.exists():
+            thumb_path.unlink(missing_ok=True)
         if send_path != mp4_path:
             send_path.unlink(missing_ok=True)
 

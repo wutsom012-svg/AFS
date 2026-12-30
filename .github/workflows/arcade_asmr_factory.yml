@@ -83,6 +83,17 @@ on:
         required: false
         type: boolean
         default: false
+      game_mode:
+        description: '9. ธีมเกมฟิสิกส์ Canvas2D (random = สุ่ม 1 ใน 4 ธีมไวรัล)'
+        required: false
+        type: choice
+        default: 'random'
+        options:
+        - 'random'
+        - 'escaping_rings_timer'
+        - 'mega_rings_rainbow'
+        - 'exp_wall_race'
+        - 'ramp_rank_drop'
 permissions:
   contents: write
 
@@ -251,7 +262,7 @@ jobs:
     - name: Install Playwright Chromium, FFmpeg & Thai Fonts
       run: |
         sudo apt-get update -qq
-        sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-liberation fonts-tlwg-waree fonts-tlwg-loma fonts-thai-tlwg fontconfig >/dev/null
+        sudo apt-get install -y -qq ffmpeg fonts-inter fonts-montserrat fonts-dejavu-core fonts-liberation fonts-tlwg-waree fonts-tlwg-loma fonts-thai-tlwg fontconfig >/dev/null
         mkdir -p _fonts
         curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
         fc-cache -f >/dev/null 2>&1 || true
@@ -269,13 +280,14 @@ jobs:
     - name: Commit Updated Physics Defaults
       if: env.SHOULD_SAVE_DEFAULTS == 'true'
       run: "git config user.name \"github-actions[bot]\"\ngit config user.email \"bot@localhost\"\ngit add factory_defaults.json\nif ! git diff --cached --quiet; then\n  git commit -m \"chore: update physics defaults from GitHub Actions UI\"\n  git pull --rebase --autostash origin main || true\n  git push\nfi\n"
-    - name: Generate & Render Physics Simulation via gemini-4-hydrogen
+    - name: Generate & Render Physics Simulation via Canvas2D Arcade Engine
       if: env.SKIP_RUN != 'true'
       env:
         GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
         GEMINI_MODEL: gemini-4-hydrogen
         PHYSICS_PROMPT: ${{ github.event.inputs.physics_prompt || '' }}
         GAME_STYLE: ${{ env.EFF_GAME_STYLE }}
+        GAME_MODE: ${{ github.event.inputs.game_mode || 'random' }}
         DURATION_SEC: ${{ env.EFF_DURATION_SEC }}
         ASPECT_RATIO: ${{ env.EFF_ASPECT_RATIO }}
       run: python scripts/physics_hydrogen_render.py
@@ -286,15 +298,21 @@ jobs:
         ENABLE_PRODUCTION_SUITE: 'true'
         STRICT_QC_GATE: 'true'
         VIDEO_FILE: ${{ env.PHYSICS_MP4 }}
+        PHYSICS_CONTEXT_FILE: ${{ env.PHYSICS_CONTEXT_FILE }}
         ASPECT_RATIO: ${{ env.EFF_ASPECT_RATIO || '9:16' }}
         CLIP_TITLE: ${{ env.PHYSICS_TITLE || env.EFF_GAME_STYLE || 'Physics Simulation' }}
         GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       run: |
+        EXTRA_ARGS=()
+        if [ -n "${PHYSICS_CONTEXT_FILE:-}" ] && [ -f "${PHYSICS_CONTEXT_FILE}" ]; then
+          EXTRA_ARGS+=(--script "${PHYSICS_CONTEXT_FILE}")
+        fi
         python scripts/production_delivery.py \
           --mode 08 \
           --video "${VIDEO_FILE}" \
           --aspect-ratio "${ASPECT_RATIO:-9:16}" \
           --title "${CLIP_TITLE}" \
+          "${EXTRA_ARGS[@]}" \
           --already-has-bgm
     - name: Send Physics MP4 to Telegram
       if: env.SKIP_RUN != 'true'

@@ -46,8 +46,17 @@ RAW_KEYS = os.getenv("GEMINI_API_KEYS", "").strip()
 MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip()
 PHYSICS_PROMPT = str(os.getenv("PHYSICS_PROMPT", "") or "").strip()
 GAME_STYLE = str(os.getenv("GAME_STYLE", "RANDOM_VIRAL") or "RANDOM_VIRAL").strip()
+GAME_MODE = str(os.getenv("GAME_MODE", "random") or "random").strip().lower()
 DURATION_SEC = max(15, min(60, int(str(os.getenv("DURATION_SEC", "30") or "30").strip())))
 ASPECT_RATIO = str(os.getenv("ASPECT_RATIO", "9:16") or "9:16").strip()
+
+ARCADE_GAME_MODES = (
+    "escaping_rings_timer",
+    "mega_rings_rainbow",
+    "exp_wall_race",
+    "ramp_rank_drop",
+)
+ARCADE_ENGINE_DIR = _SCRIPTS_DIR.parent / "engine" / "physics_arcade"
 
 FPS = max(30, min(60, int(str(os.getenv("PHYSICS_FPS", "60") or "60").strip())))
 SR = 44100
@@ -1965,13 +1974,300 @@ def test_and_render(js_code: str, hook_title: str, seed_val: int, tmp_dir: Path,
         return True, "", events
 
 
+def resolve_arcade_game_mode(
+    game_mode_env: str = "random",
+    game_style_env: str = "",
+    seed: int | None = None,
+) -> str:
+    """Resolve explicit game_mode or map legacy game_style / random to one of the 4 flagship themes."""
+    gm = str(game_mode_env or "").strip().lower()
+    if gm in ARCADE_GAME_MODES:
+        return gm
+    gs = str(game_style_env or "").strip().upper()
+    if "BOUNCING_RING" in gs:
+        return "escaping_rings_timer"
+    if "SCALE_SIMULATION" in gs:
+        return "mega_rings_rainbow"
+    if "BATTLE_ARENA" in gs:
+        return "exp_wall_race"
+    if "MULTIPLY_DROP" in gs:
+        return "ramp_rank_drop"
+    rng = random.Random(int(seed) if seed is not None else int(time.time()))
+    return rng.choice(ARCADE_GAME_MODES)
+
+
+def search_climax_seed(
+    game_mode: str,
+    *,
+    fps: int = 60,
+    seed_base: int | None = None,
+    max_attempts: int = 64,
+    width: int = 1080,
+    height: int = 1920,
+) -> dict:
+    """Run headless Node simulation to select a deterministic climax seed ending in 22-34s."""
+    sim_script = ARCADE_ENGINE_DIR / "headless_sim.mjs"
+    if not sim_script.is_file():
+        raise FileNotFoundError(f"Missing headless simulator: {sim_script}")
+    eff_base = int(seed_base if seed_base is not None else (int(time.time()) % 900000 + 1000))
+    cmd = [
+        "node",
+        str(sim_script),
+        "--mode", str(game_mode),
+        "--fps", str(int(fps)),
+        "--seed-base", str(eff_base),
+        "--max-attempts", str(int(max_attempts)),
+        "--width", str(int(width)),
+        "--height", str(int(height)),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if res.returncode != 0 or not res.stdout.strip():
+        raise RuntimeError(f"headless_sim failed (rc={res.returncode}): {(res.stderr or res.stdout)[:300]}")
+    plan = json.loads(res.stdout.strip().splitlines()[-1])
+    dur = float(plan.get("durationSec") or 0.0)
+    if not (22.0 <= dur <= 34.0):
+        raise RuntimeError(f"Climax duration out of bounds for {game_mode}: {dur:.2f}s (expected 22-34s)")
+    if not plan.get("ok"):
+        raise RuntimeError(f"No strict climax seed found for {game_mode}: {plan.get('telemetry')}")
+    return plan
+
+
+def render_arcade_mode(
+    game_mode: str,
+    *,
+    out_mp4: Path,
+    tmp_dir: Path,
+    seed_base: int | None = None,
+    fps: int | None = None,
+    width: int = 1080,
+    height: int = 1920,
+    keys: list[str] | None = None,
+) -> dict:
+    """Headless seed-search -> Playwright Canvas2D frame-stepping -> 48kHz harmonic WAV -> H.264 MP4."""
+    eff_fps = int(fps if fps is not None else FPS)
+    eff_w = int(width)
+    eff_h = int(height)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    raw_mp4 = tmp_dir / "video_only.mp4"
+    events_json = tmp_dir / "events.json"
+    wav_file = tmp_dir / "audio_48k.wav"
+
+    plan = search_climax_seed(
+        game_mode,
+        fps=eff_fps,
+        seed_base=seed_base,
+        max_attempts=64,
+        width=eff_w,
+        height=eff_h,
+    )
+    seed_val = int(plan["seed"])
+    params = plan.get("params") or {}
+    dur_sec = float(plan["durationSec"])
+    total_frames = max(1, int(round(dur_sec * eff_fps)))
+    dt = 1.0 / float(eff_fps)
+    dar_str = "16/9" if eff_w >= eff_h else "9/16"
+
+    print(
+        f"🎯 [Mode 08 Climax Seed] mode={game_mode} seed={seed_val} attempts={plan.get('searchAttempts')} "
+        f"dur={dur_sec:.2f}s climax={plan.get('climaxTime')}s | {plan.get('summary')}",
+        flush=True,
+    )
+
+    html_file = ARCADE_ENGINE_DIR / "index.html"
+    if not html_file.is_file():
+        raise FileNotFoundError(f"Missing arcade engine HTML: {html_file}")
+
+    sample_idxs = {
+        min(total_frames - 1, max(0, int(eff_fps * 1.0))),
+        min(total_frames - 1, max(0, int(total_frames * 0.28))),
+        min(total_frames - 1, max(0, int(total_frames * 0.62))),
+        max(0, total_frames - 2),
+    }
+    sample_jpegs: list[bytes] = []
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        page = browser.new_page(viewport={"width": eff_w, "height": eff_h}, device_scale_factor=1)
+        page.goto(html_file.resolve().as_uri(), wait_until="load")
+        page.evaluate("() => (document.fonts && document.fonts.ready) ? document.fonts.ready.then(() => true) : true")
+        boot = page.evaluate(
+            "(cfg) => window.initArcade(cfg)",
+            {"mode": game_mode, "seed": seed_val, "width": eff_w, "height": eff_h, "fps": eff_fps, "params": params},
+        )
+        if not boot or not boot.get("ok"):
+            browser.close()
+            raise RuntimeError(f"Arcade initArcade failed: {boot}")
+
+        ff_cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "image2pipe", "-vcodec", "mjpeg", "-r", str(eff_fps),
+            "-i", "-",
+            "-vf", f"scale={eff_w}:{eff_h}:in_range=full:out_range=tv,format=yuv420p,setsar=1,setdar={dar_str}",
+            "-map_metadata", "-1",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+            "-color_range", "tv", "-colorspace", "bt709",
+            "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-maxrate", "8M", "-bufsize", "16M",
+            "-pix_fmt", "yuv420p",
+            str(raw_mp4),
+        ]
+        proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE)
+        try:
+            for fr in range(total_frames):
+                step_info = page.evaluate("(d) => window.stepFrame(d)", dt)
+                b64_url = page.evaluate("(q) => window.captureFrame(q)", 0.92)
+                if not isinstance(b64_url, str) or not b64_url.startswith("data:image/jpeg;base64,"):
+                    raise RuntimeError(f"Frame {fr} capture failed: {str(b64_url)[:180]}")
+                jb = base64.b64decode(b64_url.split(",", 1)[1])
+                proc.stdin.write(jb)
+                if fr in sample_idxs:
+                    sample_jpegs.append(jb)
+                if (fr + 1) % (eff_fps * 5) == 0 or (fr + 1) == total_frames:
+                    print(f"🎞️ Rendered {fr + 1}/{total_frames} frames ({(fr + 1) / eff_fps:.1f}s)...", flush=True)
+                if step_info and step_info.get("done") and fr + 1 >= int(22.0 * eff_fps):
+                    break
+        finally:
+            if proc.stdin and not proc.stdin.closed:
+                proc.stdin.close()
+            rc = proc.wait()
+
+        events = page.evaluate("() => window.getEvents() || []")
+        dbg_final = page.evaluate("() => window.getDebugState() || {}")
+        browser.close()
+
+    if rc != 0 or not raw_mp4.is_file():
+        raise RuntimeError(f"FFmpeg encode error (rc={rc})")
+
+    active_ok, active_reason = _check_physics_frames_active(sample_jpegs, expected_size=(eff_w, eff_h))
+    if not active_ok:
+        raise RuntimeError(f"Rendered frame check failed: {active_reason}")
+
+    dbg_ok, dbg_reason = _validate_debug_telemetry(dbg_final)
+    if not dbg_ok:
+        raise RuntimeError(dbg_reason)
+
+    rendered_texts = [str(x) for x in (dbg_final.get("texts") or [])]
+    if "@wureq" not in rendered_texts:
+        raise RuntimeError("Missing @wureq channel watermark in rendered frames")
+    thai_hit = [t for t in rendered_texts if THAI_CHAR_RE.search(t)]
+    if thai_hit:
+        raise RuntimeError(f"Thai characters leaked into Mode 08 UI: {thai_hit[:3]}")
+
+    # Persist real physics events.json and synthesize 48kHz stereo harmonic WAV
+    events_json.write_text(json.dumps(events, ensure_ascii=False), encoding="utf-8")
+    actual_dur = float(dbg_final.get("durationSec") or dur_sec)
+
+    arcade_dir_str = str(ARCADE_ENGINE_DIR)
+    if arcade_dir_str not in sys.path:
+        sys.path.insert(0, arcade_dir_str)
+    import audio_synth  # noqa: E402
+
+    print(
+        f"🔊 Synthesizing 48kHz stereo harmonic ASMR audio from {len(events)} real physics events...",
+        flush=True,
+    )
+    synth_info = audio_synth.synthesize_arcade_wav(
+        events,
+        actual_dur,
+        wav_file,
+        sample_rate=48000,
+        mode=game_mode,
+        max_polyphony=8,
+    )
+    print(
+        f"🎹 [Audio Synth] {synth_info['sample_rate']}Hz stereo | "
+        f"synth={synth_info['synthesized_events']}/{synth_info['raw_events']} | "
+        f"maxPoly={synth_info['max_polyphony']}",
+        flush=True,
+    )
+
+    mux = subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-i", str(raw_mp4),
+            "-i", str(wav_file),
+            "-c:v", "copy",
+            "-c:a", "aac", "-ar", "48000", "-b:a", "192k",
+            "-shortest", "-movflags", "+faststart",
+            str(out_mp4),
+        ],
+        capture_output=True, text=True, timeout=120,
+    )
+    if mux.returncode != 0 or not out_mp4.is_file():
+        raise RuntimeError(f"Audio mux failed: {mux.stderr}")
+
+    title = enforce_english_only(dbg_final.get("title") or plan.get("title"), "Neon Physics ASMR Simulation")
+    caption = ensure_english_hashtags(dbg_final.get("caption") or plan.get("caption") or "")
+    context_txt = (
+        f"Mode: {game_mode}\n"
+        f"Title: {title}\n"
+        f"Summary: {enforce_english_only(dbg_final.get('summary') or plan.get('summary'), title)}\n"
+        f"Duration: {actual_dur:.2f}s\n"
+        f"Watermark: @wureq\n"
+        "Language: 100% English Short-form (YouTube Shorts + TikTok + Facebook Reels)\n"
+        "Required hashtags: #oddlysatisfying #physics #asmr #simulation #shorts\n"
+    )
+    ctx_path = Path("/tmp") / f"mode08_context_{seed_val}.txt"
+    ctx_path.write_text(context_txt, encoding="utf-8")
+
+    return {
+        "video_path": str(out_mp4),
+        "events_count": len(events),
+        "synth_info": synth_info,
+        "seed": seed_val,
+        "game_mode": game_mode,
+        "duration_sec": actual_dur,
+        "climax_time": dbg_final.get("climaxTime"),
+        "title": title,
+        "caption": caption,
+        "summary": dbg_final.get("summary") or plan.get("summary"),
+        "context_path": str(ctx_path),
+        "telemetry": dbg_final,
+    }
+
+
 def main():
     keys = [k.strip() for k in RAW_KEYS.split(",") if k.strip()]
-    seed_val = int(time.time()) % 100000
-    rng = random.Random(seed_val)
-
+    seed_val = int(time.time()) % 900000 + 1000
     tmp_dir = Path("_phys_tmp")
     tmp_dir.mkdir(exist_ok=True)
+
+    explicit_mode = GAME_MODE in ARCADE_GAME_MODES
+    use_legacy_custom = bool(PHYSICS_PROMPT) and not explicit_mode
+
+    if not use_legacy_custom:
+        chosen_mode = resolve_arcade_game_mode(GAME_MODE, GAME_STYLE, seed=seed_val)
+        out_mp4 = Path(f"physics_{chosen_mode}_{seed_val}.mp4")
+        print(
+            f"🎬 [Mode 08 Canvas2D Arcade] game_mode={chosen_mode} (input={GAME_MODE}) {W}x{H}@{FPS}fps",
+            flush=True,
+        )
+        res = render_arcade_mode(
+            chosen_mode,
+            out_mp4=out_mp4,
+            tmp_dir=tmp_dir,
+            seed_base=seed_val,
+            fps=FPS,
+            width=W,
+            height=H,
+            keys=keys,
+        )
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        full_caption = f"{res['title']}\n{res['caption']}"
+        write_gh_env_multiline("PHYSICS_MP4", str(out_mp4))
+        write_gh_env_multiline("PHYSICS_CAPTION", full_caption)
+        write_gh_env_multiline("PHYSICS_TITLE", res["title"])
+        write_gh_env_multiline("PHYSICS_GAME_MODE", chosen_mode)
+        write_gh_env_multiline("PHYSICS_CONTEXT_FILE", res["context_path"])
+        print(
+            f"✅ Done! {out_mp4} ({out_mp4.stat().st_size / (1024 * 1024):.1f} MB) "
+            f"| Mode: {chosen_mode} | {res['summary']}",
+            flush=True,
+        )
+        return
+
+    # Legacy custom PHYSICS_PROMPT path (only when user supplies custom prompt & game_mode=random)
+    rng = random.Random(seed_val)
     raw_mp4 = tmp_dir / "video_only.mp4"
     wav_file = tmp_dir / "audio.wav"
 
@@ -1989,71 +2285,34 @@ def main():
     caption = fb_caption
     js_code = build_studio_game_js(template, palette_key)
 
-    if PHYSICS_PROMPT:
-        # Custom user prompt mode: allow Gemini to generate custom JS with strict English + containment checks
-        if keys:
-            base_prompt = build_generation_prompt(PHYSICS_PROMPT, GAME_STYLE)
-            gen = call_hydrogen_json(base_prompt, keys, require_js_code=True)
-            if gen and gen.get("js_code"):
-                game_title = enforce_english_only(gen.get("game_title"), fb_title)
-                hook_title = enforce_english_only(gen.get("hook_title"), fb_hook)[:32]
-                caption = ensure_english_hashtags(gen.get("caption") or fb_caption)
-                cand_js = str(gen["js_code"]).strip()
-                if not THAI_CHAR_RE.search(cand_js):
-                    js_code = cand_js
-                else:
-                    print("⚠️ Custom JS contained Thai characters -> keeping Studio Neon engine", flush=True)
-    else:
-        # Flagship Studio Neon mode: bulletproof physics/visual engine + fresh free-Gemini English theme
-        if keys:
-            theme = call_studio_theme_json(template, keys)
-            if isinstance(theme, dict):
-                game_title = enforce_english_only(theme.get("game_title"), fb_title)
-                hook_title = enforce_english_only(theme.get("hook_title"), fb_hook)[:30]
-                caption = ensure_english_hashtags(theme.get("caption") or fb_caption)
-                cand_pal = str(theme.get("palette") or "").strip().lower()
-                if cand_pal in STUDIO_PALETTES:
-                    palette_key = cand_pal
-        js_code = build_studio_game_js(template, palette_key)
-
-    print(
-        f"🎬 [Mode 08 Studio Neon] template={template} palette={palette_key} "
-        f"{W}x{H}@{FPS}fps | hook='{hook_title}' | title='{game_title}'",
-        flush=True,
-    )
+    if keys:
+        base_prompt = build_generation_prompt(PHYSICS_PROMPT, GAME_STYLE)
+        gen = call_hydrogen_json(base_prompt, keys, require_js_code=True)
+        if gen and gen.get("js_code"):
+            game_title = enforce_english_only(gen.get("game_title"), fb_title)
+            hook_title = enforce_english_only(gen.get("hook_title"), fb_hook)[:32]
+            caption = ensure_english_hashtags(gen.get("caption") or fb_caption)
+            cand_js = str(gen["js_code"]).strip()
+            if not THAI_CHAR_RE.search(cand_js):
+                js_code = cand_js
+            else:
+                print("⚠️ Custom JS contained Thai characters -> keeping Studio Neon engine", flush=True)
 
     ok, err, events = test_and_render(js_code, hook_title, seed_val, tmp_dir, raw_mp4)
-    if not ok and PHYSICS_PROMPT and keys and js_code != FALLBACK_JS:
-        print(f"⚠️ Custom code check failed: {err} -> retrying repair once...", flush=True)
-        repair_prompt = (
-            f"Fix this HTML5 2D Canvas physics simulation error:\n{err}\n\n"
-            f"Strict requirements: {W}x{H}, 100% ENGLISH ONLY (zero Thai), hard walls/ceiling below y=H*0.215, "
-            f"clean bottom tray consumption, window.initGame & window.stepAndDraw.\n\n"
-            f"Original JS:\n{js_code}\n\n"
-            'Return JSON: {"game_title": "...", "hook_title": "...", "caption": "...", "js_code": "..."}'
-        )
-        fixed = call_hydrogen_json(repair_prompt, keys, require_js_code=True)
-        if fixed and fixed.get("js_code"):
-            cand_js = str(fixed["js_code"]).strip()
-            if not THAI_CHAR_RE.search(cand_js):
-                game_title = enforce_english_only(fixed.get("game_title"), fb_title)
-                hook_title = enforce_english_only(fixed.get("hook_title"), fb_hook)[:30]
-                caption = ensure_english_hashtags(fixed.get("caption") or fb_caption)
-                js_code = cand_js
-                ok, err, events = test_and_render(js_code, hook_title, seed_val, tmp_dir, raw_mp4)
-
     if not ok:
-        print(f"⚠️ Switching to verified Studio Neon Fallback (reason: {err})", flush=True)
-        fb_default = STUDIO_PRESETS["MULTIPLY_DROP"][0]
-        game_title = fb_default["game_title"]
-        hook_title = fb_default["hook_title"]
-        caption = fb_default["caption"]
-        ok, err, events = test_and_render(FALLBACK_JS, hook_title, seed_val, tmp_dir, raw_mp4)
-        assert ok, f"❌ Fallback render failed: {err}"
+        print(f"⚠️ Switching to verified Canvas2D Arcade fallback (reason: {err})", flush=True)
+        chosen_mode = resolve_arcade_game_mode("random", GAME_STYLE, seed=seed_val)
+        out_mp4 = Path(f"physics_{chosen_mode}_{seed_val}.mp4")
+        res = render_arcade_mode(chosen_mode, out_mp4=out_mp4, tmp_dir=tmp_dir, seed_base=seed_val, fps=FPS, width=W, height=H)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        write_gh_env_multiline("PHYSICS_MP4", str(out_mp4))
+        write_gh_env_multiline("PHYSICS_CAPTION", f"{res['title']}\n{res['caption']}")
+        write_gh_env_multiline("PHYSICS_TITLE", res["title"])
+        write_gh_env_multiline("PHYSICS_GAME_MODE", chosen_mode)
+        write_gh_env_multiline("PHYSICS_CONTEXT_FILE", res["context_path"])
+        return
 
-    print(f"🔊 Synthesizing 44.1kHz stereo pentatonic ASMR audio from {len(events)} raw events...", flush=True)
     synthesize_audio_from_events(events, DURATION_SEC, wav_file)
-
     out_mp4 = Path(f"physics_hydrogen_{seed_val}.mp4")
     mux = subprocess.run(
         [

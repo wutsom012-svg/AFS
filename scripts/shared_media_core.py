@@ -588,7 +588,7 @@ def ffprobe_video_meta(mp4_path: Path, meta: Optional[dict] = None) -> Tuple[int
 
 def make_tg_thumbnail(mp4_path: Path, w: int, h: int) -> Optional[Path]:
     thumb_path = mp4_path.with_name(mp4_path.stem + "_tgthumb.jpg")
-    scale_expr = "scale=-2:320" if h >= w else "scale=320:-2"
+    scale_expr = "scale=-2:320,setsar=1" if h >= w else "scale=320:-2,setsar=1"
     try:
         r = subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-ss", "1.0", "-i", str(mp4_path), "-vframes", "1", "-vf", scale_expr, "-q:v", "4", str(thumb_path)],
@@ -638,9 +638,11 @@ def send_telegram_video(
         return False
     vw, vh, vdur = ffprobe_video_meta(mp4_path, meta)
     send_mp4 = compress_for_telegram(mp4_path, vdur)
+    if send_mp4 != mp4_path:
+        vw, vh, vdur = ffprobe_video_meta(send_mp4, {"width": vw, "height": vh, "total_duration": vdur})
     thumb_path = make_tg_thumbnail(send_mp4, vw, vh)
     fname = filename or mp4_path.name
-    print(f"📐 [Core TG Meta] {vw}x{vh} | {vdur}s | thumb={'OK' if thumb_path else 'none'} -> {channel_label}", flush=True)
+    print(f"📐 [Core TG Meta] {vw}x{vh} | {vdur}s | supports_streaming=true | thumb={'OK' if thumb_path else 'none'} -> {channel_label}", flush=True)
     payload_data = {
         "chat_id": chat_id,
         "caption": str(caption or "")[:1000],

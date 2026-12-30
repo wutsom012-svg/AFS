@@ -12,18 +12,20 @@ def get_video_meta(video_path: str):
         cmd = [
             "ffprobe", "-v", "error",
             "-select_streams", "v:0",
-            "-show_entries", "stream=width,height,duration",
+            "-show_entries", "stream=width,height,duration:format=duration",
             "-of", "json",
-            video_path
+            video_path,
         ]
         out = subprocess.check_output(cmd, text=True)
-        stream = json.loads(out)["streams"][0]
-        w = int(stream.get("width", 1080))
-        h = int(stream.get("height", 1920))
-        dur = int(float(stream.get("duration", 0)))
+        info = json.loads(out)
+        stream = (info.get("streams") or [{}])[0]
+        w = int(stream.get("width") or 1080)
+        h = int(stream.get("height") or 1920)
+        raw_dur = (info.get("format") or {}).get("duration") or stream.get("duration") or 0
+        dur = max(1, int(round(float(raw_dur)))) if float(raw_dur or 0) > 0 else 1
         return w, h, dur
     except Exception:
-        return 1080, 1920, 0
+        return 1080, 1920, 1
 
 def send_video(video_path: str, caption: str):
     if not TOKEN or not CHAT_ID:
@@ -35,12 +37,11 @@ def send_video(video_path: str, caption: str):
     data = {
         "chat_id": CHAT_ID,
         "caption": caption[:1000],
-        "width": w,
-        "height": h,
+        "width": str(w),
+        "height": str(h),
+        "duration": str(max(1, int(dur))),
         "supports_streaming": "true",
     }
-    if dur > 0:
-        data["duration"] = dur
     with open(video_path, "rb") as f:
         resp = requests.post(url, data=data, files={"video": f}, timeout=180)
     if not resp.ok:

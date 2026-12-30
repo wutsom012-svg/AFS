@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1080, height=1920, initial-scale=1.0" />
+  <title>Physics Arcade Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="stage">
+    <canvas id="arcade-canvas" width="1080" height="1920"></canvas>
+  </div>
+  <script src="core.js"></script>
+  <script src="theme_escaping_rings.js"></script>
+  <script src="theme_mega_rings.js"></script>
+  <script src="theme_exp_wall_race.js"></script>
+  <script src="theme_ramp_rank_drop.js"></script>
+  <script>
+    (function () {
+      var _canvas = document.getElementById("arcade-canvas");
+      var _ctx = _canvas.getContext("2d");
+      var _rt = null;
+      var _theme = null;
+      var _frame = 0;
+
+      window.initArcade = function (config) {
+        var cfg = config || {};
+        var mode = String(cfg.mode || "escaping_rings_timer");
+        var width = Number(cfg.width || 1080);
+        var height = Number(cfg.height || 1920);
+        var fps = Number(cfg.fps || 60);
+        var seed = (Number(cfg.seed || 1) >>> 0) || 1;
+        var params = cfg.params || {};
+
+        _canvas.width = width;
+        _canvas.height = height;
+        _canvas.style.width = width + "px";
+        _canvas.style.height = height + "px";
+
+        _rt = window.PhysicsArcadeCore.createRuntime({
+          mode: mode,
+          width: width,
+          height: height,
+          fps: fps,
+          seed: seed,
+          headless: false,
+        });
+        var factory = window.PhysicsArcadeCore.themes[mode];
+        if (typeof factory !== "function") {
+          throw new Error("Unknown arcade theme mode: " + mode);
+        }
+        _theme = factory(_rt, params);
+        _frame = 0;
+        if (_rt.trail) _rt.trail.clear();
+        return { ok: true, mode: mode, seed: seed, width: width, height: height, fps: fps };
+      };
+
+      window.stepFrame = function (dt) {
+        if (!_theme || !_rt) {
+          throw new Error("Arcade not initialized; call window.initArcade first");
+        }
+        var res = _theme.step(_ctx, Number(dt || (1 / _rt.fps)));
+        _frame++;
+        return { frame: _frame, t: res.t, done: Boolean(res.done), phase: res.phase };
+      };
+
+      window.captureFrame = function (quality) {
+        return _canvas.toDataURL("image/jpeg", quality == null ? 0.92 : Number(quality));
+      };
+
+      window.getEvents = function () {
+        return _rt ? _rt.events : [];
+      };
+
+      window.getDebugState = function () {
+        return _theme ? _theme.getDebugState() : null;
+      };
+    })();
+  </script>
+</body>
+</html>

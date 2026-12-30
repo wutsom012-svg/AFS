@@ -502,7 +502,7 @@ def normalize_seo_pack(
         ys_cap_raw = _strip_timestamps_lines(_strip_inline_hashtags(ys_raw.get("caption") or ys_raw.get("description_intro") or ""))
         if eng_only:
             ys_cap_raw = _strip_thai_chars(ys_cap_raw)
-            ys_default = f"{clean_title}\nWatch until the final drop — which multiplier wins?"
+            ys_default = f"{clean_title}\nWatch until the final second — did it make it?"
         else:
             ys_default = f"{clean_title}\nดูจบแล้วคิดยังไง พิมพ์คุยกันได้เลย"
         ys_caption = _clamp_max_lines(ys_cap_raw, ys_default, max_lines=2)
@@ -518,7 +518,7 @@ def normalize_seo_pack(
         tt_cap_raw = _strip_timestamps_lines(_strip_inline_hashtags(tt_raw.get("caption")))
         if eng_only:
             tt_cap_raw = _strip_thai_chars(tt_cap_raw)
-            tt_default = f"{clean_title}\nWhich slot wins at the end? Comment your guess!"
+            tt_default = f"{clean_title}\nWait for the climax! Sound ON for physics ASMR."
         else:
             tt_default = (
                 f"{clean_title} ฟังแล้วสะดุดใจไหม\n"

@@ -417,6 +417,244 @@ class TestMode08PhysicsFixes(unittest.TestCase):
                 self.assertEqual(smc_data["duration"], "30")
                 self.assertEqual(smc_data["supports_streaming"], "true")
 
+    def test_arcade_engine_4_modes_climax_english_and_watermark(self) -> None:
+        if not shutil.which("node"):
+            self.skipTest("node required for headless arcade physics simulation")
+
+        eng_dir = ROOT / "engine" / "physics_arcade"
+        core_src = (eng_dir / "core.js").read_text(encoding="utf-8")
+        self.assertIn("globalCompositeOperation", core_src)
+        self.assertIn("shadowBlur", core_src)
+        self.assertIn("destination-out", core_src)
+        self.assertIn("@wureq", core_src)
+
+        for mode in phr.ARCADE_GAME_MODES:
+            with self.subTest(game_mode=mode):
+                plan = phr.search_climax_seed(mode, fps=60, seed_base=42001, max_attempts=64)
+                self.assertTrue(plan["ok"], plan)
+                self.assertGreaterEqual(plan["durationSec"], 22.0, plan)
+                self.assertLessEqual(plan["durationSec"], 34.0, plan)
+                self.assertGreaterEqual(plan["eventsCount"], 25, plan)
+
+                dbg = plan["telemetry"]
+                self.assertEqual(dbg["hudViolations"], 0, dbg)
+                self.assertEqual(dbg["wallViolations"], 0, dbg)
+                self.assertEqual(dbg["floorViolations"], 0, dbg)
+
+                texts = dbg["texts"]
+                self.assertIn("@wureq", texts, f"Missing @wureq in {mode}")
+                blob = "\n".join(texts + [plan["title"], plan["caption"], plan["summary"]])
+                self.assertIsNone(phr.THAI_CHAR_RE.search(blob), f"Thai leaked in {mode}: {blob}")
+
+                if mode == "escaping_rings_timer":
+                    self.assertEqual(dbg["ringsCleared"], 20, dbg)
+                    self.assertGreaterEqual(dbg["escapedWith"], 0.10, dbg)
+                    self.assertLessEqual(dbg["escapedWith"], 0.80, dbg)
+                    self.assertIn("CAN IT ESCAPE?", texts)
+                    self.assertIn("20 RINGS IN 20 SECONDS", texts)
+                    self.assertIn("ESCAPED!", texts)
+                elif mode == "mega_rings_rainbow":
+                    self.assertEqual(dbg["ringsCleared"], 320, dbg)
+                    self.assertGreaterEqual(dbg["reversingGapDuration"], 2.0, dbg)
+                    self.assertIn("LAST RING: REVERSING GAP", texts)
+                    self.assertIn("ALL 320 CLEARED", texts)
+                elif mode == "exp_wall_race":
+                    self.assertEqual(dbg["winner"], "3X", dbg)
+                    self.assertGreaterEqual(dbg["overtakeWall"], 29, dbg)
+                    self.assertLessEqual(dbg["overtakeWall"], 30, dbg)
+                    self.assertEqual(dbg["rightWalls"], 30, dbg)
+                    self.assertIn("3X TEAM WINS!", texts)
+                elif mode == "ramp_rank_drop":
+                    self.assertGreaterEqual(dbg["winningAttempt"], 10, dbg)
+                    self.assertLessEqual(dbg["winningAttempt"], 15, dbg)
+                    self.assertEqual(dbg["bestTier"], 9, dbg)
+                    self.assertGreaterEqual(dbg["newBestCount"], 4, dbg)
+                    self.assertTrue(dbg["slowMoTriggered"], dbg)
+                    self.assertIn("SLOW-MO", texts)
+                    self.assertIn(f"DID YOU GUESS {dbg['winningAttempt']}?", texts)
+
+    def test_arcade_engine_playwright_renders_1080x1920_active_frames(self) -> None:
+        if phr.sync_playwright is None:
+            self.skipTest("playwright required for Canvas2D render test")
+
+        import base64
+
+        html_file = ROOT / "engine" / "physics_arcade" / "index.html"
+        jpegs = []
+        with phr.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)
+            page.goto(html_file.resolve().as_uri(), wait_until="load")
+            boot = page.evaluate(
+                "(cfg) => window.initArcade(cfg)",
+                {"mode": "escaping_rings_timer", "seed": 42001, "width": 1080, "height": 1920, "fps": 30, "params": {}},
+            )
+            self.assertTrue(boot["ok"])
+            for fr in range(65):
+                page.evaluate("(d) => window.stepFrame(d)", 1.0 / 30.0)
+                if fr in (0, 20, 40, 64):
+                    url = page.evaluate("(q) => window.captureFrame(q)", 0.85)
+                    self.assertTrue(url.startswith("data:image/jpeg;base64,"))
+                    jpegs.append(base64.b64decode(url.split(",", 1)[1]))
+            events = page.evaluate("() => window.getEvents()")
+            dbg = page.evaluate("() => window.getDebugState()")
+            browser.close()
+
+        ok, reason = phr._check_physics_frames_active(jpegs, expected_size=(1080, 1920))
+        self.assertTrue(ok, reason)
+        self.assertGreater(len(events), 0)
+        self.assertIn("@wureq", dbg["texts"])
+
+    def test_audio_synth_48khz_instruments_polyphony_and_mastering(self) -> None:
+        import wave
+
+        eng_dir = str(ROOT / "engine" / "physics_arcade")
+        if eng_dir not in sys.path:
+            sys.path.insert(0, eng_dir)
+        import audio_synth as aus  # noqa: E402
+
+        events = [
+            {"t": 0.05, "type": "note", "instrument": "piano_glock", "midi": 69, "dur": 0.30, "gain": 0.24, "pan": 0.4},
+            {"t": 0.40, "type": "note", "instrument": "kalimba_glock", "midi": 76, "dur": 0.28, "gain": 0.22, "pan": 0.6},
+            {"t": 1.10, "type": "woodblock", "instrument": "woodblock_rimshot", "freq": 620, "dur": 0.09, "gain": 0.22, "pan": 0.3},
+            {"t": 1.50, "type": "wall_break", "instrument": "woodblock_rimshot", "freq": 780, "dur": 0.22, "gain": 0.28, "pan": 0.7},
+            {"t": 2.20, "type": "bouncy_synth", "instrument": "bouncy_synth", "midi": 72, "dur": 0.22, "gain": 0.24, "pan": 0.5},
+            {"t": 3.00, "type": "new_best", "instrument": "bouncy_synth", "midi": 79, "dur": 0.45, "gain": 0.28, "pan": 0.5},
+            {"t": 10.00, "type": "pitch_rise", "instrument": "bouncy_synth", "midi": 67, "dur": 1.10, "gain": 0.25, "pan": 0.5},
+            {"t": 20.50, "type": "celebratory_chord", "instrument": "piano_glock", "midi": 72, "dur": 1.0, "gain": 0.34, "pan": 0.5},
+        ]
+        # Add 150-event dense burst to prove polyphony cap <= 8
+        for i in range(150):
+            events.append({"t": 5.0 + i * 0.004, "type": "note", "instrument": "piano_glock", "midi": 69 + (i % 12), "dur": 0.32, "gain": 0.20})
+
+        with tempfile.TemporaryDirectory() as td:
+            wav_p = Path(td) / "arcade_48k.wav"
+            info = aus.synthesize_arcade_wav(events, 24.0, wav_p, sample_rate=48000, mode="escaping_rings_timer", max_polyphony=8)
+            self.assertEqual(info["sample_rate"], 48000)
+            self.assertEqual(info["channels"], 2)
+            self.assertLessEqual(info["max_polyphony"], 8)
+            with wave.open(str(wav_p), "rb") as wf:
+                self.assertEqual(wf.getframerate(), 48000)
+                self.assertEqual(wf.getnchannels(), 2)
+                self.assertEqual(wf.getsampwidth(), 2)
+
+            if not shutil.which("ffmpeg"):
+                self.skipTest("ffmpeg required for LUFS/silencedetect verification")
+
+            master_wav = Path(td) / "master_48k.wav"
+            am.normalize_and_duck_audio(
+                wav_p,
+                master_wav,
+                bgm_path=None,
+                auto_pick_bgm=False,
+                target_lufs=-14.5,
+                true_peak_db=-1.5,
+                sample_rate=48000,
+                two_pass_linear=True,
+                compress_transients=True,
+                trim_opening_silence=True,
+            )
+            st = am._measure_loudnorm_stats(master_wav, target_lufs=-14.5, true_peak_db=-1.5, detect_opening=True)
+            self.assertIsNotNone(st)
+            self.assertGreaterEqual(st["input_i"], -16.0, st)
+            self.assertLessEqual(st["input_i"], -14.0, st)
+            self.assertLessEqual(st["input_tp"], -1.0, st)
+            self.assertLessEqual(st.get("opening_silence_sec", 0.0), 0.5, st)
+
+            sd = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-nostats", "-i", str(master_wav), "-af", "silencedetect=noise=-45dB:d=3.0", "-f", "null", "-"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(sd.returncode, 0, sd.stderr)
+            self.assertNotIn("silence_duration", sd.stderr)
+
+    def test_telegram_sendvideo_payload_all_helpers(self) -> None:
+        import production_delivery as pd  # noqa: E402
+        import telegram_bot as tgb  # noqa: E402
+
+        portrait_json = json.dumps({
+            "streams": [{"width": 1080, "height": 1920, "duration": "28.4"}],
+            "format": {"duration": "28.4"},
+        })
+        fake_resp = mock.MagicMock(status_code=200, ok=True)
+        fake_resp.json.return_value = {"ok": True}
+
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = Path(td) / "clip.mp4"
+            mp4.write_bytes(b"\x00" * 50_000)
+            cap = Path(td) / "clip_caption.txt"
+            cap.write_text("English caption #shorts", encoding="utf-8")
+
+            # 1) production_delivery.send_video_to_telegram
+            with (
+                mock.patch("shared_media_core.subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=portrait_json, stderr="")),
+                mock.patch.object(smc, "make_tg_thumbnail", return_value=None),
+                mock.patch("shared_media_core.requests.post", return_value=fake_resp) as m_post,
+            ):
+                ok = pd.send_video_to_telegram(mp4, "Test", bot_token="tok", chat_id="chat")
+                self.assertTrue(ok)
+                sent = m_post.call_args.kwargs["data"]
+                self.assertEqual(sent["width"], "1080")
+                self.assertEqual(sent["height"], "1920")
+                self.assertEqual(sent["duration"], "28")
+                self.assertEqual(sent["supports_streaming"], "true")
+
+            # 2) deliver_companions_to_telegram uses English header for Mode 08
+            bundle = {"mode": "08", "aspect_ratio": "9:16", "caption_path": str(cap)}
+            with mock.patch("production_delivery.shared_media_core.send_telegram_document", return_value=True) as m_doc:
+                pd.deliver_companions_to_telegram("EP08", bundle, bot_token="tok", chat_id="chat")
+                doc_caption = m_doc.call_args[0][1]
+                self.assertIsNone(phr.THAI_CHAR_RE.search(doc_caption), doc_caption)
+
+            # 3) send_to_telegram fallback when ffprobe returns empty + thumbnail attachment
+            fake_thumb = Path(td) / "thumb.jpg"
+            fake_thumb.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 2000)
+            with (
+                mock.patch.object(stg, "VIDEO_FILE_HINT", str(mp4)),
+                mock.patch.object(stg, "ANIME_BOT_TOKEN", "tok"),
+                mock.patch.object(stg, "ANIME_CHAT_ID", "chat"),
+                mock.patch.object(stg, "PHYSICS_BOT_TOKEN", "tok_p"),
+                mock.patch.object(stg, "PHYSICS_CHAT_ID", "chat_p"),
+                mock.patch.object(stg, "TELEGRAM_TARGET", "PHYSICS"),
+                mock.patch.object(stg, "ASPECT_RATIO", "9:16"),
+                mock.patch.object(stg, "ffprobe_video_meta", return_value=(0, 0, 27)),
+                mock.patch.object(stg, "make_tg_thumbnail", return_value=fake_thumb),
+                mock.patch("send_to_telegram.requests.post", return_value=fake_resp) as m_stg_post,
+                mock.patch("production_delivery.load_delivery_bundle", return_value={}),
+            ):
+                stg.main()
+                sd = m_stg_post.call_args.kwargs["data"]
+                self.assertEqual((sd["width"], sd["height"], sd["duration"], sd["supports_streaming"]), ("1080", "1920", "27", "true"))
+                self.assertIn("thumbnail", m_stg_post.call_args.kwargs["files"])
+
+            # 4) telegram_bot.send_video always sends string width/height/duration/supports_streaming
+            with (
+                mock.patch.object(tgb, "TOKEN", "tok"),
+                mock.patch.object(tgb, "CHAT_ID", "chat"),
+                mock.patch("telegram_bot.subprocess.check_output", return_value=portrait_json),
+                mock.patch("telegram_bot.requests.post", return_value=fake_resp) as m_bot_post,
+            ):
+                tgb.send_video(str(mp4), "cap")
+                bd = m_bot_post.call_args.kwargs["data"]
+                self.assertEqual((bd["width"], bd["height"], bd["duration"], bd["supports_streaming"]), ("1080", "1920", "28", "true"))
+
+    def test_arcade_workflow_game_mode_and_free_defaults(self) -> None:
+        wf_raw = (ROOT / ".github" / "workflows" / "arcade_asmr_factory.yml").read_text(encoding="utf-8")
+        self.assertNotIn("HF_TOKEN", wf_raw)
+        self.assertIn("fonts-inter", wf_raw)
+        self.assertIn("fonts-montserrat", wf_raw)
+        wf = yaml.safe_load(wf_raw)
+        on_cfg = wf.get(True) if True in wf else wf.get("on", {})
+        inputs = on_cfg["workflow_dispatch"]["inputs"]
+        self.assertIn("game_mode", inputs)
+        self.assertEqual(inputs["game_mode"]["default"], "random")
+        for m in ("random",) + phr.ARCADE_GAME_MODES:
+            self.assertIn(m, inputs["game_mode"]["options"])
+        self.assertIs(inputs["use_paid_image"]["default"], False)
+        run_steps = wf["jobs"]["run_physics_game"]["steps"]
+        render_step = next(s for s in run_steps if "physics_hydrogen_render.py" in str(s.get("run", "")))
+        self.assertIn("GAME_MODE", render_step.get("env", {}))
+
 
 if __name__ == "__main__":
     unittest.main()

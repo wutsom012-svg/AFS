@@ -704,6 +704,7 @@ def run_delivery_production_suite(
                 two_pass_linear=bool(already_has_bgm),
                 compress_transients=(mc == "08"),
                 trim_opening_silence=True,
+                sample_rate=48000 if mc == "08" else 44100,
             )
             master_info = {
                 "target_lufs": master_res.get("target_lufs"),
@@ -933,6 +934,29 @@ def deliver_companions_to_drive(
     return results
 
 
+def send_video_to_telegram(
+    video_path: Union[str, Path],
+    caption: str,
+    *,
+    bot_token: str,
+    chat_id: str,
+    filename: Optional[str] = None,
+    channel_label: str = "Telegram",
+) -> bool:
+    """Send any MP4 to Telegram with real ffprobe width/height/duration and supports_streaming=true."""
+    vp = Path(video_path)
+    vw, vh, vdur = shared_media_core.ffprobe_video_meta(vp)
+    return shared_media_core.send_telegram_video(
+        vp,
+        caption,
+        bot_token,
+        chat_id,
+        filename=filename or vp.name,
+        meta={"width": vw, "height": vh, "total_duration": vdur},
+        channel_label=channel_label,
+    )
+
+
 def deliver_companions_to_telegram(
     episode_code: str,
     bundle: Dict[str, Any],
@@ -947,14 +971,18 @@ def deliver_companions_to_telegram(
     if not (bot_token and chat_id):
         return results
     label = title or episode_code
+    mode_code = segment_cache.normalize_mode_code(str(bundle.get("mode") or ""))
     prof = bundle.get("delivery_profile")
     if not isinstance(prof, dict):
-        prof = get_mode_delivery_profile(str(bundle.get("mode") or ""), str(bundle.get("aspect_ratio") or ""))
-    cap_header = (
-        "📝 แคปชั่น YouTube + Facebook"
-        if prof.get("group") == "longform"
-        else "📝 แคปชั่น Shorts + TikTok + Reels"
-    )
+        prof = get_mode_delivery_profile(mode_code, str(bundle.get("aspect_ratio") or ""))
+    if mode_code == "08":
+        cap_header = "📝 Captions (YouTube Shorts + TikTok + Reels)"
+    else:
+        cap_header = (
+            "📝 แคปชั่น YouTube + Facebook"
+            if prof.get("group") == "longform"
+            else "📝 แคปชั่น Shorts + TikTok + Reels"
+        )
 
     thumb_raw = str(bundle.get("thumb_path") or "").strip()
     if thumb_raw and Path(thumb_raw).is_file():
@@ -980,12 +1008,14 @@ def deliver_companions_to_telegram(
     short_raw = str(bundle.get("short_mp4_path") or "").strip()
     if short_raw and Path(short_raw).is_file():
         sp = Path(short_raw)
+        sw, sh, sdur = shared_media_core.ffprobe_video_meta(sp)
         results["short_mp4_path"] = shared_media_core.send_telegram_video(
             sp,
             f"✂️ คลิปไฮไลต์ 9:16 | {label}",
             bot_token,
             chat_id,
             filename=sp.name,
+            meta={"width": sw, "height": sh, "total_duration": sdur},
             channel_label=channel_label,
         )
     return results
