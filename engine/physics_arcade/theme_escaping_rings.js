@@ -397,18 +397,23 @@
         ctx.restore();
       }
 
-      // Draw motion ribbon trail points
+      // Draw smooth tapered comet ribbon trail
       if (ball.trailPts.length > 1 && phase === "playing") {
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
-        for (var ti = 0; ti < ball.trailPts.length; ti++) {
-          var tp = ball.trailPts[ti];
-          var tf = (ti + 1) / ball.trailPts.length;
-          ctx.globalAlpha = tf * 0.42;
-          ctx.fillStyle = tp.c;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        for (var ti = 1; ti < ball.trailPts.length; ti++) {
+          var tp0 = ball.trailPts[ti - 1];
+          var tp1 = ball.trailPts[ti];
+          var tf = ti / (ball.trailPts.length - 1);
+          ctx.globalAlpha = tf * tf * 0.56;
+          ctx.strokeStyle = tp1.c;
+          ctx.lineWidth = tp1.r * (0.36 + 1.38 * tf);
           ctx.beginPath();
-          ctx.arc(tp.x, tp.y, tp.r * (0.28 + 0.68 * tf), 0, Math.PI * 2);
-          ctx.fill();
+          ctx.moveTo(tp0.x, tp0.y);
+          ctx.lineTo(tp1.x, tp1.y);
+          ctx.stroke();
         }
         ctx.restore();
       }

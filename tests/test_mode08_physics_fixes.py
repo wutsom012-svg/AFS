@@ -655,6 +655,43 @@ class TestMode08PhysicsFixes(unittest.TestCase):
         render_step = next(s for s in run_steps if "physics_hydrogen_render.py" in str(s.get("run", "")))
         self.assertIn("GAME_MODE", render_step.get("env", {}))
 
+    def test_send_to_telegram_retries_transient_write_timeout(self) -> None:
+        import requests as req_mod
+
+        fake_ok = mock.MagicMock(status_code=200, ok=True)
+        fake_ok.json.return_value = {
+            "ok": True,
+            "result": {"video": {"width": 1080, "height": 1920, "duration": 27}},
+        }
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = Path(td) / "clip.mp4"
+            mp4.write_bytes(b"\x00" * 50_000)
+            with (
+                mock.patch.object(stg, "VIDEO_FILE_HINT", str(mp4)),
+                mock.patch.object(stg, "ANIME_BOT_TOKEN", "tok"),
+                mock.patch.object(stg, "ANIME_CHAT_ID", "chat"),
+                mock.patch.object(stg, "PHYSICS_BOT_TOKEN", "tok_p"),
+                mock.patch.object(stg, "PHYSICS_CHAT_ID", "chat_p"),
+                mock.patch.object(stg, "TELEGRAM_TARGET", "PHYSICS"),
+                mock.patch.object(stg, "ASPECT_RATIO", "9:16"),
+                mock.patch.object(stg, "ffprobe_video_meta", return_value=(1080, 1920, 27)),
+                mock.patch.object(stg, "make_tg_thumbnail", return_value=None),
+                mock.patch("send_to_telegram.time.sleep") as m_sleep,
+                mock.patch(
+                    "send_to_telegram.requests.post",
+                    side_effect=[req_mod.exceptions.ConnectionError("write timed out"), fake_ok],
+                ) as m_post,
+                mock.patch("production_delivery.load_delivery_bundle", return_value={}),
+            ):
+                stg.main()
+                self.assertEqual(m_post.call_count, 2)
+                m_sleep.assert_called_once_with(5)
+                sent = m_post.call_args.kwargs["data"]
+                self.assertEqual(sent["width"], "1080")
+                self.assertEqual(sent["height"], "1920")
+                self.assertEqual(sent["supports_streaming"], "true")
+                self.assertEqual(m_post.call_args.kwargs["timeout"], (25, 90))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -216,35 +216,58 @@ def main():
     vdur = max(1, int(vdur))
     thumb_path = make_tg_thumbnail(send_path, vw, vh)
     print(f"📐 Video meta: {vw}x{vh} | {vdur}s | supports_streaming=true | thumb={'OK' if thumb_path else 'none'}", flush=True)
+    retry_backoffs = (5, 15)
+    max_attempts = 1 + len(retry_backoffs)
+    resp = None
     try:
-        with open(send_path, "rb") as vf:
-            files_dict = {"video": (mp4_path.name, vf, "video/mp4")}
-            tf_handle = None
+        for attempt in range(1, max_attempts + 1):
             try:
-                if thumb_path and thumb_path.exists():
-                    tf_handle = open(thumb_path, "rb")
-                    files_dict["thumbnail"] = (thumb_path.name, tf_handle, "image/jpeg")
-                resp = requests.post(
-                    url,
-                    data={
-                        "chat_id": chat_id,
-                        "caption": caption,
-                        "supports_streaming": "true",
-                        "width": str(vw),
-                        "height": str(vh),
-                        "duration": str(vdur),
-                    },
-                    files=files_dict,
-                    timeout=180,
-                )
-            finally:
-                if tf_handle:
-                    tf_handle.close()
-        if resp.status_code == 200 and resp.json().get("ok"):
-            print(f"✅ ส่งวิดีโอเข้ากลุ่ม [{group_label}] สำเร็จ!", flush=True)
+                with open(send_path, "rb") as vf:
+                    files_dict = {"video": (mp4_path.name, vf, "video/mp4")}
+                    tf_handle = None
+                    try:
+                        if thumb_path and thumb_path.exists():
+                            tf_handle = open(thumb_path, "rb")
+                            files_dict["thumbnail"] = (thumb_path.name, tf_handle, "image/jpeg")
+                        resp = requests.post(
+                            url,
+                            data={
+                                "chat_id": chat_id,
+                                "caption": caption,
+                                "supports_streaming": "true",
+                                "width": str(vw),
+                                "height": str(vh),
+                                "duration": str(vdur),
+                            },
+                            files=files_dict,
+                            timeout=(25, 90),
+                        )
+                    finally:
+                        if tf_handle:
+                            tf_handle.close()
+                break
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, TimeoutError, OSError) as ex:
+                safe_err = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", str(ex)[:160])
+                print(f"⚠️ sendVideo timeout/connection (รอบ {attempt}/{max_attempts}): {safe_err}", flush=True)
+                if attempt < max_attempts:
+                    wait_s = retry_backoffs[attempt - 1]
+                    print(f"⏳ รอ {wait_s} วิ แล้วลองส่ง Telegram ใหม่...", flush=True)
+                    time.sleep(wait_s)
+                    continue
+                raise
+        if resp is not None and resp.status_code == 200 and resp.json().get("ok"):
+            tg_body = resp.json()
+            tg_video = ((tg_body.get("result") or {}).get("video") or {}) if isinstance(tg_body, dict) else {}
+            tw = tg_video.get("width")
+            th = tg_video.get("height")
+            td = tg_video.get("duration")
+            confirm_str = f" (TG confirmed: {tw}x{th}, {td}s)" if (tw and th) else ""
+            print(f"✅ ส่งวิดีโอเข้ากลุ่ม [{group_label}] สำเร็จ!{confirm_str}", flush=True)
         else:
-            safe_txt = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", resp.text[:300])
-            raise RuntimeError(f"Telegram API error (HTTP {resp.status_code}): {safe_txt}")
+            st_code = resp.status_code if resp is not None else 0
+            raw_txt = resp.text[:300] if resp is not None else "no response"
+            safe_txt = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", raw_txt)
+            raise RuntimeError(f"Telegram API error (HTTP {st_code}): {safe_txt}")
     finally:
         if thumb_path and thumb_path.exists():
             thumb_path.unlink(missing_ok=True)
