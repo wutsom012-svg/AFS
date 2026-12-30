@@ -110,13 +110,13 @@ def _encode_frames_to_mp4(frames: list[Path], out_mp4: Path, fps: int = 1, audio
 
 class TestCrossModeIntegrity(unittest.TestCase):
     def test_all_8_modes_delivery_profiles_and_style_isolation(self) -> None:
-        self.assertEqual(set(pd.MODE_DELIVERY_PROFILES.keys()), set(ALL_8_MODES) | {"11"})
-        for m in ("01", "02", "03", "92"):
+        self.assertEqual(set(pd.MODE_DELIVERY_PROFILES.keys()), set(ALL_8_MODES) | {"04", "06", "10", "11"})
+        for m in ("01", "02", "03", "04", "92"):
             prof = pd.get_mode_delivery_profile(m)
             self.assertEqual(prof["group"], "longform")
             self.assertEqual(prof["aspect_ratio"], "16:9")
             self.assertEqual((prof["expected_width"], prof["expected_height"]), (1280, 720))
-        for m in ("05", "07", "08", "09", "11"):
+        for m in ("05", "06", "07", "08", "09", "10", "11"):
             prof = pd.get_mode_delivery_profile(m)
             self.assertEqual(prof["group"], "shortform")
             self.assertEqual(prof["aspect_ratio"], "9:16")

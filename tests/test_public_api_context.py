@@ -31,7 +31,7 @@ if str(SCRIPTS) not in sys.path:
 import fetch_free_media_assets as fma  # noqa: E402
 import public_api_context as pac  # noqa: E402
 
-EXPECTED_UA = "AnimeStudioFactory/1.0 (https://github.com/wutsom012-svg/Anime-Studio-Factory)"
+EXPECTED_UA = "AnimeStudioFactory/1.0 (https://github.com/wutsom012-svg/AFS)"
 
 
 def _is_live_enabled() -> bool:
