@@ -679,6 +679,8 @@ def _probe_single_cf_account(acc_idx: int, aid: str, tok: str, timeout_s: float)
         if r.status_code in (401, 403, 429):
             return acc_idx, "dead"
         return acc_idx, f"http_{r.status_code}"
+    except requests.exceptions.Timeout:
+        return acc_idx, "timeout"
     except Exception:
         return acc_idx, "error"
 
@@ -688,7 +690,7 @@ def preflight_image_quota_check(
     aspect_ratio: str = "9:16",
     *,
     current_ep: int = 1,
-    max_seconds: float = 8.0,
+    max_seconds: float = 9.0,
     notify_telegram: bool = True,
     index_path: Union[str, Path] = INDEX_PATH,
     raise_on_block: bool = False,
@@ -698,7 +700,7 @@ def preflight_image_quota_check(
 
     t0 = time.monotonic()
     norm_mode = normalize_bank_mode(mode)
-    deadline = min(float(max_seconds), 8.5)
+    deadline = min(float(max_seconds), 9.5)
     nvidia_available = bool(os.environ.get("NVIDIA_API_KEY", "").strip())
     bank_eligible = count_eligible_assets(
         norm_mode,
@@ -715,28 +717,36 @@ def preflight_image_quota_check(
     if cf_pool:
         with smc._CF_POOL_LOCK:
             candidate_idxs = [i for i in range(len(cf_pool)) if i not in smc._CF_DEAD_INDICES]
-        per_req_timeout = max(1.5, min(3.0, deadline * 0.55))
+        # FLUX steps=1 typically takes 2.2s–5.5s on Cloudflare; give parallel probes up to 7.5s
+        # inside the <10s preflight budget instead of aborting healthy accounts at 3.0s.
+        per_req_timeout = max(2.0, min(7.5, deadline - 0.5))
         if candidate_idxs:
-            with ThreadPoolExecutor(max_workers=min(6, len(candidate_idxs))) as pool:
+            pool = ThreadPoolExecutor(max_workers=min(6, len(candidate_idxs)))
+            try:
                 futs = {
                     pool.submit(_probe_single_cf_account, idx, cf_pool[idx][0], cf_pool[idx][1], per_req_timeout): idx
                     for idx in candidate_idxs
                 }
-                for fut in as_completed(futs, timeout=max(1.0, deadline)):
-                    try:
-                        acc_idx, state = fut.result(timeout=0.5)
-                    except Exception:
-                        cf_errors += 1
-                        continue
-                    if state == "alive":
-                        cf_alive += 1
-                        break
-                    elif state == "dead":
-                        cf_dead += 1
-                        with smc._CF_POOL_LOCK:
-                            smc._CF_DEAD_INDICES.add(acc_idx)
-                    else:
-                        cf_errors += 1
+                try:
+                    for fut in as_completed(futs, timeout=max(1.0, deadline)):
+                        try:
+                            acc_idx, state = fut.result(timeout=0.5)
+                        except Exception:
+                            cf_errors += 1
+                            continue
+                        if state == "alive":
+                            cf_alive += 1
+                            break
+                        elif state == "dead":
+                            cf_dead += 1
+                            with smc._CF_POOL_LOCK:
+                                smc._CF_DEAD_INDICES.add(acc_idx)
+                        else:
+                            cf_errors += 1
+                except TimeoutError:
+                    cf_errors += max(1, sum(1 for f in futs if not f.done()))
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
 
     ready = (cf_alive > 0) or nvidia_available or (bank_eligible > 0)
     status = STATUS_READY if ready else STATUS_WAITING_CF_RESET

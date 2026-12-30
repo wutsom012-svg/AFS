@@ -309,6 +309,33 @@ class TestAll12ModesWiringAndRegressionFixes(unittest.TestCase):
             txt = srt_p.read_text(encoding="utf-8")
             self.assertIn("00:00:00,000 --> 00:00:05,000", txt)
 
+    def test_visual_bank_preflight_timeout_window_and_fast_return(self) -> None:
+        import visual_bank as vb
+
+        seen_timeouts = []
+
+        def fake_probe(acc_idx: int, aid: str, tok: str, timeout_s: float):
+            seen_timeouts.append(timeout_s)
+            return acc_idx, "alive"
+
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch.object(vb, "_probe_single_cf_account", side_effect=fake_probe),
+            mock.patch("shared_media_core.load_cf_accounts", return_value=[("acc1", "tok1"), ("acc2", "tok2")]),
+            mock.patch("shared_media_core._CF_DEAD_INDICES", set()),
+            mock.patch.dict(os.environ, {"NVIDIA_API_KEY": ""}, clear=False),
+        ):
+            rep = vb.preflight_image_quota_check(
+                "05",
+                "9:16",
+                index_path=Path(td) / "empty_bank.json",
+                notify_telegram=False,
+                raise_on_block=True,
+            )
+        self.assertTrue(rep["ready"])
+        self.assertGreaterEqual(rep["cf_alive"], 1)
+        self.assertTrue(seen_timeouts and all(t >= 6.0 for t in seen_timeouts), f"Unexpected short timeouts: {seen_timeouts}")
+
 
 if __name__ == "__main__":
     unittest.main()
