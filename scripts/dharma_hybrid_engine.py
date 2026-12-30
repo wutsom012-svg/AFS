@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 # ==============================================================================
 # DHARMA HYBRID STUDIO V3.2 — "ธรรมใกล้ใจ"
 #   - Image Engine: Cloudflare Workers AI FLUX (CF_ACCOUNTS rotation, 4 steps)
-#                   -> Fallback Hugging Face FLUX (HF_TOKEN)
+#                   -> Fallback NVIDIA NIM (optional) -> Visual Bank
 #                   -> Fallback Pollinations Clean Crop -> Procedural Bokeh
 #   - Render Modes:
 #       1) HYBRID_CF_IMAGE_25D     (สลับตัวละคร 2.5D ปากมุบมิบ + ภาพเจน CF FLUX เต็มจอ Ken Burns)
@@ -90,7 +90,6 @@ GEMINI_FREE_KEYS_RAW = str(os.getenv("GEMINI_FREE_KEYS", "") or "").strip()
 CF_ACCOUNTS_RAW = str(os.getenv("CF_ACCOUNTS", "") or "").strip()
 CF_ACCOUNT_ID_SINGLE = str(os.getenv("CF_ACCOUNT_ID", "") or "").strip()
 CF_API_TOKEN_SINGLE = str(os.getenv("CF_API_TOKEN", "") or "").strip()
-HF_TOKEN = str(os.getenv("HF_TOKEN", "") or "").strip()
 BOTNOI_TOKEN = str(os.getenv("BOTNOI_TOKEN", "") or "").strip()
 ELEVENLABS_KEY = str(os.getenv("ELEVENLABS_API_KEY", "") or "").strip()
 FAL_KEY = str(os.getenv("FAL_KEY", "") or "").strip()
@@ -1214,7 +1213,7 @@ def analyze_audio_and_subtitles(wav_path: Path, raw_text: str):
 
 # ------------------------------------------------------------------------------
 # 3. HYBRID IMAGE ENGINE: Cloudflare FLUX (4 steps, Multi-Account Rotation)
-#    -> Hugging Face FLUX (HF_TOKEN) -> Pollinations Clean -> Procedural Bokeh
+#    -> optional NVIDIA NIM (FLUX.1-schnell) -> Visual Bank (Zero HF / Zero Placeholder)
 # ------------------------------------------------------------------------------
 def fit_cover_9_16(im: Image.Image, crop_bottom_ratio: float = 0.0) -> Image.Image:
     im = im.convert("RGBA")
@@ -1280,7 +1279,7 @@ def _try_cloudflare_flux(prompt: str, out_png: Path, prompt_out: list = None):
             for step in range(n)
             if ((start_idx + step) % n) not in _CF_DEAD_SET
         ]
-    max_cf_tries = min(2, len(alive_indices)) if HF_TOKEN else len(alive_indices)
+    max_cf_tries = len(alive_indices)
     for idx in alive_indices[:max_cf_tries]:
         acc_id, token = CF_POOL[idx]
         url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/@cf/black-forest-labs/flux-1-schnell"
@@ -1324,71 +1323,45 @@ def _try_cloudflare_flux(prompt: str, out_png: Path, prompt_out: list = None):
         prompt_out[:] = [cur_prompt]
     return None
 
-def _try_hf_flux(prompt: str, out_png: Path):
-    if not HF_TOKEN:
-        return None
-    endpoints = [
-        "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
-    ]
-    for url in endpoints:
-        try:
-            r = requests.post(
-                url,
-                headers={"Authorization": f"Bearer {HF_TOKEN}", "Content-Type": "application/json"},
-                json={"inputs": prompt, "parameters": {"num_inference_steps": 4}},
-                timeout=60,
-            )
-            if r.status_code == 200 and len(r.content) > 12000 and r.headers.get("content-type", "").startswith("image"):
-                im = Image.open(io.BytesIO(r.content))
-                fitted = fit_cover_9_16(im)
-                fitted.save(out_png)
-                print(f"🤗 [Hugging Face FLUX Fallback] เจนภาพสำเร็จ!", flush=True)
-                return fitted
-        except Exception as e:
-            print(f"⚠️ HF FLUX fallback error: {str(e)[:90]}", flush=True)
-    return None
-
 
 def generate_hybrid_scene_image(prompt: str, out_png: Path, seed: int, mood: str) -> Image.Image:
     style_suffix = STYLE_PROMPT_SUFFIX.get(VISUAL_STYLE, STYLE_PROMPT_SUFFIX["dharma_cinematic_realistic"])
     full_prompt = prompt if ("9:16" in prompt or "16:9" in prompt or prompt.lower().startswith("cohesive ")) else f"{prompt}, {style_suffix}"
 
-    # 1) Cloudflare Workers AI FLUX (4 steps, วนบัญชี, ไร้ลายน้ำ 100%)
+    # 1) Cloudflare Workers AI FLUX (4 steps, วนทุกบัญชี, ไร้ลายน้ำ 100%)
     cur_p_box = [full_prompt]
     cf_im = _try_cloudflare_flux(full_prompt, out_png, prompt_out=cur_p_box)
     if cf_im is not None:
         return cf_im
     cur_p = cur_p_box[0] if cur_p_box else full_prompt
 
-    # 2) Hugging Face FLUX (HF_TOKEN)
-    hf_im = _try_hf_flux(cur_p, out_png)
-    if hf_im is not None:
-        return hf_im
+    # 2) Optional NVIDIA NIM FLUX.1-schnell -> 3) Visual Bank (Zero HF / Zero Pollinations / Zero Placeholder)
+    import visual_bank as _vb
 
-    # 3) Pollinations Clean Crop
-    q = requests.utils.quote(cur_p)
-    for idx, url in enumerate([
-        f"https://image.pollinations.ai/prompt/{q}?width=768&height=1360&nologo=true&seed={seed}&model=flux",
-        f"https://image.pollinations.ai/prompt/{q}?width=768&height=1360&nologo=true&seed={seed + 7}&model=turbo",
-    ]):
-        try:
-            if idx > 0 or seed > 101:
-                time.sleep(2.0)
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=35)
-            if r.status_code == 200 and len(r.content) > 22000 and r.headers.get("content-type", "").startswith("image"):
-                im = Image.open(io.BytesIO(r.content))
-                fitted = fit_cover_9_16(im, crop_bottom_ratio=0.10)
-                fitted.save(out_png)
-                print(f"🖼️ [Pollinations Clean Fallback] seed={seed} สำเร็จ", flush=True)
-                return fitted
-        except Exception:
-            pass
+    if _vb.try_nvidia_nim_flux(cur_p, out_png, target_size=(W, H), seed=seed):
+        return Image.open(out_png).convert("RGBA")
 
-    # 4) Procedural Cinematic Bokeh
-    im = make_procedural_cinematic_bg(seed, mood)
-    im.save(out_png)
-    print(f"🌅 [Procedural Bokeh Fallback] โทน {mood}", flush=True)
-    return im
+    _bank_mode = str(os.getenv("MODE_CODE") or STORY_MODE or "dharma").strip()
+    _idx_data = _vb.load_index()
+    _picked = _vb.select_bank_asset(
+        mode=_bank_mode,
+        aspect_ratio="9:16",
+        scene_tags=_vb.extract_scene_tags(cur_p),
+        current_ep=1,
+        used_file_ids=set(),
+        index_data=_idx_data,
+        shot_idx=seed,
+    )
+    if _picked is not None:
+        _item, _kb = _picked
+        if _vb.fetch_bank_image_to_path(_item, out_png, target_size=(W, H)):
+            _vb.mark_bank_asset_used(str(_item["file_id"]), 1, _kb)
+            print(f"🏦 [Dharma Visual Bank Fallback] {_item['file_id']} (kb={_kb})", flush=True)
+            return Image.open(out_png).convert("RGBA")
+
+    raise _vb.PreFlightCircuitBreakerError(
+        f"{_vb.STATUS_WAITING_CF_RESET}: no real image source available (CF/NVIDIA/Visual Bank) for mood={mood}"
+    )
 
 
 def generate_paid_hero_video(video_prompt: str, out_mp4: Path) -> bool:
@@ -3316,7 +3289,7 @@ def main():
     work_dir = Path("_dharma_work")
     work_dir.mkdir(exist_ok=True)
 
-    print(f"🔑 Cloudflare Pool: {len(CF_POOL)} บัญชี | HF Fallback: {'พร้อม' if HF_TOKEN else 'ไม่มี'}", flush=True)
+    print(f"🔑 Cloudflare Pool: {len(CF_POOL)} บัญชี | Fallback: {'NVIDIA_NIM+' if os.getenv('NVIDIA_API_KEY') else ''}VisualBank", flush=True)
 
     global ACTIVE_RENDER_MODE
     sm_key = _parse_story_mode_key(STORY_MODE)

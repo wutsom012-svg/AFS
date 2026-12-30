@@ -624,7 +624,15 @@ class TestGeminiVisionQC(unittest.TestCase):
                 # Frame capture output path is last arg
                 out_p = Path(cmd[-1])
                 if out_p.suffix.lower() in (".jpg", ".png"):
-                    Image.new("RGB", (320, 180), (40, 60, 80)).save(out_p, format="JPEG")
+                    import numpy as _np
+                    from PIL import ImageDraw as _ID
+                    seed_v = sum(ord(ch) for ch in out_p.name)
+                    _rng = _np.random.default_rng(seed_v)
+                    _im = Image.fromarray(_rng.integers(25, 225, size=(180, 320, 3), dtype=_np.uint8), mode="RGB")
+                    _dr = _ID.Draw(_im)
+                    ox = (seed_v * 17) % 160
+                    _dr.rectangle([(ox, 30), (ox + 90, 120)], outline=(255, 230, 90), width=4)
+                    _im.save(out_p, format="JPEG")
                 return _mock_proc(0)
             return _mock_proc(0)
 

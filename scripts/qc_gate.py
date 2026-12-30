@@ -431,15 +431,365 @@ def parse_srt_cues(srt_text: str) -> List[Tuple[int, float, float, str]]:
     return cues
 
 
+def check_opening_silence(
+    video_path: Union[str, Path],
+    *,
+    max_opening_silence_sec: float = 0.5,
+    noise_db: float = -45.0,
+    probe_sec: float = 5.0,
+    timeout: int = 30,
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Verify leading opening dead-air silence is <= `max_opening_silence_sec` (default 0.5s)."""
+    vp = Path(video_path)
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostats",
+        "-t",
+        f"{float(probe_sec):.2f}",
+        "-i",
+        str(vp),
+        "-vn",
+        "-af",
+        f"silencedetect=noise={float(noise_db):.1f}dB:d=0.05",
+        "-f",
+        "null",
+        "-",
+    ]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except Exception:
+        return {"opening_silence_sec": None, "skipped": True}, []
+    if r.returncode != 0:
+        return {"opening_silence_sec": None, "skipped": True}, []
+
+    open_sil = 0.0
+    open_start: Optional[float] = None
+    for line in str(r.stderr or "").splitlines():
+        m_end = _SILENCE_END_RE.search(line)
+        if m_end:
+            end_t = float(m_end.group(1))
+            dur = float(m_end.group(2))
+            st_t = open_start if open_start is not None else max(0.0, end_t - dur)
+            if st_t <= 0.05:
+                open_sil = round(max(0.0, dur), 3)
+            break
+        m_start = _SILENCE_START_RE.search(line)
+        if m_start:
+            st = float(m_start.group(1))
+            if st <= 0.05:
+                open_start = st
+            else:
+                break
+
+    issues: List[str] = []
+    if open_sil > float(max_opening_silence_sec):
+        issues.append(
+            f"เดดแอร์ต้นคลิปยาวเกินกำหนด (Opening Silence): {open_sil:.2f}s > {max_opening_silence_sec:.2f}s"
+        )
+    return {"opening_silence_sec": open_sil, "skipped": False}, issues
+
+
+def check_voice_over_bgm_clarity(
+    video_path: Union[str, Path],
+    *,
+    mode: str = "",
+    min_separation_db: float = 18.0,
+    voice_path: Optional[Union[str, Path]] = None,
+    bgm_path: Optional[Union[str, Path]] = None,
+    mastering_metrics: Optional[Dict[str, Any]] = None,
+    intro_duration: float = 0.0,
+    outro_duration: float = 0.0,
+    timeout: int = 60,
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Verify voice sits >= `min_separation_db` (18 dB) above BGM during active speech (skipped for Mode 08)."""
+    mc = str(mode or "").strip().zfill(2) if str(mode or "").strip().isdigit() else str(mode or "").strip()
+    if mc == "08":
+        return {"skipped": True, "reason": "non_speech_mode_08", "separation_db": None}, []
+
+    mm = mastering_metrics or {}
+    sep_val = mm.get("voice_bgm_separation_db")
+    if isinstance(sep_val, (int, float)) and math.isfinite(float(sep_val)):
+        sep_f = round(float(sep_val), 2)
+        issues = []
+        if sep_f < float(min_separation_db):
+            issues.append(
+                f"เสียงพากย์แยกจาก BGM ไม่ชัดพอ (Voice-over-BGM Clarity): {sep_f:.2f} dB < {min_separation_db:.1f} dB"
+            )
+        return {"skipped": False, "method": "mastering_metrics", "separation_db": sep_f}, issues
+
+    if voice_path and bgm_path and Path(voice_path).is_file() and Path(bgm_path).is_file():
+        try:
+            _scripts_dir = str(Path(__file__).resolve().parent)
+            if _scripts_dir not in sys.path:
+                sys.path.insert(0, _scripts_dir)
+            import audio_mastering as _am
+
+            res = _am.measure_voice_bgm_separation_db(
+                voice_path,
+                bgm_path,
+                mode=mc or "09",
+                timeout=timeout,
+            )
+            sep_f = float(res["separation_db"])
+            issues = []
+            if sep_f < float(min_separation_db):
+                issues.append(
+                    f"เสียงพากย์แยกจาก BGM ไม่ชัดพอ (Voice-over-BGM Clarity): {sep_f:.2f} dB < {min_separation_db:.1f} dB"
+                )
+            return {"skipped": False, "method": "stem_measurement", **res}, issues
+        except Exception as ex:
+            return {"skipped": True, "reason": f"stem_err:{type(ex).__name__}", "separation_db": None}, []
+
+    # Fallback inspection on mixed video PCM: flag loud continuous floor crushing voice contrast
+    vp = Path(video_path)
+    if not vp.is_file():
+        return {"skipped": True, "reason": "missing_video", "separation_db": None}, []
+    sr_m = 16000
+    cmd = ["ffmpeg", "-v", "error"]
+    if intro_duration and float(intro_duration) > 0:
+        cmd += ["-ss", f"{float(intro_duration):.2f}"]
+    cmd += ["-i", str(vp), "-vn", "-ac", "1", "-ar", str(sr_m), "-f", "s16le", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        if r.returncode != 0 or not isinstance(r.stdout, (bytes, bytearray)) or len(r.stdout) < sr_m * 2:
+            return {"skipped": True, "reason": "no_pcm_stream", "separation_db": None}, []
+        import numpy as np
+
+        arr = np.frombuffer(r.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+        if outro_duration and float(outro_duration) > 0:
+            cut = int(float(outro_duration) * sr_m)
+            if len(arr) > cut + sr_m:
+                arr = arr[:-cut]
+        win = int(sr_m * 0.2)
+        n_fr = len(arr) // win
+        if n_fr < 4:
+            return {"skipped": True, "reason": "too_short", "separation_db": None}, []
+        frames = arr[: n_fr * win].reshape(n_fr, win)
+        rms = np.sqrt(np.mean(frames.astype(np.float64) ** 2, axis=1))
+        db = 20.0 * np.log10(np.maximum(rms, 1e-6))
+        p85 = float(np.percentile(db, 85))
+        p15 = float(np.percentile(db, 15))
+        contrast = round(p85 - p15, 2)
+        issues = []
+        if p15 > -28.0 and contrast < 6.0:
+            issues.append(
+                f"ตรวจพบเสียงพื้นหลัง/BGM ดังต่อเนื่องกลบเสียงพากย์ (floor={p15:.1f} dBFS, contrast={contrast:.1f} dB)"
+            )
+        return {
+            "skipped": False,
+            "method": "mixed_contrast_proxy",
+            "p85_db": round(p85, 2),
+            "p15_db": round(p15, 2),
+            "dynamic_contrast_db": contrast,
+            "separation_db": None,
+        }, issues
+    except Exception:
+        return {"skipped": True, "reason": "pcm_analysis_skipped", "separation_db": None}, []
+
+
+def detect_actual_speech_end_sec(
+    video_path: Union[str, Path],
+    *,
+    intro_duration: float = 0.0,
+    outro_duration: float = 0.0,
+    total_duration: Optional[float] = None,
+    noise_db: float = -42.0,
+    timeout: int = 60,
+) -> Optional[float]:
+    """Estimate actual speech-end timestamp (seconds) by stripping trailing silence before outro."""
+    vp = Path(video_path)
+    if not vp.is_file():
+        return None
+    dur = float(total_duration) if (total_duration and total_duration > 0) else _probe_duration_sec(vp, timeout=15)
+    if dur <= 0.5:
+        return None
+    content_end = max(0.0, dur - max(0.0, float(outro_duration or 0.0)))
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-t", f"{content_end:.2f}", "-i", str(vp), "-vn", "-af", f"silencedetect=noise={float(noise_db):.1f}dB:d=0.15", "-f", "null", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if r.returncode != 0:
+            return None
+        parsed = parse_silencedetect_output(r.stderr or "", max_silence_sec=0.15, total_duration=content_end)
+        spans = parsed.get("spans") or []
+        if spans and spans[-1]["end"] >= content_end - 0.15:
+            est_end = float(spans[-1]["start"])
+            if est_end > max(0.1, float(intro_duration or 0.0)):
+                return round(est_end, 3)
+        return round(content_end, 3)
+    except Exception:
+        return None
+
+
+def compute_image_phash(img_or_path: Union[str, Path, Any]) -> str:
+    """Compute a 64-bit difference hash (dHash) hex string using Pillow + NumPy."""
+    try:
+        import numpy as np
+        from PIL import Image
+
+        if isinstance(img_or_path, (str, Path)):
+            with Image.open(img_or_path) as im:
+                gray = im.convert("L").resize((9, 8), Image.BILINEAR)
+                arr = np.asarray(gray, dtype=np.int16)
+        else:
+            gray = img_or_path.convert("L").resize((9, 8), Image.BILINEAR)
+            arr = np.asarray(gray, dtype=np.int16)
+        diff = arr[:, 1:] > arr[:, :-1]
+        bits = 0
+        for b in diff.ravel():
+            bits = (bits << 1) | (1 if b else 0)
+        return f"{bits:016x}"
+    except Exception:
+        return ""
+
+
+def phash_hamming_distance(h1: str, h2: str) -> int:
+    """Return Hamming distance between two hex dHash/pHash strings."""
+    try:
+        return (int(str(h1), 16) ^ int(str(h2), 16)).bit_count()
+    except Exception:
+        return 64
+
+
+def is_flat_or_gradient_image(img_or_path: Union[str, Path, Any]) -> Tuple[bool, Dict[str, Any]]:
+    """Detect solid/flat or smooth-gradient/bokeh placeholder images in the main visual band."""
+    import numpy as np
+    from PIL import Image
+
+    if isinstance(img_or_path, (str, Path)):
+        with Image.open(img_or_path) as im:
+            rgb = im.convert("RGB")
+            w, h = rgb.size
+            crop = rgb.crop((int(w * 0.05), int(h * 0.12), max(1, int(w * 0.95)), max(1, int(h * 0.78))))
+            gray = crop.convert("L").resize((256, 256), Image.BILINEAR)
+            arr = np.asarray(gray, dtype=np.float32)
+    else:
+        rgb = img_or_path.convert("RGB")
+        w, h = rgb.size
+        crop = rgb.crop((int(w * 0.05), int(h * 0.12), max(1, int(w * 0.95)), max(1, int(h * 0.78))))
+        gray = crop.convert("L").resize((256, 256), Image.BILINEAR)
+        arr = np.asarray(gray, dtype=np.float32)
+
+    gray_std = float(np.std(arr))
+    hist, _ = np.histogram(arr, bins=256, range=(0, 256))
+    probs = hist[hist > 0].astype(np.float64) / float(arr.size)
+    entropy = float(-np.sum(probs * np.log2(probs)))
+    dx = np.abs(arr[:, 1:] - arr[:, :-1])
+    dy = np.abs(arr[1:, :] - arr[:-1, :])
+    grad = dx[:-1, :] + dy[:, :-1]
+    mean_grad = float(np.mean(grad))
+    p95_grad = float(np.percentile(grad, 95))
+    edge_ratio = float(np.mean(grad > 15.0))
+
+    reason = ""
+    if gray_std < 6.0 or (entropy < 1.5 and edge_ratio < 0.015):
+        reason = "flat_solid"
+    elif mean_grad < 2.2 and p95_grad < 8.0 and edge_ratio < 0.012:
+        reason = "smooth_gradient"
+
+    stats = {
+        "gray_std": round(gray_std, 2),
+        "entropy": round(entropy, 2),
+        "mean_grad": round(mean_grad, 2),
+        "p95_grad": round(p95_grad, 2),
+        "edge_ratio": round(edge_ratio, 4),
+        "reason": reason,
+    }
+    return bool(reason), stats
+
+
+def check_frames_programmatic(
+    video_path: Union[str, Path],
+    *,
+    intro_duration: float = 0.0,
+    outro_duration: float = 0.0,
+    sample_count: int = 4,
+    timeout: int = 30,
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Programmatic HARD-FAIL detector for flat/solid/gradient or duplicate/frozen frames before Vision QC."""
+    import numpy as np
+    from PIL import Image
+
+    vp = Path(video_path)
+    if not vp.is_file():
+        return {"skipped": True, "passed": True, "frames_checked": 0}, []
+
+    with tempfile.TemporaryDirectory(prefix="progqc_") as td:
+        td_p = Path(td)
+        frames_b64 = _capture_video_frames_b64(
+            vp,
+            512,
+            td_p,
+            "prog",
+            sample_count=sample_count,
+            intro_duration=intro_duration,
+            outro_duration=outro_duration,
+            timeout=timeout,
+        )
+        if not frames_b64:
+            return {"skipped": True, "passed": True, "frames_checked": 0}, []
+
+        issues: List[str] = []
+        flat_frames: List[Dict[str, Any]] = []
+        band_arrays: List[Any] = []
+        frame_labels: List[str] = []
+
+        for lbl, b64 in frames_b64:
+            frame_labels.append(lbl)
+            raw = base64.b64decode(b64)
+            with Image.open(io.BytesIO(raw)) as im:
+                rgb = im.convert("RGB")
+                is_bad, stats = is_flat_or_gradient_image(rgb)
+                if is_bad:
+                    flat_frames.append({"frame": lbl, **stats})
+                w, h = rgb.size
+                band = rgb.crop((int(w * 0.05), int(h * 0.12), max(1, int(w * 0.95)), max(1, int(h * 0.78))))
+                band_arrays.append(np.asarray(band.resize((128, 128), Image.BILINEAR), dtype=np.float32))
+
+        dup_pairs: List[Dict[str, Any]] = []
+        for idx in range(len(band_arrays) - 1):
+            a, b = band_arrays[idx], band_arrays[idx + 1]
+            abs_diff = np.abs(a - b)
+            mad = float(np.mean(abs_diff))
+            changed_ratio = float(np.mean(np.max(abs_diff, axis=2) > 12.0))
+            sim = round(1.0 - mad / 255.0, 4)
+            if mad < 1.5 and changed_ratio < 0.005:
+                dup_pairs.append({
+                    "pair": f"{frame_labels[idx]}->{frame_labels[idx + 1]}",
+                    "mean_abs_diff": round(mad, 3),
+                    "changed_ratio": round(changed_ratio, 4),
+                    "similarity": sim,
+                })
+
+        if flat_frames:
+            bad_desc = ", ".join(f"{f['frame']}({f['reason']})" for f in flat_frames[:4])
+            issues.append(f"ตรวจพบเฟรมสีพื้น/gradient (Programmatic QC HARD FAIL): {bad_desc}")
+
+        total_pairs = max(0, len(band_arrays) - 1)
+        if total_pairs > 0 and (len(dup_pairs) >= 2 or (len(dup_pairs) / float(total_pairs)) >= 0.5):
+            dup_desc = ", ".join(p["pair"] for p in dup_pairs[:4])
+            issues.append(f"ตรวจพบเฟรมซ้ำ/ภาพค้างผิดปกติ (Programmatic Duplicate HARD FAIL): {dup_desc}")
+
+        return {
+            "skipped": False,
+            "passed": len(issues) == 0,
+            "frames_checked": len(frame_labels),
+            "flat_frames": flat_frames,
+            "duplicate_pairs": dup_pairs,
+        }, issues
+
+
 def check_srt_audio_sync(
     srt_path: Optional[Union[str, Path]],
     *,
     video_duration: Optional[float],
+    video_path: Optional[Union[str, Path]] = None,
+    speech_end_sec: Optional[float] = None,
     intro_duration: float = 0.0,
     outro_duration: float = 0.0,
     max_drift_sec: float = 0.200,
 ) -> Tuple[Dict[str, Any], List[str]]:
-    """Check SRT cue overlaps and drift against main video duration (minus intro/outro)."""
+    """Check SRT cue overlaps and drift (<= 200ms) against actual speech end or main content end."""
     if not srt_path or not str(srt_path).strip() or not video_duration or video_duration <= 0:
         return {}, []
     sp = Path(srt_path)
@@ -467,25 +817,43 @@ def check_srt_audio_sync(
     eff_intro = max(0.0, float(intro_duration or 0.0))
     eff_outro = max(0.0, float(outro_duration or 0.0))
     content_end = max(0.0, float(video_duration) - eff_outro)
-    drift_ms = round((last_end - content_end) * 1000.0, 1)
+
+    actual_end = speech_end_sec
+    if actual_end is None and video_path is not None and str(video_path).strip():
+        actual_end = detect_actual_speech_end_sec(
+            video_path,
+            intro_duration=eff_intro,
+            outro_duration=eff_outro,
+            total_duration=video_duration,
+        )
 
     if eff_intro > 0.0 and first_start < max(0.0, eff_intro - 0.25):
         issues.append(
             f"ซับไตเติลเริ่มเร็วกว่าการ์ดอินโทร ({first_start:.3f}s < {eff_intro:.3f}s)"
         )
-    if last_end > content_end + float(max_drift_sec):
-        issues.append(
-            f"ซับไตเติลเกินความยาวเนื้อหาหลัก +{drift_ms:.0f}ms (last_end={last_end:.3f}s > content_end={content_end:.3f}s)"
-        )
-    elif content_end - last_end > 1.5 and (content_end > 5.0):
-        issues.append(
-            f"ซับไตเติลจบก่อนเนื้อหาหลัก {abs(drift_ms):.0f}ms (last_end={last_end:.3f}s, content_end={content_end:.3f}s)"
-        )
+
+    if actual_end is not None and actual_end > 0.0:
+        drift_ms = round((last_end - float(actual_end)) * 1000.0, 1)
+        if abs(last_end - float(actual_end)) > float(max_drift_sec):
+            issues.append(
+                f"ซับไตเติลไม่ตรงจุดจบเสียงพูดจริง ({drift_ms:+.0f}ms, last_end={last_end:.3f}s vs speech_end={float(actual_end):.3f}s, เกิน ±{int(max_drift_sec * 1000)}ms)"
+            )
+    else:
+        drift_ms = round((last_end - content_end) * 1000.0, 1)
+        if last_end > content_end + float(max_drift_sec):
+            issues.append(
+                f"ซับไตเติลเกินความยาวเนื้อหาหลัก +{drift_ms:.0f}ms (last_end={last_end:.3f}s > content_end={content_end:.3f}s)"
+            )
+        elif content_end - last_end > 1.5 and (content_end > 5.0):
+            issues.append(
+                f"ซับไตเติลจบก่อนเนื้อหาหลัก {abs(drift_ms):.0f}ms (last_end={last_end:.3f}s, content_end={content_end:.3f}s)"
+            )
 
     return {
         "first_cue_start_sec": round(first_start, 3),
         "last_cue_end_sec": round(last_end, 3),
         "content_end_sec": round(content_end, 3),
+        "actual_speech_end_sec": round(float(actual_end), 3) if actual_end is not None else None,
         "drift_ms": drift_ms,
         "overlap_count": overlaps,
     }, issues
@@ -1124,9 +1492,12 @@ def format_telegram_summary(
         lines = [
             f"✅ QC PASS | {label}",
             f"- ความยาววิดีโอ: {dur_txt} ({geom_txt})",
-            f"- เสียง: {lufs_txt} | Peak={vol_txt} | เงียบสูงสุด={sil_txt}",
+            f"- เสียง: {lufs_txt} | Peak={vol_txt} | เงียบสูงสุด={sil_txt} | เปิดคลิป={metrics.get('opening_silence_sec', '-')}s",
             f"- ซับไตเติล SRT: {srt_txt} | Sync drift={drift_txt}",
         ]
+        prog_qc = metrics.get("programmatic_visual_qc")
+        if isinstance(prog_qc, dict) and not prog_qc.get("skipped"):
+            lines.append(f"- Programmatic Frame QC: PASS ({prog_qc.get('frames_checked', 0)} frames)")
         if isinstance(vis_qc, dict) and not vis_qc.get("skipped"):
             sc_txt = f"{vis_qc.get('score')}/10" if vis_qc.get("score") is not None else "OK"
             lines.append(f"- Vision QC: PASS {sc_txt} ({vis_qc.get('model') or VISUAL_QC_MODEL})")
@@ -1139,7 +1510,7 @@ def format_telegram_summary(
         for idx, issue in enumerate(result.issues, start=1):
             lines.append(f"{idx}. {_clean_thai_punctuation(issue)}")
         lines.append(
-            f"ข้อมูลตรวจวัด: ยาว={dur_txt} ({geom_txt}) | LUFS={lufs_txt} | เงียบ={sil_txt} | SRT={srt_txt} | Drift={drift_txt} | Peak={vol_txt}"
+            f"ข้อมูลตรวจวัด: ยาว={dur_txt} ({geom_txt}) | LUFS={lufs_txt} | เงียบ={sil_txt} | เปิด={metrics.get('opening_silence_sec', '-')}s | SRT={srt_txt} | Drift={drift_txt} | Peak={vol_txt}"
         )
 
     return _clean_thai_punctuation("\n".join(lines))[:4000]
@@ -1162,12 +1533,17 @@ def run_qc_gate(
     expected_width: Optional[int] = None,
     expected_height: Optional[int] = None,
     max_silence_sec: float = DEFAULT_MAX_SILENCE_SEC,
+    max_opening_silence_sec: float = 0.5,
     silence_noise_db: float = DEFAULT_SILENCE_NOISE_DB,
     max_peak_db: float = DEFAULT_MAX_PEAK_DB,
     min_lufs: float = -16.0,
     max_lufs: float = -14.0,
     max_true_peak_db: float = -1.0,
     max_drift_ms: float = 200.0,
+    min_voice_bgm_sep_db: float = 18.0,
+    voice_path: Optional[Union[str, Path]] = None,
+    bgm_path: Optional[Union[str, Path]] = None,
+    mastering_metrics: Optional[Dict[str, Any]] = None,
     require_srt: bool = True,
     require_lufs: bool = False,
     require_caption: bool = False,
@@ -1175,7 +1551,7 @@ def run_qc_gate(
     notify_on_fail: bool = True,
     timeout: int = 120,
 ) -> QCResult:
-    """Run all pre-delivery QC checks (duration, silence, loudness, SRT, sync, geometry, caption, and Vision QC)."""
+    """Run all pre-delivery QC checks (duration, silence, opening hook, loudness, clarity, SRT/sync, geometry, caption, programmatic frame QC, and Vision QC)."""
     vp = Path(video_path)
     issues: List[str] = []
     metrics: Dict[str, Any] = {}
@@ -1193,7 +1569,7 @@ def run_qc_gate(
         except OSError:
             can_scan_video = False
 
-    # 2) Silence detect (> 3.0s)
+    # 2) Silence detect (> 3.0s) & Opening Silence (<= 0.5s)
     if can_scan_video:
         sil_meta, sil_issues = check_abnormal_silence(
             vp,
@@ -1205,9 +1581,18 @@ def run_qc_gate(
         metrics["max_silence_sec"] = sil_meta.get("max_silence_sec")
         metrics["abnormal_silences"] = sil_meta.get("abnormal_spans", [])
         issues.extend(sil_issues)
+
+        open_meta, open_issues = check_opening_silence(
+            vp,
+            max_opening_silence_sec=max_opening_silence_sec,
+            timeout=min(timeout, 30),
+        )
+        metrics["opening_silence_sec"] = open_meta.get("opening_silence_sec")
+        issues.extend(open_issues)
     else:
         metrics["max_silence_sec"] = None
         metrics["abnormal_silences"] = []
+        metrics["opening_silence_sec"] = None
 
     # 3) SRT non-empty & valid format
     if require_srt or (srt_path is not None and str(srt_path).strip()):
@@ -1231,7 +1616,7 @@ def run_qc_gate(
         metrics["max_volume_db"] = None
         metrics["mean_volume_db"] = None
 
-    # 5) Integrated loudness (-16..-14 LUFS) & True Peak (<= -1.0 dBTP)
+    # 5) Integrated loudness (-16..-14 LUFS) & True Peak (<= -1.0 dBTP) + Voice-over-BGM Clarity (>= 18 dB)
     if can_scan_video:
         lufs_meta, lufs_issues = check_audio_loudness_lufs(
             vp,
@@ -1245,17 +1630,33 @@ def run_qc_gate(
         metrics["true_peak_dbtp"] = lufs_meta.get("true_peak_dbtp")
         issues.extend(lufs_issues)
 
-    # 6) SRT-to-audio sync drift (<= 200ms)
+        clarity_meta, clarity_issues = check_voice_over_bgm_clarity(
+            vp,
+            mode=mode,
+            min_separation_db=min_voice_bgm_sep_db,
+            voice_path=voice_path,
+            bgm_path=bgm_path,
+            mastering_metrics=mastering_metrics,
+            intro_duration=intro_duration,
+            outro_duration=outro_duration,
+            timeout=min(timeout, 60),
+        )
+        metrics["voice_bgm_clarity"] = clarity_meta
+        issues.extend(clarity_issues)
+
+    # 6) SRT-to-audio sync drift (<= 200ms vs actual speech end)
     if srt_path and str(srt_path).strip() and dur and dur > 0:
         sync_meta, sync_issues = check_srt_audio_sync(
             srt_path,
             video_duration=dur,
+            video_path=vp if can_scan_video else None,
             intro_duration=intro_duration,
             outro_duration=outro_duration,
             max_drift_sec=float(max_drift_ms) / 1000.0,
         )
         metrics["sync_drift_ms"] = sync_meta.get("drift_ms")
         metrics["sync_overlap_count"] = sync_meta.get("overlap_count")
+        metrics["actual_speech_end_sec"] = sync_meta.get("actual_speech_end_sec")
         issues.extend(sync_issues)
 
     # 7) Video geometry & SAR
@@ -1280,7 +1681,21 @@ def run_qc_gate(
         metrics["caption_qc"] = cap_meta
         issues.extend(cap_issues)
 
-    # 9) Gemini Vision QC (free keys only; graceful skip when GEMINI_API_KEYS is unset)
+    # 9) Programmatic Flat/Gradient/Duplicate-Frame Detector (HARD FAIL before Vision QC)
+    if can_scan_video:
+        prog_meta, prog_issues = check_frames_programmatic(
+            vp,
+            intro_duration=intro_duration,
+            outro_duration=outro_duration,
+            sample_count=4,
+            timeout=min(timeout, 30),
+        )
+        metrics["programmatic_visual_qc"] = prog_meta
+        issues.extend(prog_issues)
+    else:
+        metrics["programmatic_visual_qc"] = {"skipped": True, "passed": True, "frames_checked": 0}
+
+    # 10) Gemini Vision QC (free keys only; graceful skip when GEMINI_API_KEYS is unset)
     vis_res: Dict[str, Any] = {"skipped": True, "reason": "disabled", "passed": True, "issues": []}
     if enable_visual_qc:
         vis_res = run_visual_qc(

@@ -438,8 +438,10 @@ def ensure_continuous_sfx_events(events: list, dur_sec: float, max_gap_sec: floa
         key=lambda e: e["t"],
     )
     out = []
+    if not cleaned or cleaned[0]["t"] > 0.35:
+        out.append({"t": 0.05, "type": "note", "freq": notes[0], "dur": 0.24, "gain": 0.16})
     prev_t = 0.0
-    note_i = 0
+    note_i = 1 if out else 0
     threshold = float(max_gap_sec) + 0.2
     step = 1.8
 

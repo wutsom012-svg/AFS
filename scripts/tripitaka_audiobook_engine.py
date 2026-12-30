@@ -3219,6 +3219,17 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         )
         _is_luktham_nature = _is_dual_qa_mode(cfg)
         _visual_profile = "HISTORY" if is_history_mode else ("ENGLISH_DIALOGUE" if is_en_ab_mode else "")
+        _vb_mode = "01" if cfg["source_mode"] == "BOOK_FILE" else ("03" if is_history_mode else ("04" if is_en_ab_mode else "02"))
+        _ep_num_m = re.search(r"(\d+)", str(ep_code or ""))
+        _vb_ep_no = int(cfg.get("episode_no") or (_ep_num_m.group(1) if _ep_num_m else 1))
+        import visual_bank as _vb
+
+        _vb.preflight_image_quota_check(
+            mode=_vb_mode,
+            aspect_ratio=str(cfg.get("aspect_ratio") or "16:9"),
+            current_ep=_vb_ep_no,
+            raise_on_block=True,
+        )
         prompts = _v126_plan_scene_matched_prompts(
             segments,
             seg_durs,
@@ -3228,6 +3239,13 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
             is_book=(cfg["source_mode"] == "BOOK_FILE"),
             is_luktham_nature=_is_luktham_nature,
             visual_profile=_visual_profile,
+        )
+        _vb_plan = _vb.plan_episode_shot_sources(
+            n_images,
+            mode=_vb_mode,
+            current_ep=_vb_ep_no,
+            aspect_ratio=str(cfg.get("aspect_ratio") or "16:9"),
+            scene_prompts=prompts,
         )
         shots_dir = HF_PROJECT_DIR / "shots"
         shots_dir.mkdir(parents=True, exist_ok=True)
@@ -3266,6 +3284,19 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                 f"small terracotta clay oil lamps resting on mossy stone steps, {_fb_frame}, no text, no watermark, no letters"
             )
         ok_map: Dict[int, Path] = {}
+        _vb_fresh_indices: set[int] = set()
+        _vb_used_fids: set[str] = set()
+
+        for _slot in _vb_plan:
+            _s_idx = int(_slot["shot_index"]) + 1
+            if _slot["source"] == "bank" and _slot.get("bank_item"):
+                _bitem = _slot["bank_item"]
+                _dst = shots_dir / f"shot_{_s_idx:02d}.jpg"
+                if _vb.fetch_bank_image_to_path(_bitem, _dst, target_size=(width, height)):
+                    _vb.mark_bank_asset_used(str(_bitem["file_id"]), _vb_ep_no, _slot["ken_burns_dir"])
+                    ok_map[_s_idx] = _dst
+                    _vb_used_fids.add(str(_bitem["file_id"]))
+                    print(f"🏦 [Visual Bank] Shot #{_s_idx:02d} <- {_bitem['file_id']} (kb={_slot['ken_burns_dir']})", flush=True)
 
         def _run_flux_batch(indices: List[int], workers: int, req_timeout: int) -> None:
             with ThreadPoolExecutor(max_workers=min(workers, max(1, len(indices)))) as pool:
@@ -3278,6 +3309,10 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                         i,
                         req_timeout,
                         safe_fallback_p,
+                        mode=_vb_mode,
+                        aspect_ratio=str(cfg.get("aspect_ratio") or "16:9"),
+                        current_ep=_vb_ep_no,
+                        used_file_ids=_vb_used_fids,
                     ): i
                     for i in indices
                 }
@@ -3286,10 +3321,13 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                     try:
                         if fut.result() and (shots_dir / f"shot_{idx_s:02d}.jpg").exists():
                             ok_map[idx_s] = shots_dir / f"shot_{idx_s:02d}.jpg"
+                            _vb_fresh_indices.add(idx_s)
                     except Exception as ex:
                         print(f"⚠️ [Shot #{idx_s}] {str(ex)[:70]}", flush=True)
 
-        _run_flux_batch(list(range(1, n_images + 1)), workers=6, req_timeout=35)
+        _initial_fresh = [i for i in range(1, n_images + 1) if i not in ok_map]
+        if _initial_fresh:
+            _run_flux_batch(_initial_fresh, workers=6, req_timeout=35)
         missing_shots = [i for i in range(1, n_images + 1) if i not in ok_map]
         if missing_shots:
             print(f"🔁 [CF FLUX Retry] เหลือ {len(missing_shots)} ภาพที่ยังไม่สำเร็จ -> รอ 2s แล้วลองใหม่ (2 workers)", flush=True)
@@ -3298,9 +3336,11 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
 
         shot_jpgs = [ok_map[k] for k in sorted(ok_map.keys())]
         if not shot_jpgs:
-            shot_jpgs = [_make_gradient_fallback_jpg(shots_dir / "fallback_01.jpg", width, height, seed=1)]
+            raise _vb.PreFlightCircuitBreakerError(
+                f"{_vb.STATUS_WAITING_CF_RESET}: Mode {_vb_mode} obtained 0 real images (zero gradient placeholders allowed)"
+            )
         ok_count = len(ok_map)
-        print(f"✅ เจนภาพสำเร็จ {ok_count}/{n_images} ภาพ", flush=True)
+        print(f"✅ เจนภาพสำเร็จ {ok_count}/{n_images} ภาพ (fresh={len(_vb_fresh_indices)}, bank={ok_count - len(_vb_fresh_indices)})", flush=True)
 
         # 2.5) V13.7 Pre-Render AI QC Agent (IQC Grid Vision QC)
         _qc_still_bad_indices: set[int] = set()
@@ -3447,6 +3487,27 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                     json.dumps({"pipeline_mode": pipeline_mode, "qc_profile": active_qc_profile, "audio_qc": _qc_audio, "vision_qc": _qc_vis}, ensure_ascii=False, indent=2),
                     encoding="utf-8",
                 )
+                # Save-on-Pass: upload newly generated fresh shots that passed Vision QC (status OK, not in still_bad)
+                if _qc_vis.get("status") == "OK" and _vb_fresh_indices and os.environ.get("DHARMA_GAS_URL", "").strip():
+                    _batch_saved_paths: List[Path] = []
+                    for _fi in sorted(_vb_fresh_indices):
+                        if _fi in _qc_still_bad_indices or _fi < 1 or _fi > len(shot_jpgs):
+                            continue
+                        _fp = shot_jpgs[_fi - 1]
+                        _pr_t = prompts[_fi - 1] if (_fi - 1) < len(prompts) else ""
+                        _sv = _vb.save_image_on_pass(
+                            _fp,
+                            mode=_vb_mode,
+                            aspect_ratio=str(cfg.get("aspect_ratio") or "16:9"),
+                            qc_score=9.0,
+                            scene_tags=_vb.extract_scene_tags(_pr_t),
+                            episode_no=_vb_ep_no,
+                            episode_id=ep_code,
+                            ken_burns_dir=_vb.KEN_BURNS_DIRECTIONS[(_fi - 1) % 4],
+                            existing_images=_batch_saved_paths,
+                        )
+                        if _sv.get("saved"):
+                            _batch_saved_paths.append(_fp)
                 _qc_audio_lbl = (
                     f"SKIPPED ({audio_source})"
                     if (using_external_audio or not plan["run_audio_qc"]) else

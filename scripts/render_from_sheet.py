@@ -192,8 +192,7 @@ def _generate_image_cf_pool(prompt: str, out_path) -> bool:
     if total == 0:
         print("❌ ไม่พบบัญชี Cloudflare ใน CF_ACCOUNTS หรือ CF_ACCOUNT_ID/CF_API_TOKEN", flush=True)
     else:
-        max_cf_tries = min(4, total) if os.getenv('HF_TOKEN', '').strip() else total
-        for step in range(max_cf_tries):
+        for step in range(total):
             idx = (_CF_POOL_CURSOR + step) % total
             if idx in _CF_DEAD_ACCOUNTS:
                 continue
@@ -240,27 +239,7 @@ def _generate_image_cf_pool(prompt: str, out_path) -> bool:
             except Exception as ex:
                 print(f"⚠️ บัญชี #{idx + 1} error: {ex}", flush=True)
 
-    # สำรองขั้นสุดท้าย: Hugging Face FLUX (ถ้าใส่ HF_TOKEN ไว้ใน Secrets)
-    hf_token = os.getenv("HF_TOKEN", "").strip()
-    if hf_token:
-        try:
-            print("🤗 Cloudflare เต็มทุกบัญชี -> สลับไปใช้ Hugging Face FLUX.1-schnell...", flush=True)
-            hf_url = "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
-            r_hf = requests.post(
-                hf_url,
-                headers={"Authorization": f"Bearer {hf_token}", "Content-Type": "application/json"},
-                json={"inputs": clean_prompt},
-                timeout=90,
-            )
-            if r_hf.status_code == 200 and "image/" in r_hf.headers.get("content-type", "").lower():
-                Path(out_path).write_bytes(r_hf.content)
-                print("✅ สำเร็จด้วย Hugging Face FLUX!", flush=True)
-                return True
-            print(f"⚠️ Hugging Face HTTP {r_hf.status_code}: {r_hf.text[:140]}", flush=True)
-        except Exception as ex:
-            print(f"⚠️ Hugging Face error: {ex}", flush=True)
-
-    # สำรองแบบเดียวกับลูกถามแม่ตอบ (shared_media_core.generate_flux_image_failfast + safe fallback prompt)
+    # สำรองแบบเดียวกับระบบกลาง (CF -> optional NVIDIA NIM -> Visual Bank, Zero HF / Zero Paid / Zero Placeholder)
     try:
         import shared_media_core as _smc
         _anime_safe_fb = (
@@ -268,16 +247,23 @@ def _generate_image_cf_pool(prompt: str, out_path) -> bool:
             "mystical aura light rays, high quality studio anime background art, "
             "clean safe-for-work, no text, no watermark, no letters"
         )
-        print("🔄 [Anime->Core Fallback] เรียกใช้ระบบเจนภาพกลาง (ชุดเดียวกับลูกถามแม่ตอบ)...", flush=True)
+        _ar = str(os.getenv("ASPECT_RATIO", "9:16") or "9:16").strip()
+        print("🔄 [Anime->Core Fallback] เรียกใช้ระบบเจนภาพกลาง (NVIDIA NIM / Visual Bank)...", flush=True)
         if _smc.generate_flux_image_failfast(
-            clean_prompt, Path(out_path), target_size=None, shot_idx=1,
-            cf_timeout=35, fallback_safe_prompt=_anime_safe_fb
+            clean_prompt,
+            Path(out_path),
+            target_size=None,
+            shot_idx=1,
+            cf_timeout=35,
+            fallback_safe_prompt=_anime_safe_fb,
+            mode="09",
+            aspect_ratio=_ar,
         ):
             return True
     except Exception as _smc_ex:
         print(f"⚠️ [Anime->Core Fallback] error: {_smc_ex}", flush=True)
 
-    print("❌ เจนภาพไม่สำเร็จ (ทุกบัญชี Cloudflare เต็มหรือคีย์ไม่ถูกต้อง)", flush=True)
+    print("❌ เจนภาพไม่สำเร็จ (ทุกแหล่งภาพฟรี CF/NVIDIA/Visual Bank ไม่พร้อมใช้งาน)", flush=True)
     return False
 
 # === [V9.0 HYBRID_NANO_BANANA_ANIME START] ===
@@ -555,16 +541,48 @@ def main():
             f.write(f"EP_DIR={ep_dir_name}\n")
             f.write(f"EP_LABEL={ep_label}\n")
 
-    # เจนภาพอนิเมะทุกซีนด้วย Cloudflare FLUX 1 Schnell
+    # Pre-Flight Quota Circuit Breaker (abort < 10s with WAITING_CF_RESET if CF/NVIDIA/Visual Bank all empty)
+    _r9_ar = str(os.getenv("ASPECT_RATIO", "9:16") or "9:16").strip()
+    _r9_ep_m = re.search(r"(\d+)", str(ep_label or ""))
+    _r9_ep_no = int(_r9_ep_m.group(1)) if _r9_ep_m else 1
+    import visual_bank as _vb
+
+    _vb.preflight_image_quota_check(
+        mode="09",
+        aspect_ratio=_r9_ar,
+        current_ep=_r9_ep_no,
+        raise_on_block=True,
+    )
+
+    # เจนภาพอนิเมะทุกซีนแบบ Hybrid Visual Bank (60-70% fresh + 30-40% bank, forced fresh opening/climax)
+    _shot_plan = _vb.plan_episode_shot_sources(
+        len(scenes),
+        mode="09",
+        current_ep=_r9_ep_no,
+        aspect_ratio=_r9_ar,
+        scene_prompts=[sc.get("image_prompt", "") for sc in scenes],
+    )
     ok_imgs = 0
-    for sc in scenes:
+    for sc, _slot in zip(scenes, _shot_plan):
         fname = f"s{sc['scene_no']:02d}.jpg"
         out_img = img_dir / fname
-        if generate_cf_flux_image(sc.get("image_prompt", ""), out_img, sc["scene_no"]):
+        sc["kb_dir"] = _slot["ken_burns_dir"]
+        _got = False
+        if _slot["source"] == "bank" and _slot.get("bank_item"):
+            _bitem = _slot["bank_item"]
+            if _vb.fetch_bank_image_to_path(_bitem, out_img):
+                _vb.mark_bank_asset_used(str(_bitem["file_id"]), _r9_ep_no, _slot["ken_burns_dir"])
+                print(f"🏦 [Mode 09 Bank] ซีน #{sc['scene_no']:02d} <- {_bitem['file_id']} ({_slot['ken_burns_dir']})", flush=True)
+                _got = True
+        if not _got:
+            _got = generate_cf_flux_image(sc.get("image_prompt", ""), out_img, sc["scene_no"])
+        if _got:
             sc["image_file"] = f"images/{fname}"
             ok_imgs += 1
         else:
             sc["image_file"] = ""
+    if ok_imgs == 0 and scenes:
+        raise _vb.PreFlightCircuitBreakerError("WAITING_CF_RESET: Mode 09 generated 0 valid images")
     print(f"🖼️ เจนภาพอนิเมะสำเร็จ {ok_imgs}/{len(scenes)} ซีน", flush=True)
 
     spd_val = float(bp.get("voice_speed", 1.0))

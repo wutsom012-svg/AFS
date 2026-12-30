@@ -703,12 +703,16 @@ def run_delivery_production_suite(
                 true_peak_db=-1.5,
                 two_pass_linear=bool(already_has_bgm),
                 compress_transients=(mc == "08"),
+                trim_opening_silence=True,
             )
             master_info = {
                 "target_lufs": master_res.get("target_lufs"),
                 "true_peak_db": master_res.get("true_peak_db"),
                 "bgm_used": master_res.get("bgm_used"),
                 "linear_loudnorm": master_res.get("linear_loudnorm"),
+                "opening_cut_sec": master_res.get("opening_cut_sec"),
+                "post_trim_iterations": master_res.get("post_trim_iterations"),
+                "voice_bgm_separation_db": master_res.get("voice_bgm_separation_db"),
             }
             print(
                 f"🔊 [ProdSuite Master] {master_res.get('target_lufs')} LUFS / TP={master_res.get('true_peak_db')} done "
@@ -855,6 +859,7 @@ def run_delivery_production_suite(
                 expected_aspect_ratio=profile["aspect_ratio"],
                 expected_width=int(profile["expected_width"]),
                 expected_height=int(profile["expected_height"]),
+                mastering_metrics=master_info,
             )
             qc_passed = bool(qc_res.passed)
             qc_summary = str(qc_res.telegram_summary or "")
@@ -900,8 +905,9 @@ def deliver_companions_to_drive(
     *,
     story_mode: str = "",
 ) -> Dict[str, str]:
-    """Upload ``_thumb.jpg``, ``_caption.txt``, and ``_SHORT.mp4`` to Drive without raising."""
+    """Upload ``_thumb.jpg``, ``_caption.txt``, and ``_SHORT.mp4`` to Drive with filename dedupe (replace/archive)."""
     results: Dict[str, str] = {}
+    seen_names: set[str] = set()
     for key in ("thumb_path", "caption_path", "short_mp4_path"):
         raw = str(bundle.get(key) or "").strip()
         if not raw:
@@ -909,12 +915,16 @@ def deliver_companions_to_drive(
         fp = Path(raw)
         if not fp.is_file():
             continue
+        if fp.name.lower() in seen_names:
+            continue
+        seen_names.add(fp.name.lower())
         try:
             url = dharma_drive_sync.upload_companion_file_to_drive(
                 episode_code,
                 fp,
                 story_mode=story_mode,
                 filename=fp.name,
+                replace_existing=True,
             )
             results[key] = url
         except Exception as ex:

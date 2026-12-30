@@ -444,6 +444,57 @@ def _save_image_bytes(raw_bytes: bytes, out_path: Path, target_size: Optional[Tu
     return out_path.exists() and out_path.stat().st_size > 4000
 
 
+def generate_cf_flux_only(
+    prompt: str,
+    out_path: Path,
+    target_size: Optional[Tuple[int, int]] = None,
+    shot_idx: int = 1,
+    cf_timeout: int = 35,
+    fallback_safe_prompt: str = "",
+) -> bool:
+    """Try every alive Cloudflare Workers AI FLUX account (Zero HF, Zero Paid)."""
+    global _CF_CURSOR
+    cf_pool = load_cf_accounts()
+    cur_p = str(prompt or "").strip()[:920]
+    if not cf_pool:
+        return False
+
+    n_acc = len(cf_pool)
+    with _CF_POOL_LOCK:
+        start_idx = (_CF_CURSOR + max(0, shot_idx - 1)) % n_acc
+        _CF_CURSOR = (_CF_CURSOR + 1) % n_acc
+        alive_indices = [
+            (start_idx + step) % n_acc
+            for step in range(n_acc)
+            if ((start_idx + step) % n_acc) not in _CF_DEAD_INDICES
+        ]
+    for acc_idx in alive_indices:
+        aid, tok = cf_pool[acc_idx]
+        try:
+            # Note: Cloudflare @cf/black-forest-labs/flux-1-schnell only accepts prompt & steps
+            # and always outputs 1024x1024; landscape framing is preserved by head-safe crop in _save_image_bytes.
+            r = requests.post(
+                f"https://api.cloudflare.com/client/v4/accounts/{aid}/ai/run/@cf/black-forest-labs/flux-1-schnell",
+                headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+                json={"prompt": cur_p, "steps": 4},
+                timeout=cf_timeout,
+            )
+            if r.status_code == 200:
+                ct = r.headers.get("content-type", "").lower()
+                raw_b = base64.b64decode((r.json().get("result") or {}).get("image") or "") if "application/json" in ct else r.content
+                if raw_b and len(raw_b) > 6000 and _save_image_bytes(raw_b, out_path, target_size):
+                    print(f"🎨 [Core CF#{acc_idx+1}] ช็อต #{shot_idx:02d} สำเร็จ ({out_path.stat().st_size // 1024} KB)", flush=True)
+                    return True
+            elif r.status_code in (401, 403, 429):
+                with _CF_POOL_LOCK:
+                    _CF_DEAD_INDICES.add(acc_idx)
+            elif r.status_code == 400 and fallback_safe_prompt:
+                cur_p = fallback_safe_prompt[:900]
+        except Exception as ex:
+            print(f"⚠️ [Core CF#{acc_idx+1}] #{shot_idx:02d}: {str(ex)[:65]}", flush=True)
+    return False
+
+
 def generate_flux_image_failfast(
     prompt: str,
     out_path: Path,
@@ -452,74 +503,51 @@ def generate_flux_image_failfast(
     cf_timeout: int = 35,
     fallback_safe_prompt: str = "",
     seed: Optional[int] = None,
+    mode: str = "",
+    aspect_ratio: str = "",
+    current_ep: int = 1,
+    used_file_ids: Optional[set] = None,
 ) -> bool:
-    global _CF_CURSOR
-    cf_pool = load_cf_accounts()
-    hf_tok = os.environ.get("HF_TOKEN", "").strip()
-    cur_p = str(prompt or "").strip()[:920]
+    """Zero-HF / Zero-Paid / Zero-Placeholder image chain: CF pool -> optional NVIDIA NIM -> Visual Bank."""
+    if generate_cf_flux_only(
+        prompt,
+        out_path,
+        target_size=target_size,
+        shot_idx=shot_idx,
+        cf_timeout=cf_timeout,
+        fallback_safe_prompt=fallback_safe_prompt,
+    ):
+        return True
 
-    if cf_pool:
-        n_acc = len(cf_pool)
-        with _CF_POOL_LOCK:
-            start_idx = (_CF_CURSOR + max(0, shot_idx - 1)) % n_acc
-            _CF_CURSOR = (_CF_CURSOR + 1) % n_acc
-            alive_indices = [
-                (start_idx + step) % n_acc
-                for step in range(n_acc)
-                if ((start_idx + step) % n_acc) not in _CF_DEAD_INDICES
-            ]
-        max_tries = min(2, len(alive_indices)) if hf_tok else len(alive_indices)
-        for acc_idx in alive_indices[:max_tries]:
-            aid, tok = cf_pool[acc_idx]
-            try:
-                # Note: Cloudflare @cf/black-forest-labs/flux-1-schnell only accepts prompt & steps
-                # and always outputs 1024x1024; landscape framing is preserved by head-safe crop in _save_image_bytes.
-                r = requests.post(
-                    f"https://api.cloudflare.com/client/v4/accounts/{aid}/ai/run/@cf/black-forest-labs/flux-1-schnell",
-                    headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
-                    json={"prompt": cur_p, "steps": 4},
-                    timeout=cf_timeout,
-                )
-                if r.status_code == 200:
-                    ct = r.headers.get("content-type", "").lower()
-                    raw_b = base64.b64decode((r.json().get("result") or {}).get("image") or "") if "application/json" in ct else r.content
-                    if raw_b and len(raw_b) > 6000 and _save_image_bytes(raw_b, out_path, target_size):
-                        print(f"🎨 [Core CF#{acc_idx+1}] ช็อต #{shot_idx:02d} สำเร็จ ({out_path.stat().st_size // 1024} KB)", flush=True)
-                        return True
-                elif r.status_code in (401, 403, 429):
-                    with _CF_POOL_LOCK:
-                        _CF_DEAD_INDICES.add(acc_idx)
-                elif r.status_code == 400 and fallback_safe_prompt:
-                    cur_p = fallback_safe_prompt[:900]
-            except Exception as ex:
-                print(f"⚠️ [Core CF#{acc_idx+1}] #{shot_idx:02d}: {str(ex)[:65]}", flush=True)
+    try:
+        import visual_bank as _vb
 
-    if hf_tok:
-        hf_params_list: List[Dict[str, int]] = []
-        _seed_kw: Dict[str, int] = {"seed": int(seed)} if seed is not None else {}
-        if target_size and target_size[0] != target_size[1]:
-            tw, th = int(target_size[0]), int(target_size[1])
-            hf_w, hf_h = (1024, 576) if tw > th else (576, 1024)
-            hf_params_list.append({"num_inference_steps": 4, "width": hf_w, "height": hf_h, **_seed_kw})
-        hf_params_list.append({"num_inference_steps": 4, **_seed_kw})
+        if _vb.try_nvidia_nim_flux(prompt, out_path, target_size=target_size, seed=seed):
+            return True
 
-        for hf_params in hf_params_list:
-            try:
-                r_hf = requests.post(
-                    "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
-                    headers={"Authorization": f"Bearer {hf_tok}", "Content-Type": "application/json"},
-                    json={"inputs": cur_p[:880], "parameters": hf_params},
-                    timeout=65,
-                )
-                if r_hf.status_code == 200 and len(r_hf.content) > 8000 and r_hf.headers.get("content-type", "").startswith("image"):
-                    if _save_image_bytes(r_hf.content, out_path, target_size):
-                        print(f"🤗 [Core HF FLUX] ช็อต #{shot_idx:02d} สำเร็จ ({out_path.stat().st_size // 1024} KB)", flush=True)
-                        return True
-                if r_hf.status_code not in (400, 422):
-                    break
-            except Exception as ex:
-                print(f"⚠️ [Core HF FLUX] #{shot_idx:02d}: {str(ex)[:65]}", flush=True)
-                break
+        if mode:
+            eff_ar = aspect_ratio
+            if not eff_ar and target_size:
+                eff_ar = "16:9" if int(target_size[0]) >= int(target_size[1]) else "9:16"
+            used_set = used_file_ids if used_file_ids is not None else set()
+            idx_data = _vb.load_index()
+            picked = _vb.select_bank_asset(
+                mode=mode,
+                aspect_ratio=eff_ar or "9:16",
+                scene_tags=_vb.extract_scene_tags(prompt),
+                current_ep=current_ep,
+                used_file_ids=used_set,
+                index_data=idx_data,
+                shot_idx=shot_idx,
+            )
+            if picked is not None:
+                item, kb_dir = picked
+                if _vb.fetch_bank_image_to_path(item, out_path, target_size=target_size):
+                    _vb.mark_bank_asset_used(str(item["file_id"]), current_ep, kb_dir)
+                    print(f"🏦 [Core Visual Bank] #{shot_idx:02d} -> {item['file_id']} (kb={kb_dir})", flush=True)
+                    return True
+    except Exception as ex:
+        print(f"⚠️ [Core Fallback Chain] #{shot_idx:02d}: {str(ex)[:75]}", flush=True)
     return False
 
 

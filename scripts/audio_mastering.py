@@ -22,18 +22,27 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 TARGET_LUFS = -14.0
 TARGET_TRUE_PEAK_DB = -1.5
 TARGET_LRA = 11.0
+TARGET_LUFS_MIN = -16.0
+TARGET_LUFS_MAX = -14.0
+MAX_TRUE_PEAK_LIMIT_DB = -1.0
+MAX_OPENING_SILENCE_SEC = 0.5
+OPENING_SILENCE_NOISE_DB = -45.0
+OPENING_PREROLL_SEC = 0.10
+DEFAULT_BGM_PRE_LUFS = -14.0
 
 DEFAULT_BGM_VOLUME = 0.14
 MODE_DEFAULT_BGM_VOLUMES: Dict[str, float] = {
     "01": 0.10,
     "02": 0.08,
     "03": 0.10,
-    "09": 0.18,
+    "05": 0.10,
+    "07": 0.10,
+    "09": 0.52,
     "92": 0.10,
 }
 DEFAULT_DUCK_THRESHOLD = 0.025
-DEFAULT_DUCK_RATIO = 4.0
-DEFAULT_DUCK_ATTACK_MS = 35.0
+DEFAULT_DUCK_RATIO = 5.0
+DEFAULT_DUCK_ATTACK_MS = 25.0
 DEFAULT_DUCK_RELEASE_MS = 600.0
 DEFAULT_FADE_IN_SEC = 2.0
 DEFAULT_FADE_OUT_SEC = 2.5
@@ -44,6 +53,11 @@ DEFAULT_BGM_ROOT = REPO_ROOT / "assets" / "bgm"
 ALLOWED_AUDIO_EXTS = frozenset({".mp3", ".wav", ".m4a", ".ogg", ".aac", ".flac"})
 VIDEO_EXTS = frozenset({".mp4", ".mov", ".mkv", ".webm"})
 
+_SILENCE_START_RE = re.compile(r"silence_start:\s*([-+]?\d+(?:\.\d+)?)")
+_SILENCE_END_RE = re.compile(
+    r"silence_end:\s*([-+]?\d+(?:\.\d+)?)\s*\|\s*silence_duration:\s*([-+]?\d+(?:\.\d+)?)"
+)
+
 _DHARMA_CATEGORY_HINTS: Tuple[str, ...] = (
     "dharma",
     "calm",
@@ -52,6 +66,10 @@ _DHARMA_CATEGORY_HINTS: Tuple[str, ...] = (
     "walk",
     "01",
     "02",
+    "03",
+    "05",
+    "07",
+    "92",
     "audiobook",
 )
 
@@ -104,6 +122,167 @@ def _probe_duration(media_path: Path) -> float:
     except Exception:
         pass
     return 0.0
+
+
+def parse_opening_silence_sec(stderr_text: str, *, start_tol_sec: float = 0.05) -> float:
+    """Return the duration of leading silence starting at <= `start_tol_sec`, else 0.0."""
+    open_start: Optional[float] = None
+    for line in str(stderr_text or "").splitlines():
+        m_end = _SILENCE_END_RE.search(line)
+        if m_end:
+            end_t = float(m_end.group(1))
+            dur = float(m_end.group(2))
+            start_t = open_start if open_start is not None else max(0.0, end_t - dur)
+            if start_t <= start_tol_sec:
+                return round(max(0.0, dur), 3)
+            return 0.0
+        m_start = _SILENCE_START_RE.search(line)
+        if m_start:
+            st = float(m_start.group(1))
+            if st <= start_tol_sec:
+                open_start = st
+            else:
+                return 0.0
+    return 0.0
+
+
+def detect_opening_silence_sec(
+    media_path: Union[str, Path],
+    *,
+    noise_db: float = OPENING_SILENCE_NOISE_DB,
+    probe_sec: float = 5.0,
+    timeout: int = 30,
+) -> float:
+    """Detect leading dead-air silence duration (seconds) using FFmpeg silencedetect."""
+    mp = Path(media_path)
+    if not mp.is_file():
+        return 0.0
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostats",
+        "-t",
+        f"{float(probe_sec):.2f}",
+        "-i",
+        str(mp),
+        "-vn",
+        "-af",
+        f"silencedetect=noise={float(noise_db):.1f}dB:d=0.05",
+        "-f",
+        "null",
+        "-",
+    ]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if r.returncode != 0:
+            return 0.0
+        return parse_opening_silence_sec(r.stderr or "")
+    except Exception:
+        return 0.0
+
+
+def trim_opening_dead_air(
+    input_path: Union[str, Path],
+    output_path: Union[str, Path],
+    *,
+    max_opening_silence_sec: float = MAX_OPENING_SILENCE_SEC,
+    keep_preroll_sec: float = OPENING_PREROLL_SEC,
+    noise_db: float = OPENING_SILENCE_NOISE_DB,
+    opening_silence_sec: Optional[float] = None,
+    timeout: int = 180,
+) -> Dict[str, Any]:
+    """Opening Hook Guard: trim leading dead air so opening silence stays <= `max_opening_silence_sec`."""
+    import shutil
+
+    in_p = Path(input_path)
+    out_p = Path(output_path)
+    if not in_p.is_file():
+        raise FileNotFoundError(f"Input media not found: {in_p}")
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+
+    lead_sil = (
+        float(opening_silence_sec)
+        if opening_silence_sec is not None
+        else detect_opening_silence_sec(in_p, noise_db=noise_db, timeout=min(timeout, 30))
+    )
+    if lead_sil <= float(max_opening_silence_sec):
+        if in_p.resolve() != out_p.resolve():
+            shutil.copy2(in_p, out_p)
+        return {
+            "trimmed": False,
+            "opening_silence_before_sec": round(lead_sil, 3),
+            "cut_sec": 0.0,
+            "output_path": out_p,
+        }
+
+    cut_sec = max(0.0, lead_sil - max(0.0, float(keep_preroll_sec)))
+    in_place = in_p.resolve() == out_p.resolve()
+    target_p = out_p.with_name(f"{out_p.stem}._trim_tmp{out_p.suffix}") if in_place else out_p
+    is_video = in_p.suffix.lower() in VIDEO_EXTS or out_p.suffix.lower() in VIDEO_EXTS
+
+    if is_video:
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-ss",
+            f"{cut_sec:.3f}",
+            "-i",
+            str(in_p),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
+            str(target_p),
+        ]
+    else:
+        codec_args = _audio_codec_args(out_p, audio_bitrate="192k", sample_rate=44100)
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(in_p),
+            "-af",
+            f"atrim=start={cut_sec:.3f},asetpts=PTS-STARTPTS",
+        ] + codec_args + [str(target_p)]
+
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if r.returncode != 0:
+            if in_place and target_p.exists():
+                target_p.unlink(missing_ok=True)
+            err = (r.stderr or r.stdout or "ffmpeg trim failed").strip()[:240]
+            raise RuntimeError(f"Opening dead-air trim failed (exit {r.returncode}): {err}")
+        if in_place:
+            os.replace(str(target_p), str(out_p))
+    except Exception:
+        if in_place and target_p.exists():
+            target_p.unlink(missing_ok=True)
+        raise
+
+    return {
+        "trimmed": True,
+        "opening_silence_before_sec": round(lead_sil, 3),
+        "cut_sec": round(cut_sec, 3),
+        "output_path": out_p,
+    }
 
 
 def resolve_local_bgm(
@@ -194,17 +373,24 @@ def _measure_loudnorm_stats(
     true_peak_db: float = TARGET_TRUE_PEAK_DB,
     lra: float = TARGET_LRA,
     pre_filter: str = "",
+    detect_opening: bool = False,
     timeout: int = 120,
 ) -> Optional[Dict[str, float]]:
-    """Run FFmpeg loudnorm pass 1 to measure program loudness stats for non-pumping linear gain."""
+    """Run FFmpeg loudnorm pass 1 to measure program loudness stats (and optional opening silence)."""
     base_af = (
         pre_filter
         if pre_filter
         else "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo"
     )
+    sil_tail = (
+        f",silencedetect=noise={OPENING_SILENCE_NOISE_DB:.1f}dB:d=0.05"
+        if detect_opening
+        else ""
+    )
     probe_af = (
         f"{base_af},"
         f"{build_loudnorm_filter(target_lufs=target_lufs, true_peak_db=true_peak_db, lra=lra)}:print_format=json"
+        f"{sil_tail}"
     )
     try:
         r = subprocess.run(
@@ -239,6 +425,8 @@ def _measure_loudnorm_stats(
             stats[k] = val
         if stats["input_i"] <= -70.0:
             return None
+        if detect_opening:
+            stats["opening_silence_sec"] = parse_opening_silence_sec(stderr_txt)
         return stats
     except Exception:
         return None
@@ -251,24 +439,33 @@ def build_ducking_and_master_filter(
     true_peak_db: float = TARGET_TRUE_PEAK_DB,
     lra: float = TARGET_LRA,
     bgm_volume: float = DEFAULT_BGM_VOLUME,
+    bgm_pre_lufs: float = DEFAULT_BGM_PRE_LUFS,
     duck_threshold: float = DEFAULT_DUCK_THRESHOLD,
     duck_ratio: float = DEFAULT_DUCK_RATIO,
     duck_attack_ms: float = DEFAULT_DUCK_ATTACK_MS,
     duck_release_ms: float = DEFAULT_DUCK_RELEASE_MS,
     fade_in_sec: float = DEFAULT_FADE_IN_SEC,
     fade_out_sec: float = DEFAULT_FADE_OUT_SEC,
+    trim_opening_sec: float = 0.0,
     sample_rate: int = 44100,
+    split_stems_only: bool = False,
 ) -> str:
-    """Build FFmpeg filter_complex normalizing voice BEFORE mixing BGM so silent pauses never pump BGM up."""
+    """Build FFmpeg filter_complex normalizing voice BEFORE mixing and strongly ducking BGM during speech."""
     sr = int(sample_rate)
     dur = float(duration_sec) if (duration_sec and math.isfinite(duration_sec) and duration_sec > 0) else 0.0
-    trim_part = f"atrim=0:{dur:.3f},asetpts=PTS-STARTPTS," if dur > 0 else ""
-    fade_in_d = min(float(fade_in_sec), dur * 0.4) if dur > 0 else max(0.0, float(fade_in_sec))
+    eff_dur = max(0.2, dur - max(0.0, float(trim_opening_sec))) if dur > 0 else 0.0
+    voice_trim = (
+        f"atrim=start={float(trim_opening_sec):.3f},asetpts=PTS-STARTPTS,"
+        if float(trim_opening_sec) > 0.0
+        else ""
+    )
+    trim_part = f"atrim=0:{eff_dur:.3f},asetpts=PTS-STARTPTS," if eff_dur > 0 else ""
+    fade_in_d = min(float(fade_in_sec), eff_dur * 0.4) if eff_dur > 0 else max(0.0, float(fade_in_sec))
     fade_in_part = f"afade=t=in:st=0:d={max(0.0, fade_in_d):.2f}"
     fade_out_part = ""
-    if dur > 0 and fade_out_sec > 0:
-        fade_out_d = min(float(fade_out_sec), dur * 0.5)
-        fade_out_st = max(0.0, dur - fade_out_d)
+    if eff_dur > 0 and fade_out_sec > 0:
+        fade_out_d = min(float(fade_out_sec), eff_dur * 0.5)
+        fade_out_st = max(0.0, eff_dur - fade_out_d)
         fade_out_part = f",afade=t=out:st={fade_out_st:.3f}:d={fade_out_d:.2f}"
 
     loudnorm = build_loudnorm_filter(
@@ -276,17 +473,26 @@ def build_ducking_and_master_filter(
         true_peak_db=true_peak_db,
         lra=lra,
     )
-    return (
-        f"[0:a]aformat=sample_fmts=fltp:sample_rates={sr}:channel_layouts=stereo,{loudnorm},asplit=2[v_main][v_sc];"
+    lim_lin = min(0.841, 10 ** (float(true_peak_db) / 20.0))
+    graph = (
+        f"[0:a]aformat=sample_fmts=fltp:sample_rates={sr}:channel_layouts=stereo,"
+        f"{voice_trim}{loudnorm},asplit=2[v_main][v_sc];"
         f"[1:a]aformat=sample_fmts=fltp:sample_rates={sr}:channel_layouts=stereo,"
+        f"loudnorm=I={_fmt_num(bgm_pre_lufs)}:TP=-2:LRA=11,"
         f"{trim_part}{fade_in_part}{fade_out_part},volume={float(bgm_volume):.3f}[bgm_pre];"
         f"[bgm_pre][v_sc]sidechaincompress="
         f"threshold={float(duck_threshold):.3f}"
         f":ratio={float(duck_ratio):.2f}"
         f":attack={float(duck_attack_ms):.1f}"
         f":release={float(duck_release_ms):.1f}"
-        f":makeup=1[bgm_duck];"
-        f"[v_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.841:level=disabled[aout]"
+        f":makeup=1[bgm_duck]"
+    )
+    if split_stems_only:
+        return graph
+    return (
+        f"{graph};"
+        f"[v_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,"
+        f"alimiter=limit={lim_lin:.3f}:level=disabled[aout]"
     )
 
 
@@ -301,6 +507,150 @@ def _audio_codec_args(out_path: Path, audio_bitrate: str, sample_rate: int) -> L
     return ["-c:a", "aac", "-b:a", audio_bitrate, "-ar", str(int(sample_rate)), "-ac", "2"]
 
 
+def _pcm_rms_db(samples: Any) -> float:
+    import numpy as np
+
+    if len(samples) == 0:
+        return -120.0
+    rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2)))
+    if rms <= 1e-9:
+        return -120.0
+    return 20.0 * math.log10(rms)
+
+
+def measure_voice_bgm_separation_db(
+    voice_path: Union[str, Path],
+    bgm_path: Union[str, Path],
+    *,
+    mode: str = "09",
+    bgm_volume: Optional[float] = None,
+    bgm_pre_lufs: float = DEFAULT_BGM_PRE_LUFS,
+    duck_threshold: float = DEFAULT_DUCK_THRESHOLD,
+    duck_ratio: float = DEFAULT_DUCK_RATIO,
+    duck_attack_ms: float = DEFAULT_DUCK_ATTACK_MS,
+    duck_release_ms: float = DEFAULT_DUCK_RELEASE_MS,
+    target_lufs: float = TARGET_LUFS,
+    true_peak_db: float = TARGET_TRUE_PEAK_DB,
+    timeout: int = 120,
+) -> Dict[str, float]:
+    """Render normalized voice and sidechain-ducked BGM stems to measure true speech-window separation (dB)."""
+    import tempfile
+    import numpy as np
+
+    vp = Path(voice_path)
+    bp = Path(bgm_path)
+    if not vp.is_file():
+        raise FileNotFoundError(f"Voice file not found: {vp}")
+    if not bp.is_file():
+        raise FileNotFoundError(f"BGM file not found: {bp}")
+
+    eff_vol = float(bgm_volume) if bgm_volume is not None else get_default_bgm_volume(mode)
+    dur = _probe_duration(vp)
+    fc = build_ducking_and_master_filter(
+        duration_sec=dur,
+        target_lufs=target_lufs,
+        true_peak_db=true_peak_db,
+        bgm_volume=eff_vol,
+        bgm_pre_lufs=bgm_pre_lufs,
+        duck_threshold=duck_threshold,
+        duck_ratio=duck_ratio,
+        duck_attack_ms=duck_attack_ms,
+        duck_release_ms=duck_release_ms,
+        split_stems_only=True,
+    )
+    sr_m = 16000
+    with tempfile.TemporaryDirectory(prefix="sep_meas_") as td:
+        v_raw = Path(td) / "v.f32"
+        b_raw = Path(td) / "b.f32"
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(vp),
+            "-stream_loop",
+            "-1",
+            "-i",
+            str(bp),
+            "-filter_complex",
+            fc,
+            "-map",
+            "[v_main]",
+            "-f",
+            "f32le",
+            "-ac",
+            "1",
+            "-ar",
+            str(sr_m),
+            "-shortest",
+            str(v_raw),
+            "-map",
+            "[bgm_duck]",
+            "-f",
+            "f32le",
+            "-ac",
+            "1",
+            "-ar",
+            str(sr_m),
+            "-shortest",
+            str(b_raw),
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if r.returncode != 0:
+            raise RuntimeError(f"FFmpeg stem separation render failed: {(r.stderr or '')[:240]}")
+        v_arr = np.fromfile(str(v_raw), dtype=np.float32)
+        b_arr = np.fromfile(str(b_raw), dtype=np.float32)
+        n = min(len(v_arr), len(b_arr))
+        if n < sr_m // 10:
+            raise RuntimeError("Audio stems too short to measure separation")
+        win = sr_m // 10  # 100ms frames
+        n_frames = n // win
+        v_frames = v_arr[: n_frames * win].reshape(n_frames, win)
+        b_frames = b_arr[: n_frames * win].reshape(n_frames, win)
+        v_rms = np.sqrt(np.mean(v_frames.astype(np.float64) ** 2, axis=1))
+        b_rms = np.sqrt(np.mean(b_frames.astype(np.float64) ** 2, axis=1))
+        # Active speech windows: voice RMS > -32 dBFS (linear ~ 0.025)
+        speech_mask = v_rms > (10.0 ** (-32.0 / 20.0))
+        if not np.any(speech_mask):
+            raise RuntimeError("No active speech frames detected (> -32 dBFS)")
+        pause_mask = ~speech_mask
+
+        v_speech_db = _pcm_rms_db(v_frames[speech_mask].ravel())
+        b_speech_db = _pcm_rms_db(b_frames[speech_mask].ravel())
+        b_pause_db = _pcm_rms_db(b_frames[pause_mask].ravel()) if np.any(pause_mask) else b_speech_db
+
+        sep_db = v_speech_db - b_speech_db
+
+        # Accurate integrated LUFS using wav container for both stems
+        import wave
+
+        def _write_wav(dst: Path, arr: Any) -> None:
+            pcm16 = np.clip(arr, -1.0, 1.0)
+            pcm16 = (pcm16 * 32767.0).astype(np.int16)
+            with wave.open(str(dst), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr_m)
+                wf.writeframes(pcm16.tobytes())
+
+        v_wav = Path(td) / "v.wav"
+        b_wav = Path(td) / "b.wav"
+        _write_wav(v_wav, v_arr[:n])
+        _write_wav(b_wav, b_arr[:n])
+        vs = _measure_loudnorm_stats(v_wav, target_lufs=target_lufs, true_peak_db=true_peak_db, timeout=30)
+        bs = _measure_loudnorm_stats(b_wav, target_lufs=target_lufs, true_peak_db=true_peak_db, timeout=30)
+        return {
+            "voice_speech_db": round(v_speech_db, 2),
+            "bgm_ducked_speech_db": round(b_speech_db, 2),
+            "bgm_pause_db": round(b_pause_db, 2),
+            "separation_db": round(sep_db, 2),
+            "voice_lufs": round(float(vs["input_i"]), 2) if vs else round(v_speech_db, 2),
+            "bgm_ducked_lufs": round(float(bs["input_i"]), 2) if bs else round(b_speech_db, 2),
+            "speech_frame_ratio": round(float(np.mean(speech_mask)), 3),
+        }
+
+
 def normalize_and_duck_audio(
     input_path: Union[str, Path],
     output_path: Union[str, Path],
@@ -313,6 +663,7 @@ def normalize_and_duck_audio(
     true_peak_db: float = TARGET_TRUE_PEAK_DB,
     lra: float = TARGET_LRA,
     bgm_volume: float = DEFAULT_BGM_VOLUME,
+    bgm_pre_lufs: float = DEFAULT_BGM_PRE_LUFS,
     duck_threshold: float = DEFAULT_DUCK_THRESHOLD,
     duck_ratio: float = DEFAULT_DUCK_RATIO,
     duck_attack_ms: float = DEFAULT_DUCK_ATTACK_MS,
@@ -323,6 +674,8 @@ def normalize_and_duck_audio(
     sample_rate: int = 44100,
     two_pass_linear: bool = False,
     compress_transients: bool = False,
+    trim_opening_silence: bool = False,
+    max_opening_silence_sec: float = MAX_OPENING_SILENCE_SEC,
     timeout: int = 300,
 ) -> Dict[str, Any]:
     """Master audio/video to -14 LUFS (TP=-1.5) with optional sidechaincompress BGM auto-ducking.
@@ -331,8 +684,10 @@ def normalize_and_duck_audio(
     normalizes voice-only (or premixed) audio to -14 LUFS without synthesizing any drone/sine bed.
     When `two_pass_linear=True` and `bgm_path`/auto-pick is disabled, applies 2-pass linear loudnorm
     so premixed BGM is never dynamically pumped during silent pauses.
-    When `compress_transients=True` (e.g., high-crest Mode 08 SFX), gently compresses sharp peaks
-    before dynamic loudnorm so integrated loudness reaches target without hitting true-peak ceiling.
+    When `compress_transients=True` (e.g., high-crest Mode 08 SFX), compresses sharp peaks before
+    2-pass gain+limiter and performs a post-limiter trim/offset check (up to 2 retries) so final
+    loudness lands inside -16.0..-14.0 LUFS with TP <= -1.0 dBTP.
+    When `trim_opening_silence=True`, trims leading dead air so opening silence <= `max_opening_silence_sec`.
     """
     in_p = Path(input_path)
     out_p = Path(output_path)
@@ -352,8 +707,18 @@ def normalize_and_duck_audio(
     is_video = in_p.suffix.lower() in VIDEO_EXTS or out_p.suffix.lower() in VIDEO_EXTS
     codec_args = _audio_codec_args(out_p, audio_bitrate=audio_bitrate, sample_rate=sample_rate)
     measured_stats: Optional[Dict[str, float]] = None
+    opening_silence_before: float = 0.0
+    opening_cut_sec: float = 0.0
+    post_trim_iterations = 0
+    final_measured_lufs: Optional[float] = None
+    final_measured_tp: Optional[float] = None
+    voice_bgm_sep_db: Optional[float] = None
 
     if resolved_bgm is not None:
+        if trim_opening_silence:
+            opening_silence_before = detect_opening_silence_sec(in_p, timeout=min(timeout, 30))
+            if opening_silence_before > float(max_opening_silence_sec):
+                opening_cut_sec = max(0.0, opening_silence_before - OPENING_PREROLL_SEC)
         dur = _probe_duration(in_p)
         fc = build_ducking_and_master_filter(
             duration_sec=dur,
@@ -361,19 +726,22 @@ def normalize_and_duck_audio(
             true_peak_db=true_peak_db,
             lra=lra,
             bgm_volume=bgm_volume,
+            bgm_pre_lufs=bgm_pre_lufs,
             duck_threshold=duck_threshold,
             duck_ratio=duck_ratio,
             duck_attack_ms=duck_attack_ms,
             duck_release_ms=duck_release_ms,
             fade_in_sec=fade_in_sec,
             fade_out_sec=fade_out_sec,
+            trim_opening_sec=opening_cut_sec,
             sample_rate=sample_rate,
         )
-        cmd: List[str] = [
-            "ffmpeg",
-            "-y",
-            "-v",
-            "error",
+        cmd: List[str] = ["ffmpeg", "-y", "-v", "error"]
+        if is_video and opening_cut_sec > 0.0:
+            cmd += ["-ss", f"{opening_cut_sec:.3f}"]
+            # Video already seeked; remove duplicate atrim on [0:a]
+            fc = fc.replace(f"atrim=start={opening_cut_sec:.3f},asetpts=PTS-STARTPTS,", "")
+        cmd += [
             "-i",
             str(in_p),
             "-stream_loop",
@@ -384,7 +752,13 @@ def normalize_and_duck_audio(
             fc,
         ]
         if is_video:
-            cmd += ["-map", "0:v:0", "-map", "[aout]", "-c:v", "copy"]
+            if opening_cut_sec > 0.0:
+                cmd += [
+                    "-map", "0:v:0", "-map", "[aout]",
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+                ]
+            else:
+                cmd += ["-map", "0:v:0", "-map", "[aout]", "-c:v", "copy"]
         else:
             cmd += ["-map", "[aout]"]
         cmd += codec_args + ["-shortest"]
@@ -406,8 +780,13 @@ def normalize_and_duck_audio(
                 true_peak_db=true_peak_db,
                 lra=lra,
                 pre_filter=pre_af,
+                detect_opening=trim_opening_silence,
                 timeout=min(timeout, 120),
             )
+            if trim_opening_silence and measured_stats is not None:
+                opening_silence_before = float(measured_stats.get("opening_silence_sec", 0.0))
+                if opening_silence_before > float(max_opening_silence_sec):
+                    opening_cut_sec = max(0.0, opening_silence_before - OPENING_PREROLL_SEC)
             lim_lin = min(0.841, 10 ** (float(true_peak_db) / 20.0))
             if measured_stats is not None:
                 delta_db = max(-18.0, min(24.0, float(target_lufs) - float(measured_stats["input_i"])))
@@ -417,37 +796,55 @@ def normalize_and_duck_audio(
                     f"alimiter=limit={lim_lin:.3f}:level=disabled:attack=3:release=50"
                 )
             else:
+                delta_db = 0.0
                 af = (
                     f"{pre_af},"
                     f"loudnorm=I={_fmt_num(target_lufs)}:TP={_fmt_num(true_peak_db)}:LRA={_fmt_num(lra)}:linear=false,"
                     f"alimiter=limit={lim_lin:.3f}:level=disabled:attack=3:release=50"
                 )
         else:
-            if two_pass_linear:
+            if two_pass_linear or trim_opening_silence:
                 measured_stats = _measure_loudnorm_stats(
                     in_p,
                     target_lufs=target_lufs,
                     true_peak_db=true_peak_db,
                     lra=lra,
+                    detect_opening=trim_opening_silence,
                     timeout=min(timeout, 120),
                 )
+                if trim_opening_silence and measured_stats is not None:
+                    opening_silence_before = float(measured_stats.get("opening_silence_sec", 0.0))
+                    if opening_silence_before > float(max_opening_silence_sec):
+                        opening_cut_sec = max(0.0, opening_silence_before - OPENING_PREROLL_SEC)
+            delta_db = 0.0
+            lim_lin = 0.841
+            pre_af = f"aformat=sample_fmts=fltp:sample_rates={int(sample_rate)}:channel_layouts=stereo"
+            ln_stats = measured_stats if two_pass_linear else None
             af = (
-                f"aformat=sample_fmts=fltp:sample_rates={int(sample_rate)}:channel_layouts=stereo,"
-                f"{build_loudnorm_filter(target_lufs=target_lufs, true_peak_db=true_peak_db, lra=lra, measured=measured_stats, linear=True)}"
+                f"{pre_af},"
+                f"{build_loudnorm_filter(target_lufs=target_lufs, true_peak_db=true_peak_db, lra=lra, measured=ln_stats, linear=True)}"
                 ",alimiter=limit=0.841:level=disabled:attack=5:release=50"
             )
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-v",
-            "error",
+            if not is_video and opening_cut_sec > 0.0:
+                af = f"atrim=start={opening_cut_sec:.3f},asetpts=PTS-STARTPTS,{af}"
+
+        cmd = ["ffmpeg", "-y", "-v", "error"]
+        if is_video and opening_cut_sec > 0.0:
+            cmd += ["-ss", f"{opening_cut_sec:.3f}"]
+        cmd += [
             "-i",
             str(in_p),
             "-af",
             af,
         ]
         if is_video:
-            cmd += ["-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy"]
+            if opening_cut_sec > 0.0:
+                cmd += [
+                    "-map", "0:v:0", "-map", "0:a:0",
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+                ]
+            else:
+                cmd += ["-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy"]
         cmd += codec_args
         if out_p.suffix.lower() == ".mp4":
             cmd += ["-movflags", "+faststart"]
@@ -456,13 +853,84 @@ def normalize_and_duck_audio(
         zero_drone_fallback = bool(auto_pick_bgm or (bgm_path is not None and str(bgm_path).strip()))
         ducking_enabled = False
 
-    try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    def _run_ffmpeg_cmd(run_cmd: List[str]) -> None:
+        res = subprocess.run(run_cmd, capture_output=True, text=True, timeout=timeout)
         if res.returncode != 0:
             if in_place and target_p.exists():
                 target_p.unlink(missing_ok=True)
             err = (res.stderr or res.stdout or "ffmpeg failed").strip()[:300]
             raise RuntimeError(f"FFmpeg audio mastering failed (exit {res.returncode}): {err}")
+
+    try:
+        _run_ffmpeg_cmd(cmd)
+
+        # Post-limiter trim/offset loop for high-crest SFX (e.g. Mode 08 where -16.20 misses -16.0..-14.0)
+        if compress_transients and not bgm_used and target_p.is_file():
+            eff_min = max(TARGET_LUFS_MIN, float(target_lufs) - 0.8)
+            eff_max = min(TARGET_LUFS_MAX, float(target_lufs) + 0.4)
+            eff_tp_cap = min(MAX_TRUE_PEAK_LIMIT_DB - 0.05, float(true_peak_db) + 0.45)
+            cur_pre_af = pre_af
+            cur_delta = delta_db
+            cur_lim = lim_lin
+            for retry_idx in range(3):
+                post_stats = _measure_loudnorm_stats(
+                    target_p,
+                    target_lufs=target_lufs,
+                    true_peak_db=true_peak_db,
+                    lra=lra,
+                    timeout=min(timeout, 90),
+                )
+                if post_stats is None:
+                    break
+                post_i = float(post_stats["input_i"])
+                post_tp = float(post_stats["input_tp"])
+                final_measured_lufs = round(post_i, 2)
+                final_measured_tp = round(post_tp, 2)
+                in_lufs_band = eff_min <= post_i <= eff_max
+                in_tp_band = post_tp <= eff_tp_cap
+                if in_lufs_band and in_tp_band:
+                    break
+                if retry_idx >= 2:
+                    break
+                post_trim_iterations += 1
+                err_db = float(target_lufs) - post_i
+                if err_db > 0:
+                    # Compensate gently for limiter peak reduction when boosting transients
+                    step_db = min(8.0, err_db * 1.25)
+                    cur_delta = max(-18.0, min(28.0, cur_delta + step_db))
+                    if retry_idx == 1 and err_db > 1.0:
+                        cur_pre_af = (
+                            f"aformat=sample_fmts=fltp:sample_rates={int(sample_rate)}:channel_layouts=stereo,"
+                            "acompressor=threshold=-26dB:ratio=6:attack=1.5:release=90:makeup=7dB,"
+                            "acompressor=threshold=-18dB:ratio=4:attack=2:release=60"
+                        )
+                else:
+                    cur_delta = max(-18.0, min(28.0, cur_delta + err_db))
+                if not in_tp_band:
+                    cur_lim = min(cur_lim, 0.813)  # ~-1.8 dBTP safety headroom
+                retry_af = (
+                    f"{cur_pre_af},"
+                    f"volume={cur_delta:+.2f}dB,"
+                    f"alimiter=limit={cur_lim:.3f}:level=disabled:attack=3:release=50"
+                )
+                cmd = ["ffmpeg", "-y", "-v", "error"]
+                if is_video and opening_cut_sec > 0.0:
+                    cmd += ["-ss", f"{opening_cut_sec:.3f}"]
+                cmd += ["-i", str(in_p), "-af", retry_af]
+                if is_video:
+                    if opening_cut_sec > 0.0:
+                        cmd += [
+                            "-map", "0:v:0", "-map", "0:a:0",
+                            "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+                        ]
+                    else:
+                        cmd += ["-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy"]
+                cmd += codec_args
+                if out_p.suffix.lower() == ".mp4":
+                    cmd += ["-movflags", "+faststart"]
+                cmd.append(str(target_p))
+                _run_ffmpeg_cmd(cmd)
+
         if in_place:
             os.replace(str(target_p), str(out_p))
     except Exception:
@@ -480,6 +948,12 @@ def normalize_and_duck_audio(
         "lra": float(lra),
         "ducking_enabled": ducking_enabled,
         "linear_loudnorm": bool(measured_stats is not None),
+        "opening_silence_before_sec": round(opening_silence_before, 3),
+        "opening_cut_sec": round(opening_cut_sec, 3),
+        "post_trim_iterations": post_trim_iterations,
+        "measured_lufs": final_measured_lufs,
+        "measured_tp_dbtp": final_measured_tp,
+        "voice_bgm_separation_db": voice_bgm_sep_db,
         "command": cmd,
     }
 
@@ -496,6 +970,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--lufs", type=float, default=TARGET_LUFS, help="Target integrated loudness (LUFS).")
     parser.add_argument("--tp", type=float, default=TARGET_TRUE_PEAK_DB, help="Target true peak (dBTP).")
     parser.add_argument("--bgm-volume", type=float, default=DEFAULT_BGM_VOLUME, help="BGM gain before ducking.")
+    parser.add_argument("--trim-opening", action="store_true", help="Trim opening dead air to <= 0.5s.")
+    parser.add_argument("--compress-transients", action="store_true", help="Use transient compression + post-limiter trim loop.")
     args = parser.parse_args(argv)
 
     res = normalize_and_duck_audio(
@@ -507,6 +983,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         target_lufs=args.lufs,
         true_peak_db=args.tp,
         bgm_volume=args.bgm_volume,
+        trim_opening_silence=bool(args.trim_opening),
+        compress_transients=bool(args.compress_transients),
     )
     mode_lbl = f"BGM={res['bgm_path'].name}" if res["bgm_used"] else "voice-only (Zero-Drone)"
     print(f"✅ Audio mastered ({res['target_lufs']} LUFS, TP={res['true_peak_db']}, {mode_lbl}): {res['output_path']}", flush=True)

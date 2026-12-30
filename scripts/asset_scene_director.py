@@ -256,22 +256,28 @@ def _img_to_data_uri(p: Optional[Path]) -> str:
 
 
 def _generate_empty_bg_with_flux(bg_prompt: str, out_path: Path) -> bool:
-    import dharma_hybrid_engine as core
-    from PIL import Image
+    import shared_media_core as smc
+
     safe_prompt = (
-        f"2D anime cartoon background scenery, empty location, NO humans, NO people, NO characters, NO text: "
-        f"{bg_prompt}, clean cel shading, vertical 9:16 composition, vibrant cinematic lighting"
+        f"2D anime cartoon background scenery, empty location, clean cel shading, vertical 9:16 composition, "
+        f"{bg_prompt}, vibrant cinematic lighting, no text, no watermark, no letters"
     )
-    tmp_png = out_path.with_suffix(".png")
+    fallback_p = (
+        "2D anime cartoon minimalist room background scenery, sunlit wooden window, calm empty interior, "
+        "clean cel shading, vertical 9:16 composition, no text, no watermark, no letters"
+    )
     try:
-        res = core.generate_hybrid_scene_image(safe_prompt, tmp_png, seed=random.randint(100, 9999), mood="calm")
-        if tmp_png.exists() and tmp_png.stat().st_size > 5000:
-            Image.open(tmp_png).convert("RGB").save(out_path, format="JPEG", quality=92)
-            tmp_png.unlink(missing_ok=True)
-            return True
-        if isinstance(res, Image.Image):
-            res.convert("RGB").save(out_path, format="JPEG", quality=92)
-            return out_path.exists()
+        return bool(
+            smc.generate_flux_image_failfast(
+                safe_prompt,
+                out_path,
+                target_size=(1080, 1920),
+                shot_idx=1,
+                fallback_safe_prompt=fallback_p,
+                mode="07",
+                aspect_ratio="9:16",
+            )
+        )
     except Exception as ex:
         print(f"⚠️ [Shadian BG FLUX] {str(ex)[:90]}", flush=True)
     return False
@@ -307,20 +313,24 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
             bgm_path = bp
 
     if voice_src.exists() and bgm_path and bgm_path.exists():
-        fade_out_st = max(0.5, float(total_dur) - 1.5)
-        fc = (
-            f"[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=1.0[v];"
-            f"[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
-            f"volume={bgm_vol:.2f},afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.2f}:d=1.5[b];"
-            f"[v][b]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[out]"
+        import audio_mastering as _am
+
+        eff_vol = _am.get_default_bgm_volume("07")
+        fc = _am.build_ducking_and_master_filter(
+            duration_sec=float(total_dur),
+            target_lufs=-14.5,
+            true_peak_db=-1.5,
+            bgm_volume=eff_vol,
+            fade_in_sec=1.2,
+            fade_out_sec=1.5,
         )
         r = subprocess.run(
             ["ffmpeg", "-y", "-i", str(voice_src), "-stream_loop", "-1", "-i", str(bgm_path),
-             "-filter_complex", fc, "-map", "[out]", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav)],
+             "-filter_complex", fc, "-map", "[aout]", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav)],
             capture_output=True, text=True,
         )
         if r.returncode == 0 and master_wav.exists() and master_wav.stat().st_size > 4000:
-            print(f"🔊 [Master WAV] มิกซ์เสียงพากย์ + BGM ({bgm_path.name}, vol={bgm_vol}) -> {master_wav.name}", flush=True)
+            print(f"🔊 [Master WAV] มิกซ์เสียงพากย์ + Voice-First Ducking BGM ({bgm_path.name}, vol={eff_vol}) -> {master_wav.name}", flush=True)
             return master_wav
 
     if voice_src.exists():
@@ -471,6 +481,14 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
 
     rendered_scenes_html = []
     scene_bg_paths: List[str] = []
+    _needs_new_bg = any(
+        resolve_asset_to_local(str(sc.get("bg") or "NEW").strip(), catalog, category="backgrounds") is None
+        for sc in scenes
+    )
+    if _needs_new_bg:
+        import visual_bank as _vb
+
+        _vb.preflight_image_quota_check(mode="07", aspect_ratio="9:16", raise_on_block=True)
     for idx, (sc, tm) in enumerate(zip(scenes, timings), start=1):
         bg_name = str(sc.get("bg") or "NEW").strip()
         bg_path = resolve_asset_to_local(bg_name, catalog, category="backgrounds")

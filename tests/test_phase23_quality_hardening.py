@@ -247,30 +247,32 @@ class TestPhase3ModeFixes(unittest.TestCase):
             out = Path(td) / "out.mp4"
             inp.write_bytes(b"MP4")
             seen_afs = []
-            json_stderr = (
-                '{\n'
-                '  "input_i": "-24.10",\n'
-                '  "input_tp": "-10.60",\n'
-                '  "input_lra": "5.50",\n'
-                '  "input_thresh": "-34.00",\n'
-                '  "target_offset": "1.23"\n'
-                '}\n'
-            )
+            seq_stats = [
+                '{\n  "input_i": "-24.10",\n  "input_tp": "-10.60",\n  "input_lra": "5.50",\n  "input_thresh": "-34.00",\n  "target_offset": "1.23"\n}\n',
+                '{\n  "input_i": "-16.20",\n  "input_tp": "-1.30",\n  "input_lra": "4.00",\n  "input_thresh": "-26.00",\n  "target_offset": "1.70"\n}\n',
+                '{\n  "input_i": "-14.55",\n  "input_tp": "-1.35",\n  "input_lra": "3.80",\n  "input_thresh": "-24.50",\n  "target_offset": "0.05"\n}\n',
+            ]
+            stat_idx = {"i": 0}
 
             def fake_run_2pass(cmd, **_kw):
                 af = cmd[cmd.index("-af") + 1] if "-af" in cmd else ""
                 seen_afs.append(af)
                 if cmd[-1] == "-":
-                    return mock.MagicMock(returncode=0, stdout="", stderr=json_stderr)
+                    idx = min(stat_idx["i"], len(seq_stats) - 1)
+                    stat_idx["i"] += 1
+                    return mock.MagicMock(returncode=0, stdout="", stderr=seq_stats[idx])
                 Path(cmd[-1]).write_bytes(b"OUT")
                 return _mock_proc(0)
 
             with mock.patch("audio_mastering.subprocess.run", side_effect=fake_run_2pass):
-                am.normalize_and_duck_audio(inp, out, auto_pick_bgm=False, compress_transients=True, target_lufs=-14.5, true_peak_db=-1.5)
-            self.assertEqual(len(seen_afs), 2)
+                res_m = am.normalize_and_duck_audio(inp, out, auto_pick_bgm=False, compress_transients=True, target_lufs=-14.5, true_peak_db=-1.5)
+            self.assertEqual(res_m["post_trim_iterations"], 1)
+            self.assertEqual(res_m["measured_lufs"], -14.55)
             self.assertTrue(seen_afs[0].startswith("aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,acompressor=threshold=-24dB:ratio=5:attack=2:release=100:makeup=6dB,loudnorm="))
             self.assertIn("volume=+9.60dB", seen_afs[1])
             self.assertIn("alimiter=limit=0.841", seen_afs[1])
+            # Post-limiter trim boosted delta above +9.60dB after seeing -16.20
+            self.assertIn("volume=+11.73dB", seen_afs[3])
 
             seen_fb = []
 
@@ -283,7 +285,6 @@ class TestPhase3ModeFixes(unittest.TestCase):
 
             with mock.patch("audio_mastering.subprocess.run", side_effect=fake_run_fallback):
                 am.normalize_and_duck_audio(inp, out, auto_pick_bgm=False, compress_transients=True, target_lufs=-14.5, true_peak_db=-1.5)
-            self.assertEqual(len(seen_fb), 2)
             self.assertIn("linear=false", seen_fb[1])
             self.assertIn("alimiter=limit=0.841", seen_fb[1])
 

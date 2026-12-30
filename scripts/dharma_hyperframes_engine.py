@@ -1025,7 +1025,7 @@ def main():
             shutil.copyfile(src_f, fonts_out / fn)
             has_local_fonts = True
 
-    print(f"🔑 [HyperFrames V6.0] Cloudflare Pool: {len(core.CF_POOL)} บัญชี | HF Fallback: {'พร้อม' if core.HF_TOKEN else 'ไม่มี'}", flush=True)
+    print(f"🔑 [HyperFrames V6.0] Cloudflare Pool: {len(core.CF_POOL)} บัญชี | Fallback: {'NVIDIA_NIM+' if os.environ.get('NVIDIA_API_KEY') else ''}VisualBank", flush=True)
 
     sm_key = core._parse_story_mode_key(core.STORY_MODE)
     gas_data = None

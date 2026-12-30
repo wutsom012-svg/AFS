@@ -435,14 +435,18 @@ def _build_master_audio(scene_wavs: List[Path], out_wav: Path, work_dir: Path) -
 
     bgm_path = work_dir / "cozy_bgm.wav"
     if _synthesize_cozy_bgm(total_dur, bgm_path) and bgm_path.exists() and bgm_path.stat().st_size > 4000:
-        fade_out_st = max(0.5, total_dur - 1.4)
-        fc = (
-            f"[0:a]volume=1.14[v];"
-            f"[1:a]volume=0.13,afade=t=in:st=0:d=0.8,afade=t=out:st={fade_out_st:.2f}:d=1.4[b];"
-            f"[v][b]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[out]"
+        import audio_mastering as _am
+
+        fc = _am.build_ducking_and_master_filter(
+            duration_sec=total_dur,
+            target_lufs=-14.5,
+            true_peak_db=-1.5,
+            bgm_volume=_am.get_default_bgm_volume("05"),
+            fade_in_sec=0.8,
+            fade_out_sec=1.4,
         )
         subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-i", str(voice_only), "-i", str(bgm_path), "-filter_complex", fc, "-map", "[out]", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)],
+            ["ffmpeg", "-y", "-v", "error", "-i", str(voice_only), "-i", str(bgm_path), "-filter_complex", fc, "-map", "[aout]", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)],
             check=True,
         )
     else:
@@ -470,7 +474,15 @@ def _generate_clean_bg_shot(prompt_en: str, out_jpg: Path, shot_idx: int) -> boo
         cleaned = "Sunlit modern campus walkway lined with green trees and soft golden morning sky"
     full_p = f"{cleaned}, {COZY_CLEAN_BG_STYLE}"
     safe_p = f"Cozy minimalist wooden cafe desk beside warm sunlit window, {COZY_CLEAN_BG_STYLE}"
-    return generate_flux_image_failfast(full_p, out_jpg, target_size=(HF_W, HF_H), shot_idx=shot_idx, fallback_safe_prompt=safe_p)
+    return generate_flux_image_failfast(
+        full_p,
+        out_jpg,
+        target_size=(HF_W, HF_H),
+        shot_idx=shot_idx,
+        fallback_safe_prompt=safe_p,
+        mode="05",
+        aspect_ratio="9:16",
+    )
 
 def _split_sub_cues(text: str, start_s: float, dur_s: float) -> List[Dict[str, Any]]:
     clean = re.sub(r"\s+", " ", str(text or "")).strip()
@@ -888,6 +900,9 @@ def build_freestyle_bundle(script: Dict[str, Any], out_dir: Path, bg_mode: str =
 
     shot_files: Dict[int, Path] = {}
     if bg_mode != "GREEN_SCREEN":
+        import visual_bank as _vb
+
+        _vb.preflight_image_quota_check(mode="05", aspect_ratio="9:16", raise_on_block=True)
         print(f"🎨 [TON_FREESTYLE V12.2] กำลังเจนฉากหลัง Clean Lo-Fi {len(shot_jobs)} ภาพ...", flush=True)
         with ThreadPoolExecutor(max_workers=min(6, max(1, len(shot_jobs)))) as pool:
             futs = {pool.submit(_generate_clean_bg_shot, pr, assets_dir / f"bg_{gi:02d}.jpg", gi): gi for (gi, _, pr) in shot_jobs}

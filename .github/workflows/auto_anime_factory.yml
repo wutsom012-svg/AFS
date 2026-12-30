@@ -281,7 +281,8 @@ jobs:
         CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
         CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
         CF_ACCOUNTS: ${{ secrets.CF_ACCOUNTS }}
-        HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
         GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
         USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
         GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}

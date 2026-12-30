@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Anime-Studio-Factory V9.8-B — DHARMA_60S_PURE Epic Cinema Engine
 # - Visual: High-Budget Theatrical Documentary / Epic Film Photography (NOT 2D Anime, NOT flat stock photo, NO Chinese roofs)
-# - Images: 12 Shots (2 shots/scene) via Thread-Safe Cloudflare 6-Account Pool + HF_TOKEN + Pollinations Fallback
+# - Images: 12 Shots (2 shots/scene) via Thread-Safe Cloudflare 6-Account Pool + NVIDIA NIM (optional) + Visual Bank
 # - Voice:  Per-Scene Gemini AI TTS (3.8-flash-lite-tts -> 3.8-flash-tts -> 2.5-flash-preview-tts across all 8 keys) -> Exact Scene Boundaries!
 # - Subs:   Exact spoken Thai phrases synced via gemini_stt_sync.py + RMS Audio-Valley Fallback (pythainlp word-safe 2 lines)
 # - BGM:    assets/bgm/dharma/*.mp3 -> fallback Warm Lowpass Ambient Pad (950Hz)
@@ -589,7 +589,7 @@ def _generate_epic_cinema_shot(prompt_en: str, out_jpg: Path, shot_global_idx: i
                 for step in range(n_acc)
                 if ((start_idx + step) % n_acc) not in _CF_DEAD_INDICES
             ]
-        max_cf_tries = min(2, len(alive_indices)) if (os.environ.get('HF_TOKEN') or core.HF_TOKEN) else len(alive_indices)
+        max_cf_tries = len(alive_indices)
         for acc_idx in alive_indices[:max_cf_tries]:
             aid, tok = cf_pool[acc_idx]
             try:
@@ -623,35 +623,27 @@ def _generate_epic_cinema_shot(prompt_en: str, out_jpg: Path, shot_global_idx: i
             except Exception as ex:
                 print(f"⚠️ [CF Pool Acc#{acc_idx+1}] ช็อต #{shot_global_idx:02d}: {str(ex)[:70]}", flush=True)
 
-    hf_tok = str(os.environ.get("HF_TOKEN") or core.HF_TOKEN or "").strip()
-    if hf_tok:
-        try:
-            r_hf = requests.post(
-                "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
-                headers={"Authorization": f"Bearer {hf_tok}", "Content-Type": "application/json"},
-                json={"inputs": cur_p[:900], "parameters": {"num_inference_steps": 4}},
-                timeout=65,
-            )
-            if r_hf.status_code == 200 and len(r_hf.content) > 12000 and r_hf.headers.get("content-type", "").startswith("image"):
-                im = _fit_cover_rgb(Image.open(io.BytesIO(r_hf.content)).convert("RGB"), 1080, 1920)
-                im.save(out_jpg, format="JPEG", quality=88, optimize=True)
-                print(f"🤗 [HF FLUX Fallback] ช็อต #{shot_global_idx:02d} สำเร็จ!", flush=True)
-                return True
-        except Exception as ex:
-            print(f"⚠️ [HF FLUX #{shot_global_idx:02d}] {str(ex)[:70]}", flush=True)
-
-    tmp_png = out_jpg.with_suffix(".png")
     try:
-        core.VISUAL_STYLE = "dharma_cinematic_realistic"
-        res = core.generate_hybrid_scene_image(cur_p, tmp_png, seed=310 + shot_global_idx * 17, mood="warm")
-        if tmp_png.exists() and tmp_png.stat().st_size > 5000:
-            im = _fit_cover_rgb(Image.open(tmp_png).convert("RGB"), 1080, 1920)
-            im.save(out_jpg, format="JPEG", quality=88, optimize=True)
-            tmp_png.unlink(missing_ok=True)
+        import visual_bank as _vb
+
+        if _vb.try_nvidia_nim_flux(cur_p, out_jpg, target_size=(1080, 1920), seed=310 + shot_global_idx * 17):
             return True
-        if isinstance(res, Image.Image):
-            _fit_cover_rgb(res.convert("RGB"), 1080, 1920).save(out_jpg, format="JPEG", quality=88, optimize=True)
-            return True
+        _idx_data = _vb.load_index()
+        _picked = _vb.select_bank_asset(
+            mode="dharma_60s_pure",
+            aspect_ratio="9:16",
+            scene_tags=_vb.extract_scene_tags(cur_p),
+            current_ep=1,
+            used_file_ids=set(),
+            index_data=_idx_data,
+            shot_idx=shot_global_idx,
+        )
+        if _picked is not None:
+            _item, _kb = _picked
+            if _vb.fetch_bank_image_to_path(_item, out_jpg, target_size=(1080, 1920)):
+                _vb.mark_bank_asset_used(str(_item["file_id"]), 1, _kb)
+                print(f"🏦 [Visual Bank Fallback] ช็อต #{shot_global_idx:02d} -> {_item['file_id']}", flush=True)
+                return True
     except Exception as ex:
         print(f"⚠️ [Fallback Image #{shot_global_idx}] {str(ex)[:90]}", flush=True)
     return False
@@ -693,13 +685,14 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
         fade_out_d = min(3.0, max(0.8, dur * 0.15))
         fade_out_st = max(0.0, dur - fade_out_d)
         fc = (
-            f"[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=1.08,asplit=2[v_main][v_sc];"
+            f"[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,loudnorm=I=-14.5:TP=-1.5:LRA=11,asplit=2[v_main][v_sc];"
             f"[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
+            f"loudnorm=I=-16:TP=-2:LRA=11,"
             f"atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
             f"afade=t=in:st=0:d={fade_in_d:.2f},afade=t=out:st={fade_out_st:.3f}:d={fade_out_d:.2f},"
             f"volume={float(bgm_vol):.3f}[b];"
-            f"[b][v_sc]sidechaincompress=threshold=0.025:ratio=2.8:attack=35:release=650:makeup=1[b_duck];"
-            f"[v_main][b_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.89[out]"
+            f"[b][v_sc]sidechaincompress=threshold=0.015:ratio=8.0:attack=25:release=600:makeup=1[b_duck];"
+            f"[v_main][b_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.841:level=disabled[out]"
         )
         r = subprocess.run(
             ["ffmpeg", "-y", "-i", str(voice_src), "-stream_loop", "-1", "-i", str(bgm_path),
@@ -782,7 +775,7 @@ def build_pure_dharma_bundle(script: Dict[str, Any], out_dir: Path) -> Path:
     audio_dir = out_dir / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"🔑 [DHARMA_60S_PURE V9.8-B Epic Cinema] Cloudflare Pool: {len(core.CF_POOL)} บัญชี | HF Fallback: {'พร้อม' if core.HF_TOKEN else 'ไม่มี'}", flush=True)
+    print(f"🔑 [DHARMA_60S_PURE V9.8-B Epic Cinema] Cloudflare Pool: {len(core.CF_POOL)} บัญชี | Fallback: {'NVIDIA_NIM+' if os.environ.get('NVIDIA_API_KEY') else ''}VisualBank", flush=True)
 
     scenes = script.get("scenes") or []
     texts = [_strip_production_tags(sc.get("narration", "")) for sc in scenes]

@@ -411,46 +411,60 @@ def main():
     # 2. สร้างแทร็กซาวด์เปลี่ยนฉาก (Transition SFX)
     has_sfx = build_sfx_track(theme, total_dur, scene_cuts, sfx_wav, tmp_dir)
 
-    # 3. มิกซ์เสียงลง MP4 (Auto-Ducking ด้วย sidechaincompress + ไม่เรนเดอร์ภาพซ้ำด้วย -c:v copy)
-    bgm_vol = 0.26 if theme == "DHARMA_GOLD" else 0.34
-    sfx_vol = 0.26
-    fade_out_st = max(0.0, total_dur - 2.2)
+    # 3. มิกซ์เสียงลง MP4 (Voice-First Auto-Ducking ผ่าน audio_mastering + Opening Hook Guard + ไม่เรนเดอร์ภาพซ้ำถ้าไม่ต้องตัดต้นคลิป)
+    _scripts_dir = str(Path(__file__).resolve().parent)
+    if _scripts_dir not in sys.path:
+        sys.path.insert(0, _scripts_dir)
+    import audio_mastering as _am
 
+    mode_code = "02" if theme == "DHARMA_GOLD" else "09"
+    bgm_vol = _am.get_default_bgm_volume(mode_code)
+    sfx_vol = 0.18
     voice_present = has_audio_stream(mp4_path)
+    lead_sil = _am.detect_opening_silence_sec(mp4_path) if voice_present else 0.0
+    cut_sec = max(0.0, lead_sil - _am.OPENING_PREROLL_SEC) if lead_sil > _am.MAX_OPENING_SILENCE_SEC else 0.0
+    eff_dur = max(0.5, total_dur - cut_sec)
+
     if voice_present and has_sfx:
+        duck_graph = _am.build_ducking_and_master_filter(
+            duration_sec=total_dur,
+            target_lufs=-14.5,
+            true_peak_db=-1.5,
+            bgm_volume=bgm_vol,
+            split_stems_only=True,
+        )
+        if cut_sec > 0.0:
+            duck_graph = duck_graph.replace(
+                f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,",
+                f"atrim=0:{eff_dur:.3f},asetpts=PTS-STARTPTS,",
+            )
         fc_v1 = (
-            f"[0:a]asplit=2[v_main][v_sc];"
-            f"[1:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,"
-            f"afade=t=in:st=0:d=1.4,afade=t=out:st={fade_out_st:.3f}:d=2.2,volume={bgm_vol:.3f}[bgm_pre];"
-            f"[bgm_pre][v_sc]sidechaincompress=threshold=0.05:ratio=2.2:attack=20:release=180[bgm_duck];"
-            f"[2:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,volume={sfx_vol:.3f}[sfx_lvl];"
-            f"[v_main][bgm_duck][sfx_lvl]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]"
+            f"{duck_graph};"
+            f"[2:a]atrim=0:{eff_dur:.3f},asetpts=PTS-STARTPTS,volume={sfx_vol:.3f}[sfx_lvl];"
+            f"[v_main][bgm_duck][sfx_lvl]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,"
+            f"alimiter=limit=0.841:level=disabled[aout]"
         )
-        fc_v2 = (
-            f"[0:a]asplit=2[v_main][v_sc];"
-            f"[1:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,"
-            f"afade=t=in:st=0:d=1.4,afade=t=out:st={fade_out_st:.3f}:d=2.2,volume={bgm_vol:.3f}[bgm_pre];"
-            f"[bgm_pre][v_sc]sidechaincompress=threshold=0.05:ratio=2.2:attack=20:release=180[bgm_duck];"
-            f"[2:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,volume={sfx_vol:.3f}[sfx_lvl];"
-            f"[v_main][bgm_duck][sfx_lvl]amix=inputs=3:duration=first:dropout_transition=2,volume=2.4,alimiter=limit=0.95[aout]"
-        )
-        base_cmd = [
-            "ffmpeg", "-y", "-v", "error",
+        fc_v2 = fc_v1
+        base_cmd = ["ffmpeg", "-y", "-v", "error"]
+        if cut_sec > 0.0:
+            base_cmd += ["-ss", f"{cut_sec:.3f}"]
+        base_cmd += [
             "-i", str(mp4_path),
             "-stream_loop", "-1", "-i", str(bgm_wav),
             "-i", str(sfx_wav),
         ]
     elif voice_present:
-        fc_v1 = (
-            f"[0:a]asplit=2[v_main][v_sc];"
-            f"[1:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,"
-            f"afade=t=in:st=0:d=1.4,afade=t=out:st={fade_out_st:.3f}:d=2.2,volume={bgm_vol:.3f}[bgm_pre];"
-            f"[bgm_pre][v_sc]sidechaincompress=threshold=0.05:ratio=2.2:attack=20:release=180[bgm_duck];"
-            f"[v_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]"
+        fc_v1 = _am.build_ducking_and_master_filter(
+            duration_sec=eff_dur,
+            target_lufs=-14.5,
+            true_peak_db=-1.5,
+            bgm_volume=bgm_vol,
         )
-        fc_v2 = fc_v1.replace(":normalize=0", ",volume=1.8")
-        base_cmd = [
-            "ffmpeg", "-y", "-v", "error",
+        fc_v2 = fc_v1
+        base_cmd = ["ffmpeg", "-y", "-v", "error"]
+        if cut_sec > 0.0:
+            base_cmd += ["-ss", f"{cut_sec:.3f}"]
+        base_cmd += [
             "-i", str(mp4_path),
             "-stream_loop", "-1", "-i", str(bgm_wav),
         ]
@@ -463,15 +477,20 @@ def main():
             "-stream_loop", "-1", "-i", str(bgm_wav),
         ]
 
+    v_codec_args = (
+        ["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"]
+        if cut_sec > 0.0
+        else ["-c:v", "copy"]
+    )
     ok = False
     for fc in (fc_v1, fc_v2):
         cmd = base_cmd + [
             "-filter_complex", fc,
             "-map", "0:v:0", "-map", "[aout]",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-            "-shortest", str(out_mp4),
+            *v_codec_args, "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+            "-shortest", "-movflags", "+faststart", str(out_mp4),
         ]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
         if r.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size > 40_000:
             ok = True
             break
@@ -479,8 +498,8 @@ def main():
 
     if ok:
         shutil.move(str(out_mp4), str(mp4_path))
-        src_label = "Lyria AI BGM" if used_lyria else "Ambient Reverb BGM"
-        print(f"✅ มิกซ์เสียงสำเร็จ ({src_label} + Transition SFX + Auto-Ducking) -> {mp4_path}", flush=True)
+        src_label = "Local/Lyria BGM" if used_lyria else "Ambient Reverb BGM"
+        print(f"✅ มิกซ์เสียงสำเร็จ ({src_label} + Voice-First Ducking vol={bgm_vol:.2f} | cut_open={cut_sec:.2f}s) -> {mp4_path}", flush=True)
     else:
         print("⚠️ มิกซ์เสียงไม่สำเร็จ คงไฟล์วิดีโอเสียงพากย์เดิมไว้เพื่อไม่ให้สายพานสะดุด", flush=True)
         out_mp4.unlink(missing_ok=True)

@@ -224,6 +224,8 @@ def upload_episode_images_to_drive(episode_code: str, image_paths: list, story_m
                     "filename": p.name,
                     "mime_type": mime,
                     "base64": b64,
+                    "replace_existing": True,
+                    "dedupe_policy": "archive_or_replace",
                 },
                 timeout=(20, 90),
             )
@@ -290,6 +292,8 @@ def upload_mp4_to_drive(episode_code: str, mp4_path: str | Path, story_mode: str
         "subfolder": sub_folder,
         "filename": f"{episode_code}.mp4",
         "base64": b64,
+        "replace_existing": True,
+        "dedupe_policy": "archive_or_replace",
     }
     retry_backoffs = (5, 15)
     max_attempts = 1 + len(retry_backoffs)
@@ -328,8 +332,9 @@ def upload_companion_file_to_drive(
     file_path: str | Path,
     story_mode: str = "",
     filename: str = "",
+    replace_existing: bool = True,
 ) -> str:
-    """Upload companion delivery files (_thumb.jpg, _caption.txt, _SHORT.mp4) to Drive safely."""
+    """Upload companion delivery files (_thumb.jpg, _caption.txt, _SHORT.mp4) to Drive safely with dedupe."""
     p = Path(file_path)
     if not p.is_file():
         return ""
@@ -361,6 +366,8 @@ def upload_companion_file_to_drive(
         "filename": target_name,
         "mime_type": mime,
         "base64": b64,
+        "replace_existing": bool(replace_existing),
+        "dedupe_policy": "archive_or_replace",
     }
     retry_backoffs = (5, 15)
     max_attempts = 1 + len(retry_backoffs)
@@ -386,6 +393,117 @@ def upload_companion_file_to_drive(
             print(f"⚠️ อัปโหลดไฟล์เสริม {target_name} error: {str(ex)[:100]}", flush=True)
             break
     return ""
+
+
+def upload_visual_bank_image(
+    mode: str,
+    image_path: str | Path,
+    filename: str = "",
+) -> dict:
+    """Upload a QC-passed image into Drive `AFS_Visual_Bank/<mode>/` via GAS bridge."""
+    p = Path(image_path)
+    gas_url = os.environ.get("DHARMA_GAS_URL", "").strip()
+    if not gas_url or not p.is_file():
+        return {"ok": False, "file_id": "", "file_url": "", "folder_url": ""}
+
+    target_name = str(filename or p.name).strip()
+    ext = p.suffix.lower()
+    mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
+    b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+    clean_mode = str(mode or "generic").strip()
+
+    primary_payload = {
+        "action": "upload_visual_bank_image",
+        "root_folder": "AFS_Visual_Bank",
+        "mode": clean_mode,
+        "subfolder": f"AFS_Visual_Bank/{clean_mode}",
+        "filename": target_name,
+        "mime_type": mime,
+        "base64": b64,
+        "replace_existing": True,
+        "dedupe_policy": "archive_or_replace",
+    }
+    fallback_payload = {
+        "action": "upload_episode_image",
+        "episode_code": "",
+        "story_mode": clean_mode,
+        "subfolder": f"AFS_Visual_Bank/{clean_mode}",
+        "filename": target_name,
+        "mime_type": mime,
+        "base64": b64,
+        "replace_existing": True,
+        "dedupe_policy": "archive_or_replace",
+    }
+    for payload in (primary_payload, fallback_payload):
+        try:
+            r = requests.post(gas_url, json=payload, timeout=(20, 90))
+            if r.status_code != 200:
+                continue
+            j = r.json()
+            if j.get("ok"):
+                return {
+                    "ok": True,
+                    "file_id": str(j.get("file_id") or ""),
+                    "file_url": str(j.get("file_url") or ""),
+                    "folder_url": str(j.get("folder_url") or ""),
+                }
+            if "unknown_action" in str(j.get("error") or "").lower():
+                continue
+            break
+        except Exception as ex:
+            print(f"⚠️ [Visual Bank Drive Upload] {target_name}: {str(ex)[:90]}", flush=True)
+            break
+    return {"ok": False, "file_id": "", "file_url": "", "folder_url": ""}
+
+
+def download_visual_bank_image(file_id: str, dest_path: str | Path) -> bool:
+    """Download a Visual Bank image by Drive `file_id` via GAS bridge (with public uc fallback)."""
+    fid = str(file_id or "").strip()
+    if not fid:
+        return False
+    dst = Path(dest_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    gas_url = os.environ.get("DHARMA_GAS_URL", "").strip()
+
+    def _looks_like_image(buf: bytes) -> bool:
+        if len(buf) < 2000:
+            return False
+        return (
+            buf[:3] == b"\xff\xd8\xff"
+            or buf[:8] == b"\x89PNG\r\n\x1a\n"
+            or (buf[:4] == b"RIFF" and buf[8:12] == b"WEBP")
+        )
+
+    if gas_url:
+        for action in ("download_visual_bank_image", "get_video"):
+            try:
+                r = requests.post(gas_url, json={"action": action, "file_id": fid}, timeout=(20, 60))
+                if r.status_code != 200:
+                    continue
+                j = r.json()
+                if j.get("ok") and j.get("base64"):
+                    raw = base64.b64decode(str(j["base64"]))
+                    if _looks_like_image(raw):
+                        dst.write_bytes(raw)
+                        return True
+                if "unknown_action" in str(j.get("error") or "").lower():
+                    continue
+                break
+            except Exception as ex:
+                print(f"⚠️ [Visual Bank Drive DL] {fid[:10]}: {str(ex)[:80]}", flush=True)
+                break
+
+    try:
+        r_pub = requests.get(
+            f"https://drive.google.com/uc?export=download&id={fid}",
+            timeout=(15, 45),
+        )
+        if r_pub.status_code == 200 and _looks_like_image(r_pub.content):
+            dst.write_bytes(r_pub.content)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def sync_episode_to_sheet_v7(

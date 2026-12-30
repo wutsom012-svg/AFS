@@ -29,6 +29,15 @@ function doPost(e) {
     if (action === 'upload_episode_image') {
       return _jsonOut(handleUploadEpisodeImage_(data));
     }
+    if (action === 'upload_visual_bank_image') {
+      return _jsonOut(handleUploadVisualBankImage_(data));
+    }
+    if (action === 'download_visual_bank_image') {
+      return _jsonOut(handleDownloadVisualBankImage_(data));
+    }
+    if (action === 'list_visual_bank_images') {
+      return _jsonOut(handleListVisualBankImages_(data));
+    }
     if (action === 'list_videos') {
       return _jsonOut(handleListVideos_(data));
     }
@@ -39,6 +48,107 @@ function doPost(e) {
   } catch (err) {
     return _jsonOut({ ok: false, error: String(err) });
   }
+}
+
+var ROOT_VISUAL_BANK_FOLDER = 'AFS_Visual_Bank';
+
+function getRootVisualBankFolder_() {
+  var it = DriveApp.getFoldersByName(ROOT_VISUAL_BANK_FOLDER);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(ROOT_VISUAL_BANK_FOLDER);
+}
+
+/**
+ * แทนที่หรือย้ายไฟล์ชื่อซ้ำเข้าโฟลเดอร์ _Archive เพื่อไม่ให้กองทับกันในโฟลเดอร์ปลายทาง
+ */
+function archiveOrReplaceExisting_(targetFolder, filename, dedupePolicy) {
+  var policy = String(dedupePolicy || 'archive_or_replace').trim().toLowerCase();
+  var existing = targetFolder.getFilesByName(filename);
+  var archivedCount = 0;
+  var stamp = Utilities.formatDate(new Date(), 'UTC', 'yyyyMMdd_HHmmss');
+  var archiveFolder = null;
+  while (existing.hasNext()) {
+    var oldFile = existing.next();
+    if (policy === 'trash') {
+      oldFile.setTrashed(true);
+    } else {
+      try {
+        if (!archiveFolder) {
+          archiveFolder = getOrCreateNestedFolder_(targetFolder, '_Archive');
+        }
+        oldFile.setName(stamp + '_' + oldFile.getName());
+        if (typeof oldFile.moveTo === 'function') {
+          oldFile.moveTo(archiveFolder);
+        } else {
+          archiveFolder.addFile(oldFile);
+          targetFolder.removeFile(oldFile);
+        }
+      } catch (archErr) {
+        oldFile.setTrashed(true);
+      }
+    }
+    archivedCount++;
+  }
+  return archivedCount;
+}
+
+/**
+ * Handler สำหรับ action === "upload_visual_bank_image"
+ * เก็บภาพ QC >= 8/10 ลง AFS_Visual_Bank/<mode>/
+ */
+function handleUploadVisualBankImage_(data) {
+  var rootBank = getRootVisualBankFolder_();
+  var mode = String(data.mode || 'generic').trim();
+  var filename = String(data.filename || ('bank_' + Date.now() + '.jpg')).trim();
+  var mimeType = String(data.mime_type || 'image/jpeg').trim();
+  var targetFolder = getOrCreateNestedFolder_(rootBank, mode);
+
+  var bytes = Utilities.base64Decode(String(data.base64 || ''));
+  var blob = Utilities.newBlob(bytes, mimeType, filename);
+
+  if (data.replace_existing !== false) {
+    archiveOrReplaceExisting_(targetFolder, filename, data.dedupe_policy || 'archive_or_replace');
+  }
+  var file = targetFolder.createFile(blob);
+  return {
+    ok: true,
+    file_id: file.getId(),
+    file_url: file.getUrl(),
+    folder_url: targetFolder.getUrl(),
+    subfolder: ROOT_VISUAL_BANK_FOLDER + '/' + mode
+  };
+}
+
+function handleDownloadVisualBankImage_(data) {
+  var fileId = String(data.file_id || '').trim();
+  if (!fileId) return { ok: false, error: 'missing_file_id' };
+  var f = DriveApp.getFileById(fileId);
+  var blob = f.getBlob();
+  return {
+    ok: true,
+    file_id: f.getId(),
+    name: f.getName(),
+    mime_type: blob.getContentType(),
+    base64: Utilities.base64Encode(blob.getBytes())
+  };
+}
+
+function handleListVisualBankImages_(data) {
+  var rootBank = getRootVisualBankFolder_();
+  var mode = String(data.mode || '').trim();
+  var folder = mode ? getOrCreateNestedFolder_(rootBank, mode) : rootBank;
+  var files = folder.getFiles();
+  var out = [];
+  while (files.hasNext()) {
+    var f = files.next();
+    out.push({
+      id: f.getId(),
+      name: f.getName(),
+      size: f.getSize(),
+      mime_type: f.getMimeType(),
+      updated_at: f.getLastUpdated() ? f.getLastUpdated().toISOString() : ''
+    });
+  }
+  return { ok: true, mode: mode, files: out };
 }
 
 /**
@@ -126,11 +236,8 @@ function handleUploadEpisodeVideo_(data) {
   var bytes = Utilities.base64Decode(String(data.base64 || ''));
   var blob = Utilities.newBlob(bytes, 'video/mp4', filename);
 
-  // แทนที่ไฟล์ชื่อเดิมถ้ามีอยู่แล้วในโฟลเดอร์ปลายทาง
-  var existing = targetFolder.getFilesByName(filename);
-  while (existing.hasNext()) {
-    existing.next().setTrashed(true);
-  }
+  // ย้ายเวอร์ชันเก่าเข้า _Archive หรือแทนที่ไฟล์ชื่อเดิมไม่ให้กองซ้ำ
+  var archivedCount = archiveOrReplaceExisting_(targetFolder, filename, data.dedupe_policy || 'archive_or_replace');
 
   var file = targetFolder.createFile(blob);
   try {
@@ -144,7 +251,8 @@ function handleUploadEpisodeVideo_(data) {
     file_id: file.getId(),
     file_url: file.getUrl(),
     folder_url: targetFolder.getUrl(),
-    subfolder: subfolder
+    subfolder: subfolder,
+    archived_duplicates: archivedCount
   };
 }
 
@@ -167,10 +275,7 @@ function handleUploadEpisodeImage_(data) {
   var bytes = Utilities.base64Decode(String(data.base64 || ''));
   var blob = Utilities.newBlob(bytes, mimeType, filename);
 
-  var existing = targetFolder.getFilesByName(filename);
-  while (existing.hasNext()) {
-    existing.next().setTrashed(true);
-  }
+  var archivedCount = archiveOrReplaceExisting_(targetFolder, filename, data.dedupe_policy || 'archive_or_replace');
 
   var file = targetFolder.createFile(blob);
   return {
@@ -178,7 +283,8 @@ function handleUploadEpisodeImage_(data) {
     file_id: file.getId(),
     file_url: file.getUrl(),
     folder_url: targetFolder.getUrl(),
-    subfolder: fullSubPath
+    subfolder: fullSubPath,
+    archived_duplicates: archivedCount
   };
 }
 

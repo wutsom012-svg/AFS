@@ -745,7 +745,7 @@ class TestTwoStageDraftFinalBrandingAndElevenLabs(unittest.TestCase):
                 _write_sine_wav(m_wav, 3.0 * len(ws), sr=44100)
                 return ws, ds, m_wav, "Free Mock TTS"
 
-            def fake_flux(prompt, out_p, size, idx, timeout, fb):
+            def fake_flux(prompt, out_p, size, idx, timeout, fb, **_kwargs):
                 out_p.parent.mkdir(parents=True, exist_ok=True)
                 Image.new("RGB", size, (120, 140, 160)).save(out_p, format="JPEG")
                 return True
@@ -776,6 +776,7 @@ class TestTwoStageDraftFinalBrandingAndElevenLabs(unittest.TestCase):
                     mock.patch.object(eng, "BOOK_CURSOR_PATH", cursor_p), \
                     mock.patch.object(eng, "_synthesize_audiobook_segments", side_effect=fake_synth_free), \
                     mock.patch.object(eng, "_v126_plan_scene_matched_prompts", return_value=["p1", "p2"]), \
+                    mock.patch("visual_bank.preflight_image_quota_check", return_value={"status": "READY", "ready": True}), \
                     mock.patch.object(smc, "generate_flux_image_failfast", side_effect=fake_flux) as m_flux_draft, \
                     mock.patch.object(qc_ag, "qc_and_repair_audio_segments", return_value={"total_segments": 3, "repaired": [], "still_bad": []}), \
                     mock.patch.object(qc_ag, "qc_and_repair_shots_vision", return_value={"status": "PASS", "grids_ok": 1, "grids_total": 1, "checked": 2, "total_shots": 2, "repaired_count": 0, "still_bad": []}) as m_iqc_draft, \
