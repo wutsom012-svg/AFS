@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -79,6 +80,8 @@ class TestMode08PhysicsFixes(unittest.TestCase):
             wav_p = Path(td) / "out.wav"
             phr.synthesize_audio_from_events(sparse_events, 30.0, wav_p)
             self.assertTrue(wav_p.is_file() and wav_p.stat().st_size > 100000)
+            if not shutil.which("ffmpeg"):
+                self.skipTest("ffmpeg required for silencedetect verification")
 
             r = subprocess.run(
                 [
