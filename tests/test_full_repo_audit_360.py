@@ -292,6 +292,23 @@ class TestAll12ModesWiringAndRegressionFixes(unittest.TestCase):
             txt = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("wutsom012-svg/Anime-Studio-Factory", txt, f"Stale repo URL in {rel}")
 
+    def test_srt_sync_fixes_mode09_audio_duration_and_opening_trim_shift(self) -> None:
+        # 1) Mode 09 render_from_sheet.py must cap SRT cue end_sec to actual audio_duration (excluding 0.25s scene gap)
+        rfs_src = (ROOT / "scripts" / "render_from_sheet.py").read_text(encoding="utf-8")
+        self.assertIn('_aud_dur = max(0.1, float(_tm.get("audio_duration") or _dur))', rfs_src)
+        self.assertIn('"end_sec": round(_st + _cue_dur, 3)', rfs_src)
+
+        # 2) production_delivery.py must shift SRT backward by -opening_cut_sec when opening silence is trimmed
+        pd_src = (ROOT / "scripts" / "production_delivery.py").read_text(encoding="utf-8")
+        self.assertIn('shift_srt_timestamps(eff_srt, -opening_cut)', pd_src)
+
+        with tempfile.TemporaryDirectory() as td:
+            srt_p = Path(td) / "ep.srt"
+            srt_p.write_text("1\n00:00:00,350 --> 00:00:05,350\nทดสอบซับไตเติล\n", encoding="utf-8")
+            pd.shift_srt_timestamps(srt_p, -0.35)
+            txt = srt_p.read_text(encoding="utf-8")
+            self.assertIn("00:00:00,000 --> 00:00:05,000", txt)
+
 
 if __name__ == "__main__":
     unittest.main()

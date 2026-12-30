@@ -648,6 +648,8 @@ def main():
         for _idx, (_sc_d, _tm) in enumerate(zip(scenes, timings), start=1):
             _st = float(_tm.get("start", 0.0))
             _dur = max(0.1, float(_tm.get("duration", 1.0)))
+            _aud_dur = max(0.1, float(_tm.get("audio_duration") or _dur))
+            _cue_dur = min(_dur, _aud_dur)
             _aud_rel = str(_tm.get("audio_file") or f"audio/s{_idx:02d}.mp3")
             _aud_p = ep_dir / _aud_rel
             _img_rel = str(_sc_d.get("image_file") or "")
@@ -662,7 +664,7 @@ def main():
                     "audio_path": str(_aud_p),
                     "scene_image_path": _img_p,
                     "start_sec": round(_st, 3),
-                    "end_sec": round(_st + _dur, 3),
+                    "end_sec": round(_st + _cue_dur, 3),
                 }
             )
         _srt_p = ep_dir / f"{ep_dir_name}.srt"

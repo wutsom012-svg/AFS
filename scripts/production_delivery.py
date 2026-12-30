@@ -823,6 +823,9 @@ def run_delivery_production_suite(
                 "post_trim_iterations": master_res.get("post_trim_iterations"),
                 "voice_bgm_separation_db": master_res.get("voice_bgm_separation_db"),
             }
+            opening_cut = float(master_res.get("opening_cut_sec") or 0.0)
+            if opening_cut > 0.0 and eff_srt is not None and eff_srt.is_file():
+                shift_srt_timestamps(eff_srt, -opening_cut)
             print(
                 f"🔊 [ProdSuite Master] {master_res.get('target_lufs')} LUFS / TP={master_res.get('true_peak_db')} done "
                 f"(bgm_used={master_res.get('bgm_used')}, linear={master_res.get('linear_loudnorm')})",
