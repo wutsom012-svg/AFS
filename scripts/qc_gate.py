@@ -504,8 +504,8 @@ def check_voice_over_bgm_clarity(
 ) -> Tuple[Dict[str, Any], List[str]]:
     """Verify voice sits >= `min_separation_db` (18 dB) above BGM during active speech (skipped for Mode 08)."""
     mc = str(mode or "").strip().zfill(2) if str(mode or "").strip().isdigit() else str(mode or "").strip()
-    if mc == "08":
-        return {"skipped": True, "reason": "non_speech_mode_08", "separation_db": None}, []
+    if mc in {"08", "11"}:
+        return {"skipped": True, "reason": f"non_speech_mode_{mc}", "separation_db": None}, []
 
     mm = mastering_metrics or {}
     sep_val = mm.get("voice_bgm_separation_db")
@@ -961,7 +961,7 @@ def check_caption_and_meta(
     if not grp:
         if mc in {"01", "02", "03", "92", "04"}:
             grp = "longform"
-        elif mc in {"05", "07", "08", "09"}:
+        elif mc in {"05", "07", "08", "09", "11"}:
             grp = "shortform"
 
     issues: List[str] = []
@@ -1223,6 +1223,8 @@ def _mode_visual_guidance(mode: str, has_thumb: bool) -> str:
         )
     elif mc == "09":
         parts.append("- โหมด 09 อนิเมะ 9:16: สไตล์อนิเมะคมชัด ห้ามมีตัวอักษรประหลาด/ภาษาจีนเพี้ยนบนป้ายหรือธงฉากหลัง")
+    elif mc == "11":
+        parts.append("- โหมด 11 MV เพลงไทย 2D Shorts: ภาพเวกเตอร์นิทาน 2D โทนอุ่นคมชัด เนื้อร้องภาษาไทยต้องอ่านชัดไม่เป็นกล่องสี่เหลี่ยม (เต้าหู้) และอยู่ใน safe zone ไม่โดนตัดขอบ")
     if has_thumb:
         parts.append("- ปก youtube_thumb: ข้อความต้องสั้นกระชับ (1-4 คำ) ไม่รก และมุมขวาล่าง 20% ต้องโล่งไม่ทับข้อความ")
     return "\n".join(parts)

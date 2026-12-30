@@ -452,9 +452,22 @@
     };
   }
 
-  function createWatermarkState(width, height, seed) {
-    var w = Math.min(200, Math.max(150, Math.round(width * 0.185)));
-    var h = Math.min(60, Math.max(46, Math.round(w * 0.30)));
+  function createWatermarkState(width, height, seed, wmOpt) {
+    var opt = wmOpt || {};
+    var text = String(opt.handle || opt.text || WATERMARK_TEXT).trim() || WATERMARK_TEXT;
+    var hasLogo = Boolean(opt.logo_data_uri || opt.logoDataUri || opt.has_logo || opt.hasLogo);
+    var scaleW = Number(opt.scale_width || opt.scaleWidth || 0);
+    var w = hasLogo
+      ? clamp(Math.round(scaleW || 170), 64, 260)
+      : Math.min(200, Math.max(150, Math.round(width * 0.185)));
+    var h;
+    if (hasLogo) {
+      var lw = Number(opt.logo_width || opt.logoWidth || 0);
+      var lh = Number(opt.logo_height || opt.logoHeight || 0);
+      h = lw > 0 && lh > 0 ? clamp(Math.round(w * (lh / lw)), 32, 260) : Math.round(w * 0.45);
+    } else {
+      h = Math.min(60, Math.max(46, Math.round(w * 0.30)));
+    }
     var padX = 16;
     var padY = 16;
     var minX = padX;
@@ -468,7 +481,8 @@
     var startY = lerp(minY + (maxY - minY) * 0.24, minY + (maxY - minY) * 0.72, wmRng());
 
     // Gentle diagonal speed strictly within 85-110 px/s (default ~96 px/s)
-    var speed = 96;
+    var speed = clamp(Number(opt.speed_px_s || opt.speed || 96), 85, 110);
+    var opacity = clamp(Number(opt.opacity != null ? opt.opacity : WATERMARK_OPACITY), 0.10, 0.45);
     var angleDeg = 34 + wmRng() * 14; // non-45 deg diagonal avoids trapped 2-point loops
     var angle = angleDeg * (Math.PI / 180);
     var signX = wmRng() < 0.5 ? 1 : -1;
@@ -476,7 +490,7 @@
     var colorIndex = Math.floor(wmRng() * WATERMARK_COLORS.length);
 
     return {
-      text: WATERMARK_TEXT,
+      text: text,
       x: clamp(startX, minX, maxX),
       y: clamp(startY, minY, maxY),
       w: w,
@@ -484,7 +498,12 @@
       vx: Math.cos(angle) * speed * signX,
       vy: Math.sin(angle) * speed * signY,
       speed: speed,
-      opacity: WATERMARK_OPACITY,
+      opacity: opacity,
+      shadow: opt.shadow !== false,
+      hasLogo: hasLogo,
+      logoDataUri: String(opt.logo_data_uri || opt.logoDataUri || ""),
+      logoImage: null,
+      tintedCache: {},
       colorIndex: colorIndex,
       color: WATERMARK_COLORS[colorIndex],
       bounces: 0,
@@ -541,6 +560,9 @@
   function snapshotWatermark(wm) {
     return {
       text: wm.text,
+      kind: wm.hasLogo ? "png" : "text_fallback",
+      hasLogo: Boolean(wm.hasLogo),
+      logoLoaded: Boolean(wm.logoImage && wm.logoImage.complete && wm.logoImage.naturalWidth > 0),
       x: Number(wm.x.toFixed(2)),
       y: Number(wm.y.toFixed(2)),
       w: wm.w,
@@ -560,6 +582,31 @@
     };
   }
 
+  function getTintedLogoCanvas(wm, col) {
+    if (!wm || !wm.logoImage || typeof document === "undefined" || !document.createElement) {
+      return null;
+    }
+    var key = String(col || "#ffffff");
+    if (wm.tintedCache && wm.tintedCache[key]) {
+      return wm.tintedCache[key];
+    }
+    var cw = Math.max(1, Math.round(wm.w));
+    var ch = Math.max(1, Math.round(wm.h));
+    var cv = document.createElement("canvas");
+    cv.width = cw;
+    cv.height = ch;
+    var g = cv.getContext("2d");
+    if (!g) return null;
+    g.drawImage(wm.logoImage, 0, 0, cw, ch);
+    g.globalCompositeOperation = "source-atop";
+    g.fillStyle = hexToRgba(key, 0.24);
+    g.fillRect(0, 0, cw, ch);
+    g.globalCompositeOperation = "source-over";
+    if (!wm.tintedCache) wm.tintedCache = {};
+    wm.tintedCache[key] = cv;
+    return cv;
+  }
+
   function createRuntime(opts) {
     var mode = String((opts && opts.mode) || "arcade");
     var width = Number((opts && opts.width) || 1080);
@@ -567,6 +614,7 @@
     var fps = Number((opts && opts.fps) || 60);
     var seed = ((opts && opts.seed) >>> 0) || 1;
     var headless = Boolean(opts && opts.headless);
+    var wmOpt = (opts && opts.watermark) || null;
 
     var events = [];
     var textSet = {};
@@ -592,7 +640,7 @@
     var fxRng = createRng((seed ^ 0x9e3779b9) >>> 0);
     var trail = createTrailBuffer(width, height, headless);
     var particles = createParticleSystem(fxRng);
-    var watermark = createWatermarkState(width, height, seed);
+    var watermark = createWatermarkState(width, height, seed, wmOpt);
 
     return {
       mode: mode,
@@ -611,6 +659,20 @@
       trackText: trackText,
       getTexts: function () {
         return textList.slice();
+      },
+      setWatermarkImage: function (img) {
+        if (!img) return;
+        watermark.logoImage = img;
+        watermark.hasLogo = true;
+        watermark.tintedCache = {};
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          var targetW = watermark.w || 170;
+          watermark.h = clamp(Math.round(targetW * (img.naturalHeight / img.naturalWidth)), 32, 260);
+          watermark.maxX = Math.max(watermark.minX, width - 16 - watermark.w);
+          watermark.maxY = Math.max(watermark.minY, height - 16 - watermark.h);
+          watermark.x = clamp(watermark.x, watermark.minX, watermark.maxX);
+          watermark.y = clamp(watermark.y, watermark.minY, watermark.maxY);
+        }
       },
       updateWatermark: function (dt) {
         stepWatermark(watermark, dt);
@@ -679,21 +741,34 @@
         ctx.restore();
       },
       drawWatermark: function (ctx, optDt) {
-        trackText(WATERMARK_TEXT);
+        var wm = watermark;
+        trackText(wm.text || WATERMARK_TEXT);
         if (optDt != null) {
-          stepWatermark(watermark, optDt);
+          stepWatermark(wm, optDt);
         }
         if (headless || !ctx) return;
 
-        var wm = watermark;
         var col = wm.color || WATERMARK_COLORS[0];
+
+        // PNG DVD-bouncing logo when assets/watermarks/08.png is loaded
+        if (wm.logoImage && wm.logoImage.complete && wm.logoImage.naturalWidth > 0) {
+          var tinted = getTintedLogoCanvas(wm, col);
+          ctx.save();
+          ctx.globalAlpha = clamp(wm.opacity, 0.15, 0.40);
+          ctx.shadowColor = col;
+          ctx.shadowBlur = 14;
+          ctx.drawImage(tinted || wm.logoImage, wm.x, wm.y, wm.w, wm.h);
+          ctx.restore();
+          return;
+        }
+
+        // Seamless fallback: Retro TV / DVD screensaver rounded @wureq badge (8c7ec96)
         var cx = wm.x + wm.w * 0.5;
         var cy = wm.y + wm.h * 0.5;
 
         ctx.save();
         ctx.globalAlpha = clamp(wm.opacity, 0.22, 0.28);
 
-        // Retro TV / DVD screensaver rounded badge
         roundRectPath(ctx, wm.x, wm.y, wm.w, wm.h, wm.h * 0.42);
         ctx.fillStyle = hexToRgba(col, 0.14);
         ctx.fill();
@@ -703,12 +778,11 @@
         ctx.strokeStyle = col;
         ctx.stroke();
 
-        // Crisp centered handle inside badge
         ctx.font = "800 30px " + FONT_DISPLAY;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = col;
-        ctx.fillText(WATERMARK_TEXT, cx, cy + 1);
+        ctx.fillText(wm.text || WATERMARK_TEXT, cx, cy + 1);
 
         ctx.restore();
       },

@@ -1,0 +1,149 @@
+name: '11 🎵 MV เพลงไทย 2D Shorts (@kodsao)'
+
+on:
+  workflow_dispatch:
+    inputs:
+      youtube_url:
+        description: '1. ลิงก์ YouTube เพลงต้นฉบับ (ใช้สำรองหากไม่ใส่ audio_url)'
+        required: false
+        type: string
+        default: ''
+      audio_url:
+        description: '2. ลิงก์ไฟล์เสียงตรง MP3/M4A/WAV หรือ Google Drive (แนะนำ เสถียรสุด)'
+        required: false
+        type: string
+        default: ''
+      song_title:
+        description: '3. ชื่อเพลง / ศิลปิน (ใช้แสดงเครดิตและสร้าง seed ฉากเฉพาะเพลง)'
+        required: false
+        type: string
+        default: ''
+      clip_mode:
+        description: '4. วิธีเลือกท่อนเพลง (auto_hook = หาท่อนฮุกพีคสุดอัตโนมัติ)'
+        required: false
+        type: choice
+        default: 'auto_hook'
+        options:
+          - 'auto_hook'
+          - 'manual'
+      start_sec:
+        description: '5. วินาทีเริ่มต้น (ใช้เฉพาะเมื่อเลือก clip_mode=manual)'
+        required: false
+        type: string
+        default: '0'
+      duration_sec:
+        description: '6. ความยาวคลิป (วินาที, ล็อกช่วง 30-55s เลี่ยงโซนลิขสิทธิ์ 60s)'
+        required: false
+        type: string
+        default: '45'
+      audio_style:
+        description: '7. สไตล์จังหวะเพลง (subtle_sped_up = เร่งเบาๆ +3% สไตล์ TikTok)'
+        required: false
+        type: choice
+        default: 'original'
+        options:
+          - 'original'
+          - 'subtle_sped_up'
+      custom_lyrics:
+        description: '8. เนื้อร้องกำหนดเอง (เว้นว่าง = ให้ Gemini 2.5 Flash แกะจากเสียงเพลง)'
+        required: false
+        type: string
+        default: ''
+      mood_override:
+        description: '9. โทนอารมณ์ฉาก (auto = ให้ Gemini วิเคราะห์จากเพลง)'
+        required: false
+        type: choice
+        default: 'auto'
+        options:
+          - 'auto'
+          - 'romantic'
+          - 'heartbreak'
+          - 'nostalgic'
+          - 'hopeful'
+      send_telegram:
+        description: '10. ส่งคลิป 1080x1920 + _caption.txt เข้า Telegram หลังเรนเดอร์'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  render_thai_mv_shorts:
+    name: Render Thai 2D Aesthetic Lyric MV Short (1080x1920)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      USE_PAID_IMAGE: 'false'
+      KEY_PRIORITY: FREE_ONLY
+      ENABLE_PRODUCTION_SUITE: 'true'
+      STRICT_QC_GATE: 'false'
+      DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      YT_COOKIES_B64: ${{ secrets.YT_COOKIES_B64 }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg, Thai Rounded Fonts, yt-dlp & Playwright Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fontconfig fonts-thai-tlwg fonts-tlwg-loma fonts-tlwg-garuda fonts-tlwg-waree fonts-dejavu-core >/dev/null
+          sudo mkdir -p /usr/local/share/fonts/thai-mv
+          sudo curl -fsSL "https://github.com/google/fonts/raw/main/ofl/prompt/Prompt-Bold.ttf" -o /usr/local/share/fonts/thai-mv/Prompt-Bold.ttf || true
+          sudo curl -fsSL "https://github.com/google/fonts/raw/main/ofl/prompt/Prompt-SemiBold.ttf" -o /usr/local/share/fonts/thai-mv/Prompt-SemiBold.ttf || true
+          sudo curl -fsSL "https://github.com/google/fonts/raw/main/ofl/notosansthai/NotoSansThai%5Bwdth%2Cwght%5D.ttf" -o /usr/local/share/fonts/thai-mv/NotoSansThai.ttf || true
+          sudo fc-cache -f >/dev/null 2>&1 || true
+          pip install -q pillow numpy requests pyyaml pythainlp yt-dlp playwright
+          playwright install chromium
+
+      - name: Render Mode 11 Thai 2D Lyric MV Short
+        env:
+          YOUTUBE_URL: ${{ inputs.youtube_url }}
+          AUDIO_URL: ${{ inputs.audio_url }}
+          SONG_TITLE: ${{ inputs.song_title }}
+          CLIP_MODE: ${{ inputs.clip_mode || 'auto_hook' }}
+          START_SEC: ${{ inputs.start_sec || '0' }}
+          DURATION_SEC: ${{ inputs.duration_sec || '45' }}
+          AUDIO_STYLE: ${{ inputs.audio_style || 'original' }}
+          CUSTOM_LYRICS: ${{ inputs.custom_lyrics }}
+          MOOD_OVERRIDE: ${{ inputs.mood_override || 'auto' }}
+        run: python scripts/thai_mv_render.py
+
+      - name: Send Rendered 1080x1920 MP4 + Caption to Telegram
+        if: ${{ inputs.send_telegram == true }}
+        env:
+          VIDEO_FILE: ${{ env.MV_MP4 }}
+          EP_NUMBER: ${{ env.MV_EPISODE_ID }}
+          CUSTOM_CAPTION: ${{ env.MV_CAPTION }}
+          ASPECT_RATIO: '9:16'
+          TELEGRAM_TARGET: 'ANIME'
+          ANIME_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ANIME_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
+          YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}
+          PHYSICS_BOT_TOKEN: ${{ secrets.TG_PHYSICS_BOT_TOKEN }}
+          PHYSICS_CHAT_ID: ${{ secrets.TG_PHYSICS_CHAT_ID }}
+        run: python scripts/send_to_telegram.py
+
+      - name: Upload Mode 11 Delivery Pack Artifact (7d)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: thai-mv-11-${{ github.run_number }}
+          path: |
+            MV11_*.mp4
+            _delivery_out/*
+          if-no-files-found: ignore
+          retention-days: 7

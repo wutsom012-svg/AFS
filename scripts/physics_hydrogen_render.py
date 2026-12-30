@@ -2032,6 +2032,35 @@ def search_climax_seed(
     return plan
 
 
+def load_mode08_watermark_payload(watermarks_dir: Path | str | None = None) -> dict:
+    """Load Mode 08 watermark config & auto-trimmed 08.png data URI from assets/watermarks/."""
+    try:
+        import shared_media_core as _smc
+
+        return _smc.build_engine_watermark_payload(
+            "08",
+            watermarks_dir=watermarks_dir,
+            include_opacity_in_png=False,
+        )
+    except Exception as ex:
+        print(f"⚠️ [Mode 08 Watermark] fallback to @wureq badge: {ex}", flush=True)
+        return {
+            "mode": "08",
+            "handle": "@wureq",
+            "style": "dvd_bounce",
+            "aspect": "9:16",
+            "opacity": 0.25,
+            "scale_width": 170,
+            "speed_px_s": 96.0,
+            "shadow": True,
+            "has_logo": False,
+            "kind": "text_fallback",
+            "logo_data_uri": "",
+            "logo_width": 0,
+            "logo_height": 0,
+        }
+
+
 def render_arcade_mode(
     game_mode: str,
     *,
@@ -2042,6 +2071,7 @@ def render_arcade_mode(
     width: int = 1080,
     height: int = 1920,
     keys: list[str] | None = None,
+    watermarks_dir: Path | str | None = None,
 ) -> dict:
     """Headless seed-search -> Playwright Canvas2D frame-stepping -> 48kHz harmonic WAV -> H.264 MP4."""
     eff_fps = int(fps if fps is not None else FPS)
@@ -2085,6 +2115,7 @@ def render_arcade_mode(
     }
     sample_jpegs: list[bytes] = []
 
+    wm_payload = load_mode08_watermark_payload(watermarks_dir=watermarks_dir)
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
         page = browser.new_page(viewport={"width": eff_w, "height": eff_h}, device_scale_factor=1)
@@ -2092,11 +2123,21 @@ def render_arcade_mode(
         page.evaluate("() => (document.fonts && document.fonts.ready) ? document.fonts.ready.then(() => true) : true")
         boot = page.evaluate(
             "(cfg) => window.initArcade(cfg)",
-            {"mode": game_mode, "seed": seed_val, "width": eff_w, "height": eff_h, "fps": eff_fps, "params": params},
+            {
+                "mode": game_mode,
+                "seed": seed_val,
+                "width": eff_w,
+                "height": eff_h,
+                "fps": eff_fps,
+                "params": params,
+                "watermark": wm_payload,
+            },
         )
         if not boot or not boot.get("ok"):
             browser.close()
             raise RuntimeError(f"Arcade initArcade failed: {boot}")
+        if wm_payload.get("has_logo"):
+            page.evaluate("() => window.waitWatermarkReady ? window.waitWatermarkReady() : false")
 
         ff_cmd = [
             "ffmpeg", "-y", "-v", "error",

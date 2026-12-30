@@ -75,6 +75,8 @@ def main() -> None:
             mode_code = "03"
         elif "AUDIOBOOK" in sm_up or "BOOK_FILE" in sm_up or "DUAL_MOM" in sm_up:
             mode_code = "01"
+        elif "ENGLISH" in sm_up or "EN_AB" in sm_up or "ENAB" in sm_up:
+            mode_code = "04"
         else:
             mode_code = "02"
 
@@ -104,6 +106,13 @@ def main() -> None:
                 raise
             print(f"⚠️ [ProdSuite] ข้ามชั่วคราว (ไม่ทำให้ส่งคลิปเดิมพัง): {str(_pd_ex)[:140]}", flush=True)
             prod_bundle = {}
+        if not prod_bundle.get("enabled"):
+            try:
+                from shared_media_core import apply_mode_watermark
+
+                apply_mode_watermark(mp4_cand, mp4_cand, mode_code)
+            except Exception as _wm_ex:
+                print(f"⚠️ [Watermark] ข้ามชั่วคราว: {str(_wm_ex)[:120]}", flush=True)
 
     drive_url = ""
     drive_ep_code = f"{ep_code}_DRAFT_{run_id}" if (is_draft and run_id) else (f"{ep_code}_DRAFT" if is_draft else ep_code)

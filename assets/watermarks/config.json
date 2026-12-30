@@ -1,0 +1,111 @@
+{
+  "01": {
+    "handle": "@lukthammaetob",
+    "logo": "01.png",
+    "style": "top_right",
+    "aspect": "16:9",
+    "opacity": 0.20,
+    "scale_width": 120,
+    "shadow": true
+  },
+  "02": {
+    "handle": "@suttadailyth",
+    "logo": "02.png",
+    "style": "top_right",
+    "aspect": "16:9",
+    "opacity": 0.20,
+    "scale_width": 120,
+    "shadow": true
+  },
+  "03": {
+    "handle": "@khalaprawat",
+    "logo": "03.png",
+    "style": "top_right",
+    "aspect": "16:9",
+    "opacity": 0.20,
+    "scale_width": 120,
+    "shadow": true
+  },
+  "04": {
+    "handle": "",
+    "logo": "04.png",
+    "style": "top_left",
+    "aspect": "9:16",
+    "opacity": 0.22,
+    "scale_width": 120,
+    "shadow": true
+  },
+  "05": {
+    "handle": "@jitklaaitua",
+    "logo": "05.png",
+    "style": "top_left",
+    "aspect": "9:16",
+    "opacity": 0.24,
+    "scale_width": 130,
+    "shadow": true
+  },
+  "06": {
+    "handle": "",
+    "logo": "06.png",
+    "style": "top_left",
+    "aspect": "9:16",
+    "opacity": 0.22,
+    "scale_width": 120,
+    "shadow": true
+  },
+  "07": {
+    "handle": "@rongkuan2d",
+    "logo": "07.png",
+    "style": "top_left",
+    "aspect": "9:16",
+    "opacity": 0.24,
+    "scale_width": 130,
+    "shadow": true
+  },
+  "08": {
+    "handle": "@wureq",
+    "logo": "08.png",
+    "style": "dvd_bounce",
+    "aspect": "9:16",
+    "opacity": 0.25,
+    "scale_width": 170,
+    "speed_px_s": 96,
+    "shadow": true
+  },
+  "09": {
+    "handle": "@mititamnan",
+    "logo": "09.png",
+    "style": "top_left",
+    "aspect": "9:16",
+    "opacity": 0.24,
+    "scale_width": 130,
+    "shadow": true
+  },
+  "10": {
+    "handle": "",
+    "logo": "10.png",
+    "style": "top_right",
+    "aspect": "9:16",
+    "opacity": 0.20,
+    "scale_width": 120,
+    "shadow": true
+  },
+  "11": {
+    "handle": "@wureq",
+    "logo": "11.png",
+    "style": "top_left",
+    "aspect": "9:16",
+    "opacity": 0.22,
+    "scale_width": 130,
+    "shadow": true
+  },
+  "92": {
+    "handle": "@suttadailyth",
+    "logo": "02.png",
+    "style": "top_right",
+    "aspect": "16:9",
+    "opacity": 0.20,
+    "scale_width": 120,
+    "shadow": true
+  }
+}

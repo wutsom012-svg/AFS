@@ -1,0 +1,171 @@
+/* Mode 11 — Thai 2D Aesthetic Lyric MV Shorts (@kodsao warm minimalist storybook style) */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background: #14121f;
+  font-family: "Noto Sans Thai", "Prompt", "Loma", "Garuda", "Waree", "Sawasdee", "DejaVu Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+#mv-stage {
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background: #14121f;
+}
+
+#mv-svg {
+  position: absolute;
+  inset: 0;
+  width: 1080px;
+  height: 1920px;
+  display: block;
+}
+
+/* Soft storybook vignette & warm paper grain finish */
+#mv-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(255, 255, 255, 0) 48%, rgba(12, 10, 22, 0.34) 100%),
+    linear-gradient(180deg, rgba(10, 10, 20, 0.22) 0%, rgba(10, 10, 20, 0) 18%, rgba(10, 10, 20, 0) 64%, rgba(10, 10, 20, 0.42) 100%);
+  z-index: 20;
+}
+
+/* Song title badge — subtle storybook header above safe-zone center */
+#mv-song-badge {
+  position: absolute;
+  top: 132px;
+  right: 48px;
+  max-width: 520px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(15, 14, 26, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.80);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  z-index: 30;
+}
+
+/* Central watermark safe zone: 9:16 top_left x=42, y=130, opacity=0.22 */
+#mv-watermark {
+  position: absolute;
+  left: 42px;
+  top: 130px;
+  z-index: 40;
+  pointer-events: none;
+  opacity: 0.22;
+  display: flex;
+  align-items: center;
+}
+
+#mv-watermark img {
+  display: block;
+  width: 130px;
+  height: auto;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
+}
+
+#mv-watermark .wm-handle {
+  color: #ffffff;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+}
+
+/* Thai Karaoke Lyrics Safe Zone (y ~ 1300-1520, clear of TikTok/Shorts bottom UI) */
+#mv-lyrics-box {
+  position: absolute;
+  left: 72px;
+  right: 72px;
+  top: 1320px;
+  height: 200px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+  transition: opacity 0.14s linear;
+}
+
+#mv-lyrics-content {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.lyric-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  max-width: 936px;
+  line-height: 1.38;
+}
+
+.lyric-word {
+  display: inline-block;
+  font-size: 52px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.94);
+  text-shadow:
+    0 3px 12px rgba(10, 10, 22, 0.72),
+    0 1px 3px rgba(0, 0, 0, 0.85);
+  transform-origin: center bottom;
+  padding: 0 1px;
+}
+
+.lyric-word.spoken {
+  color: rgba(255, 250, 230, 0.96);
+}
+
+.lyric-word.active {
+  color: #FDE047;
+  transform: scale(1.06) translateY(-2px);
+  text-shadow:
+    0 0 18px rgba(253, 224, 71, 0.55),
+    0 3px 12px rgba(10, 10, 22, 0.82);
+}
+
+/* Soft thin music progress ribbon under lyrics (inside safe zone) */
+#mv-progress-track {
+  position: absolute;
+  left: 340px;
+  right: 340px;
+  top: 1546px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+  z-index: 45;
+}
+
+#mv-progress-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #FDE047, #FDA4AF);
+}

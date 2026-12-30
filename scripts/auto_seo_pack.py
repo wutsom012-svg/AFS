@@ -44,7 +44,7 @@ SEO_GEMINI_MODELS: Tuple[str, ...] = (
 YOUTUBE_TITLE_MAX_LEN = 65
 HASHTAG_COUNT = 5
 LONGFORM_MODES = frozenset({"01", "02", "03", "92"})
-SHORTFORM_MODES = frozenset({"05", "07", "08", "09"})
+SHORTFORM_MODES = frozenset({"05", "07", "08", "09", "11"})
 ENGLISH_ONLY_MODES = frozenset({"08"})
 _THAI_CHAR_RE = re.compile(r"[\u0E00-\u0E7F]+")
 
@@ -64,6 +64,7 @@ _MODE_HASHTAGS: Dict[str, Tuple[str, ...]] = {
     "07": ("#นิทาน2D", "#Shadian", "#เล่าเรื่องสั้น", "#แอนิเมชัน", "#Shorts"),
     "08": ("#oddlysatisfying", "#physics", "#asmr", "#simulation", "#shorts"),
     "09": ("#อนิเมะ", "#ตำนานลึกลับ", "#เรื่องลึกลับ", "#เล่าเรื่อง", "#Shorts"),
+    "11": ("#เพลงไทย", "#เนื้อเพลง", "#LyricMV", "#2DAnimation", "#Shorts"),
     "92": ("#รวมคลิป", "#ฟังยาวๆ", "#สารคดี", "#เรื่องเล่า", "#ความรู้"),
 }
 
@@ -496,6 +497,13 @@ def normalize_seo_pack(
         if not fbr_raw and isinstance(data.get("facebook"), dict):
             fbr_raw = data["facebook"]
 
+        is_mv11 = _norm_mode_code(mode) == "11"
+        mv_credit = _clean_thai_punctuation(reference or clean_title)
+        if is_mv11 and mv_credit and not mv_credit.startswith(("🎵", "เพลง")):
+            mv_credit = f"🎵 เพลง: {mv_credit}"
+        elif is_mv11 and mv_credit and not mv_credit.startswith("🎵"):
+            mv_credit = f"🎵 {mv_credit}"
+
         ys_title_cand = ys_raw.get("title") or ((ys_raw.get("titles") or [None])[0] if isinstance(ys_raw.get("titles"), list) else "")
         ys_title_raw = _strip_thai_chars(ys_title_cand) if eng_only else str(ys_title_cand or "")
         ys_title = _clamp_title(ys_title_raw or clean_title, YOUTUBE_TITLE_MAX_LEN)
@@ -503,9 +511,13 @@ def normalize_seo_pack(
         if eng_only:
             ys_cap_raw = _strip_thai_chars(ys_cap_raw)
             ys_default = f"{clean_title}\nWatch until the final second — did it make it?"
+        elif is_mv11:
+            ys_default = f"{mv_credit}\nท่อนไหนที่ตรงกับใจคุณที่สุด พิมพ์คุยกันได้นะ"
         else:
             ys_default = f"{clean_title}\nดูจบแล้วคิดยังไง พิมพ์คุยกันได้เลย"
         ys_caption = _clamp_max_lines(ys_cap_raw, ys_default, max_lines=2)
+        if is_mv11 and mv_credit and mv_credit.replace("🎵 ", "") not in ys_caption:
+            ys_caption = f"{ys_caption.splitlines()[0]}\n{mv_credit}"
         ys_hashtags = _normalize_hashtags(
             ys_raw.get("hashtags"),
             mode=mode,
@@ -519,12 +531,16 @@ def normalize_seo_pack(
         if eng_only:
             tt_cap_raw = _strip_thai_chars(tt_cap_raw)
             tt_default = f"{clean_title}\nWait for the climax! Sound ON for physics ASMR."
+        elif is_mv11:
+            tt_default = f"ท่อนนี้ฟังทีไรใจละลายทุกที\n{mv_credit}"
         else:
             tt_default = (
                 f"{clean_title} ฟังแล้วสะดุดใจไหม\n"
                 "คุณคิดอย่างไรกับเรื่องนี้ พิมพ์บอกกันในคอมเมนต์"
             )
         tt_caption = _clamp_max_lines(tt_cap_raw, tt_default, max_lines=2)
+        if is_mv11 and mv_credit and mv_credit.replace("🎵 ", "") not in tt_caption:
+            tt_caption = f"{tt_caption.splitlines()[0]}\n{mv_credit}"
         tt_hashtags = _normalize_hashtags(
             tt_raw.get("hashtags"),
             mode=mode,
@@ -538,12 +554,16 @@ def normalize_seo_pack(
         if eng_only:
             fbr_cap_raw = _strip_thai_chars(fbr_cap_raw)
             fbr_default = f"{clean_title}\nTurn sound ON for satisfying neon physics ASMR."
+        elif is_mv11:
+            fbr_default = f"{mv_credit}\nฝากกดแชร์ให้คนที่นึกถึงตอนฟังเพลงนี้ด้วยนะครับ"
         else:
             fbr_default = (
                 f"{clean_title}\n"
                 "ถ้าชอบคลิปสั้นแบบนี้ กดติดตามและแชร์ให้เพื่อนดูได้เลยครับ"
             )
         fbr_caption = _clamp_max_lines(fbr_cap_raw, fbr_default, max_lines=2)
+        if is_mv11 and mv_credit and mv_credit.replace("🎵 ", "") not in fbr_caption:
+            fbr_caption = f"{fbr_caption.splitlines()[0]}\n{mv_credit}"
         fbr_hashtags = _normalize_hashtags(
             fbr_raw.get("hashtags"),
             mode=mode,

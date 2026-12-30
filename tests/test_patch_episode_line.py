@@ -359,14 +359,18 @@ class TestWorkflow95AndProductionDelivery(unittest.TestCase):
             # SRT shifted by +2.0s intro duration
             self.assertIn("00:00:02,000 --> 00:00:05,000", srt.read_text(encoding="utf-8"))
 
-            # 9:16 uses watermark, not intro/outro
+            # 9:16 uses central watermark, not intro/outro
             with (
                 mock.patch("production_delivery.shared_media_core.ffprobe_video_meta", return_value=(1080, 1920, 45)),
-                mock.patch("production_delivery.auto_thumbnail_engine.overlay_watermark", side_effect=lambda v, o, **_k: (Path(o).write_bytes(b"wm"), Path(o))[1]) as m_wm,
+                mock.patch(
+                    "production_delivery.shared_media_core.apply_mode_watermark",
+                    side_effect=lambda v, o, m, **_k: (Path(o).write_bytes(b"wm"), {"applied": True, "kind": "text_fallback", "mode": m, "output_path": str(o)})[1],
+                ) as m_wm,
                 mock.patch("production_delivery.auto_thumbnail_engine.build_intro_card") as m_intro,
             ):
                 wm_info = pd.apply_branding_to_video(mp4, mode_code="09", episode_id="E9", aspect_ratio="9:16")
             self.assertEqual(wm_info["branding_type"], "watermark")
+            self.assertTrue(wm_info["applied"])
             m_wm.assert_called_once()
             m_intro.assert_not_called()
 

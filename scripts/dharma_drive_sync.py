@@ -52,6 +52,10 @@ MODE_TO_DRIVE_SUBFOLDER = {
     "HOOK_TRIPITAKA": "10_Dharma_Studio_รันมือ",
     "SURREAL_DHARMA_ART": "10_Dharma_Studio_รันมือ",
     "TON_FREESTYLE_TALK": "10_Dharma_Studio_รันมือ",
+    # 11: MV เพลงไทย 2D
+    "THAI_MV_2D": "11_MVเพลงไทย_2D",
+    "THAI_MV_SHORTS": "11_MVเพลงไทย_2D",
+    "MV11": "11_MVเพลงไทย_2D",
     # 92: รวมคลิปรายสัปดาห์
     "AUTO_COMPILATION": "92_รวมคลิปรายสัปดาห์",
 }
@@ -66,6 +70,7 @@ _PREFIX_TO_MODE = (
     ("ARCADE", "ARCADE_ASMR"),
     ("PHYSICS", "PHYSICS_ASMR"),
     ("ANIME", "AUTO_ANIME"),
+    ("MV11", "THAI_MV_2D"),
     ("COMPILATION", "AUTO_COMPILATION"),
 )
 

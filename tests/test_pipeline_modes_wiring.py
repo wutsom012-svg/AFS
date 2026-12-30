@@ -135,16 +135,34 @@ class TestPipelineModesWiring(unittest.TestCase):
                 self.assertEqual(b92["short_mp4_path"], "")
                 m_hl.assert_not_called()
 
-            # Modes 05, 07, 08 (even if 16:9 reported): watermark ONLY, never static intro/outro, NO _SHORT.mp4
-            for sc_mode in ("05", "07", "08"):
+            # Modes 05, 07 (FFmpeg shortform, even if 16:9 reported): central watermark ONLY, never static intro/outro
+            for sc_mode in ("05", "07"):
                 with (
                     mock.patch("production_delivery.shared_media_core.ffprobe_video_meta", return_value=(1280, 720, 60)),
-                    mock.patch("production_delivery.auto_thumbnail_engine.overlay_watermark", side_effect=lambda v, o, **_k: (Path(o).write_bytes(b"wm"), Path(o))[1]) as m_wm,
+                    mock.patch(
+                        "production_delivery.shared_media_core.apply_mode_watermark",
+                        side_effect=lambda v, o, m, **_k: (Path(o).write_bytes(b"wm"), {"applied": True, "kind": "text_fallback", "mode": m, "output_path": str(o)})[1],
+                    ) as m_wm,
                     mock.patch("production_delivery.auto_thumbnail_engine.build_intro_card") as m_intro,
                 ):
                     info = pd.apply_branding_to_video(mp4, mode_code=sc_mode, episode_id=f"EP{sc_mode}", aspect_ratio="16:9")
                 self.assertEqual(info["branding_type"], "watermark")
+                self.assertTrue(info["applied"])
                 m_wm.assert_called_once()
+                m_intro.assert_not_called()
+
+            # Modes 08, 11 (Canvas/SVG engine-native watermark): skip FFmpeg overlay to prevent double watermarking
+            for native_mode in ("08", "11"):
+                with (
+                    mock.patch("production_delivery.shared_media_core.ffprobe_video_meta", return_value=(1080, 1920, 45)),
+                    mock.patch("production_delivery.shared_media_core.apply_mode_watermark") as m_wm_skip,
+                    mock.patch("production_delivery.auto_thumbnail_engine.build_intro_card") as m_intro,
+                ):
+                    info = pd.apply_branding_to_video(mp4, mode_code=native_mode, episode_id=f"EP{native_mode}", aspect_ratio="9:16")
+                self.assertEqual(info["branding_type"], "watermark")
+                self.assertFalse(info["applied"])
+                self.assertEqual(info.get("skipped_reason"), "engine_native_watermark")
+                m_wm_skip.assert_not_called()
                 m_intro.assert_not_called()
 
             # Mode 92 (16:9) with no real BGM caps outro duration at <= 2.5s (QC-silence safeguard, Zero-Drone)

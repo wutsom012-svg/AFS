@@ -40,11 +40,12 @@ import shared_media_core  # noqa: E402
 
 DEFAULT_DELIVERY_DIR = REPO_ROOT / "_delivery_out"
 BUNDLE_FILENAME = "_delivery_bundle.json"
-DEFAULT_ENABLED_MODES = frozenset({"01", "02", "03", "05", "07", "08", "09", "92"})
+DEFAULT_ENABLED_MODES = frozenset({"01", "02", "03", "05", "07", "08", "09", "11", "92"})
 HIGHLIGHT_LONGFORM_MODES = frozenset({"01", "02", "03", "09"})
-SHORTFORM_WATERMARK_MODES = frozenset({"05", "07", "08", "09"})
+SHORTFORM_WATERMARK_MODES = frozenset({"05", "07", "08", "09", "11"})
 LONGFORM_DELIVERY_MODES = frozenset({"01", "02", "03", "92"})
-SHORTFORM_DELIVERY_MODES = frozenset({"05", "07", "08", "09"})
+SHORTFORM_DELIVERY_MODES = frozenset({"05", "07", "08", "09", "11"})
+ENGINE_NATIVE_WATERMARK_MODES = shared_media_core.ENGINE_NATIVE_WATERMARK_MODES
 
 MODE_DELIVERY_PROFILES: Dict[str, Dict[str, Any]] = {
     "01": {
@@ -118,6 +119,16 @@ MODE_DELIVERY_PROFILES: Dict[str, Dict[str, Any]] = {
         "caption_platforms": ("youtube_shorts", "tiktok", "facebook_reels"),
     },
     "09": {
+        "group": "shortform",
+        "aspect_ratio": "9:16",
+        "expected_width": 1080,
+        "expected_height": 1920,
+        "branding": "watermark",
+        "generate_short": False,
+        "generate_thumbnail": False,
+        "caption_platforms": ("youtube_shorts", "tiktok", "facebook_reels"),
+    },
+    "11": {
         "group": "shortform",
         "aspect_ratio": "9:16",
         "expected_width": 1080,
@@ -403,13 +414,20 @@ def apply_branding_to_video(
     raw_scene_images: Optional[Sequence[Union[str, Path]]] = None,
     has_burned_subtitles: bool = True,
     cover_cache_path: Optional[Union[str, Path]] = None,
+    watermarks_dir: Optional[Union[str, Path]] = None,
+    watermark_already_applied: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Attach Intro/Outro cards (16:9) or overlay corner watermark (9:16) safely."""
+    """Attach Intro/Outro cards (16:9) and apply central channel watermark (skipping engine-native 08/11)."""
     v_path = Path(video_path)
     mc = segment_cache.normalize_mode_code(mode_code)
     default_w, default_h = (720, 1280) if str(aspect_ratio).strip() == "9:16" else (1280, 720)
     vw, vh, _ = shared_media_core.ffprobe_video_meta(v_path, {"width": default_w, "height": default_h})
     is_landscape = (mc not in SHORTFORM_WATERMARK_MODES) and (str(aspect_ratio).strip() == "16:9") and (vw > vh)
+    skip_wm = (
+        bool(watermark_already_applied)
+        if watermark_already_applied is not None
+        else (mc in ENGINE_NATIVE_WATERMARK_MODES)
+    )
 
     tmp_ctx = None
     if work_dir is not None:
@@ -421,19 +439,53 @@ def apply_branding_to_video(
 
     try:
         if not is_landscape:
+            if skip_wm:
+                return {
+                    "branding_type": "watermark",
+                    "applied": False,
+                    "skipped_reason": "engine_native_watermark",
+                    "intro_duration": 0.0,
+                    "outro_duration": 0.0,
+                }
             wm_tmp = w_dir / f"{v_path.stem}_wm.mp4"
-            res_p = auto_thumbnail_engine.overlay_watermark(
+            wm_info = shared_media_core.apply_mode_watermark(
                 v_path,
                 wm_tmp,
-                mode=mc,
-                covers_dir=covers_dir,
+                mc,
+                watermarks_dir=watermarks_dir,
+                skip_if_engine_native=False,
+                aspect_override="9:16",
                 video_width=vw,
+                video_height=vh,
             )
-            applied = False
-            if res_p.is_file() and res_p.stat().st_size > 0 and res_p.resolve() != v_path.resolve():
-                shutil.move(str(res_p), str(v_path))
-                applied = True
-            return {"branding_type": "watermark", "applied": applied, "intro_duration": 0.0, "outro_duration": 0.0}
+            applied = bool(wm_info.get("applied"))
+            if applied and wm_tmp.is_file() and wm_tmp.stat().st_size > 0 and wm_tmp.resolve() != v_path.resolve():
+                shutil.move(str(wm_tmp), str(v_path))
+                return {
+                    "branding_type": "watermark",
+                    "applied": True,
+                    "watermark": wm_info,
+                    "intro_duration": 0.0,
+                    "outro_duration": 0.0,
+                }
+            if covers_dir is not None:
+                res_p = auto_thumbnail_engine.overlay_watermark(
+                    v_path,
+                    wm_tmp,
+                    mode=mc,
+                    covers_dir=covers_dir,
+                    video_width=vw,
+                )
+                if res_p.is_file() and res_p.stat().st_size > 0 and res_p.resolve() != v_path.resolve():
+                    shutil.move(str(res_p), str(v_path))
+                    applied = True
+            return {
+                "branding_type": "watermark",
+                "applied": applied,
+                "watermark": wm_info,
+                "intro_duration": 0.0,
+                "outro_duration": 0.0,
+            }
 
         paid_enabled = is_paid_image_enabled()
         eff_paid_key = resolve_paid_image_api_key(paid_api_key) if paid_enabled else ""
@@ -557,6 +609,24 @@ def apply_branding_to_video(
             shutil.move(str(branded_tmp), str(v_path))
             if srt_path is not None and Path(srt_path).is_file():
                 shift_srt_timestamps(srt_path, actual_intro_dur)
+            wm_16x9_info: Dict[str, Any] = {"applied": False, "skipped_reason": "engine_native_watermark" if skip_wm else "skipped"}
+            if not skip_wm:
+                try:
+                    wm_16x9_tmp = w_dir / f"{v_path.stem}_wm16x9.mp4"
+                    wm_16x9_info = shared_media_core.apply_mode_watermark(
+                        v_path,
+                        wm_16x9_tmp,
+                        mc,
+                        watermarks_dir=watermarks_dir,
+                        skip_if_engine_native=False,
+                        aspect_override="16:9",
+                        video_width=vw,
+                        video_height=vh,
+                    )
+                    if wm_16x9_info.get("applied") and wm_16x9_tmp.is_file() and wm_16x9_tmp.stat().st_size > 0:
+                        shutil.move(str(wm_16x9_tmp), str(v_path))
+                except Exception as wm_ex:
+                    wm_16x9_info = {"applied": False, "error": f"{type(wm_ex).__name__}: {str(wm_ex)[:100]}"}
             return {
                 "branding_type": "intro_outro",
                 "applied": True,
@@ -565,6 +635,7 @@ def apply_branding_to_video(
                 "bgm_used": bgm_file is not None,
                 "intro_duration": round(actual_intro_dur, 3),
                 "outro_duration": round(actual_outro_dur, 3),
+                "watermark": wm_16x9_info,
             }
         return {"branding_type": "intro_outro", "applied": False, "intro_duration": 0.0, "outro_duration": 0.0}
     finally:
@@ -610,6 +681,8 @@ def run_delivery_production_suite(
     raw_scene_images: Optional[Sequence[Union[str, Path]]] = None,
     has_burned_subtitles: Optional[bool] = None,
     clean_video_path: Optional[Union[str, Path]] = None,
+    watermarks_dir: Optional[Union[str, Path]] = None,
+    watermark_already_applied: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Run branding, -14 LUFS mastering, SEO pack, clean thumbnail, 9:16 highlight Short, and QC Gate (with Vision QC)."""
     v_path = Path(video_path)
@@ -653,7 +726,7 @@ def run_delivery_production_suite(
     eff_burned_subs = (
         bool(has_burned_subtitles)
         if has_burned_subtitles is not None
-        else bool((eff_srt is not None and eff_srt.is_file()) or mc in {"01", "02", "03", "05", "07", "09"})
+        else bool((eff_srt is not None and eff_srt.is_file()) or mc in {"01", "02", "03", "05", "07", "09", "11"})
     )
     clean_scene_imgs = _discover_clean_raw_scene_images(raw_scene_images, v_path, eff_srt)
     safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(episode_id or "episode")).strip("_") or "episode"
@@ -676,6 +749,10 @@ def run_delivery_production_suite(
                 "has_burned_subtitles": eff_burned_subs,
                 "cover_cache_path": cover_cache_p,
             }
+            if watermarks_dir is not None:
+                brand_kwargs["watermarks_dir"] = watermarks_dir
+            if watermark_already_applied is not None:
+                brand_kwargs["watermark_already_applied"] = watermark_already_applied
             if paid_enabled and eff_paid_key:
                 brand_kwargs["paid_api_key"] = eff_paid_key
             branding_info = apply_branding_to_video(v_path, **brand_kwargs)
@@ -692,19 +769,20 @@ def run_delivery_production_suite(
     master_info: Dict[str, Any] = {}
     if _env_flag("ENABLE_AUDIO_MASTERING", True):
         try:
+            eff_has_bgm = bool(already_has_bgm or mc == "11")
             master_res = audio_mastering.normalize_and_duck_audio(
                 v_path,
                 v_path,
-                bgm_path=None if already_has_bgm else bgm_path,
+                bgm_path=None if eff_has_bgm else bgm_path,
                 bgm_category=_bgm_category_for_mode(mc),
-                auto_pick_bgm=(not already_has_bgm),
+                auto_pick_bgm=(not eff_has_bgm),
                 bgm_volume=audio_mastering.get_default_bgm_volume(mc),
                 target_lufs=-14.5,
                 true_peak_db=-1.5,
-                two_pass_linear=bool(already_has_bgm),
+                two_pass_linear=bool(eff_has_bgm),
                 compress_transients=(mc == "08"),
-                trim_opening_silence=True,
-                sample_rate=48000 if mc == "08" else 44100,
+                trim_opening_silence=(mc != "11"),
+                sample_rate=48000 if mc in ("08", "11") else 44100,
             )
             master_info = {
                 "target_lufs": master_res.get("target_lufs"),
@@ -1117,7 +1195,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     else:
         eff_already_bgm = bool(
             args.already_has_bgm
-            or mc in ("08", "92")
+            or mc in ("08", "11", "92")
             or bgm_rel
             or (REPO_ROOT / "_v292_chosen_bgm.txt").is_file()
         )

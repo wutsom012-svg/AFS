@@ -22,6 +22,7 @@
       var _rt = null;
       var _theme = null;
       var _frame = 0;
+      var _wmReadyPromise = Promise.resolve(false);
 
       window.initArcade = function (config) {
         var cfg = config || {};
@@ -31,6 +32,7 @@
         var fps = Number(cfg.fps || 60);
         var seed = (Number(cfg.seed || 1) >>> 0) || 1;
         var params = cfg.params || {};
+        var watermark = cfg.watermark || null;
 
         _canvas.width = width;
         _canvas.height = height;
@@ -44,7 +46,27 @@
           fps: fps,
           seed: seed,
           headless: false,
+          watermark: watermark,
         });
+
+        _wmReadyPromise = Promise.resolve(false);
+        var uri = watermark && (watermark.logo_data_uri || watermark.logoDataUri);
+        if (uri && typeof Image !== "undefined") {
+          _wmReadyPromise = new Promise(function (resolve) {
+            var img = new Image();
+            img.onload = function () {
+              if (_rt && _rt.setWatermarkImage) {
+                _rt.setWatermarkImage(img);
+              }
+              resolve(true);
+            };
+            img.onerror = function () {
+              resolve(false);
+            };
+            img.src = uri;
+          });
+        }
+
         var factory = window.PhysicsArcadeCore.themes[mode];
         if (typeof factory !== "function") {
           throw new Error("Unknown arcade theme mode: " + mode);
@@ -53,6 +75,10 @@
         _frame = 0;
         if (_rt.trail) _rt.trail.clear();
         return { ok: true, mode: mode, seed: seed, width: width, height: height, fps: fps };
+      };
+
+      window.waitWatermarkReady = function () {
+        return _wmReadyPromise;
       };
 
       window.stepFrame = function (dt) {

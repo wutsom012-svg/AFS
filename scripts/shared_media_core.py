@@ -6,15 +6,18 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import wave
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import requests
 
@@ -770,4 +773,406 @@ def send_telegram_document(
             print(f"⚠️ [{channel_label}] sendDocument error: {str(ex)[:120]}", flush=True)
             return False
     return False
+
+
+# =====================================================================
+# Central Channel Watermark System (assets/watermarks/)
+# =====================================================================
+WATERMARKS_DIR = _SCRIPTS_DIR.parent / "assets" / "watermarks"
+ENGINE_NATIVE_WATERMARK_MODES = frozenset({"08", "11"})
+
+_DEFAULT_WATERMARK_ENTRY: Dict[str, Any] = {
+    "handle": "",
+    "logo": "",
+    "style": "top_left",
+    "aspect": "9:16",
+    "opacity": 0.22,
+    "scale_width": 120,
+    "shadow": True,
+}
+
+_WATERMARK_FONT_CANDIDATES: Tuple[str, ...] = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    "/usr/share/fonts/truetype/tlwg/Loma-Bold.ttf",
+    "/usr/share/fonts/opentype/tlwg/Loma-Bold.otf",
+    "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+)
+
+
+def _normalize_watermark_mode_id(mode_id: Any) -> str:
+    raw = str(mode_id or "").strip()
+    if raw.isdigit() and len(raw) == 1:
+        return raw.zfill(2)
+    return raw
+
+
+def _find_watermark_font() -> str:
+    for cand in _WATERMARK_FONT_CANDIDATES:
+        if Path(cand).is_file():
+            return cand
+    return ""
+
+
+def _escape_drawtext_value(text: str) -> str:
+    s = str(text or "")
+    s = s.replace("\\", "\\\\")
+    s = s.replace(":", "\\:")
+    s = s.replace("'", "\\'")
+    s = s.replace("%", "\\%")
+    return s
+
+
+def load_watermark_config(
+    mode_id: Any,
+    *,
+    watermarks_dir: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Load watermark configuration for ``mode_id`` from ``assets/watermarks/config.json``."""
+    mc = _normalize_watermark_mode_id(mode_id)
+    wm_dir = Path(watermarks_dir) if watermarks_dir is not None else WATERMARKS_DIR
+    cfg_path = wm_dir / "config.json"
+
+    all_cfg: Dict[str, Any] = {}
+    if cfg_path.is_file():
+        try:
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                all_cfg = loaded
+        except Exception as ex:
+            print(f"⚠️ [Watermark] failed reading {cfg_path}: {ex}", flush=True)
+
+    raw_entry = all_cfg.get(mc) if isinstance(all_cfg.get(mc), dict) else {}
+    entry = dict(_DEFAULT_WATERMARK_ENTRY)
+    entry.update(raw_entry)
+
+    logo_name = str(entry.get("logo") or (f"{mc}.png" if mc else "")).strip()
+    logo_path: Optional[Path] = None
+    if logo_name:
+        cand = wm_dir / logo_name
+        if cand.is_file() and cand.stat().st_size > 0:
+            logo_path = cand
+
+    opacity = max(0.04, min(1.0, float(entry.get("opacity", 0.22))))
+    scale_width = max(32, int(entry.get("scale_width", 120)))
+    style = str(entry.get("style") or "top_left").strip().lower()
+    aspect = str(entry.get("aspect") or "9:16").strip()
+    handle = str(entry.get("handle") or "").strip()
+    shadow = bool(entry.get("shadow", True))
+
+    res: Dict[str, Any] = {
+        "mode": mc,
+        "handle": handle,
+        "logo": logo_name,
+        "logo_path": str(logo_path) if logo_path is not None else "",
+        "has_logo": logo_path is not None,
+        "style": style,
+        "aspect": aspect,
+        "opacity": opacity,
+        "scale_width": scale_width,
+        "shadow": shadow,
+        "watermarks_dir": str(wm_dir),
+    }
+    if "speed_px_s" in entry:
+        res["speed_px_s"] = max(20.0, float(entry["speed_px_s"]))
+    return res
+
+
+def prepare_trimmed_watermark_png(
+    png_path: Union[str, Path],
+    target_width: int = 130,
+    opacity: float = 0.22,
+    shadow: bool = True,
+    out_path: Optional[Union[str, Path]] = None,
+) -> Path:
+    """Auto-trim transparent edges of a logo PNG, scale to ``target_width``, add soft drop shadow, and apply ``opacity``."""
+    from PIL import Image, ImageFilter
+
+    src = Path(png_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Watermark PNG not found: {src}")
+
+    tw = max(24, int(target_width))
+    alpha_scale = max(0.04, min(1.0, float(opacity)))
+
+    with Image.open(src) as raw_im:
+        im = raw_im.convert("RGBA")
+        bbox = im.getbbox()
+        if bbox is not None:
+            im = im.crop(bbox)
+        w0, h0 = im.size
+        if w0 <= 0 or h0 <= 0:
+            raise ValueError(f"Empty watermark image after trim: {src}")
+        th = max(1, int(round(h0 * (tw / float(w0)))))
+        im = im.resize((tw, th), Image.Resampling.LANCZOS)
+
+    if shadow:
+        blur_r = max(2.0, round(tw * 0.025, 2))
+        off_x = max(1, int(round(tw * 0.015)))
+        off_y = max(2, int(round(tw * 0.02)))
+        pad = int(math.ceil(blur_r * 2.5)) + max(off_x, off_y)
+        canvas = Image.new("RGBA", (tw + pad * 2, th + pad * 2), (0, 0, 0, 0))
+        alpha_mask = im.getchannel("A")
+        sh_alpha = alpha_mask.point(lambda p: int(round(p * 0.58)))
+        shadow_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        black_patch = Image.new("RGBA", im.size, (0, 0, 0, 255))
+        black_patch.putalpha(sh_alpha)
+        shadow_layer.paste(black_patch, (pad + off_x, pad + off_y))
+        shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=blur_r))
+        canvas = Image.alpha_composite(canvas, shadow_layer)
+        fg_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        fg_layer.paste(im, (pad, pad))
+        final_im = Image.alpha_composite(canvas, fg_layer)
+    else:
+        final_im = im
+
+    if alpha_scale < 0.999:
+        r_ch, g_ch, b_ch, a_ch = final_im.split()
+        a_ch = a_ch.point(lambda p: int(round(p * alpha_scale)))
+        final_im = Image.merge("RGBA", (r_ch, g_ch, b_ch, a_ch))
+
+    if out_path is not None:
+        dest = Path(out_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        fd, tmp_name = tempfile.mkstemp(prefix="wm_trimmed_", suffix=".png")
+        os.close(fd)
+        dest = Path(tmp_name)
+
+    final_im.save(dest, format="PNG")
+    return dest
+
+
+def build_engine_watermark_payload(
+    mode_id: Any,
+    *,
+    watermarks_dir: Optional[Union[str, Path]] = None,
+    include_opacity_in_png: bool = False,
+) -> Dict[str, Any]:
+    """Build a JSON-serializable watermark payload (with auto-trimmed PNG data URI if present) for Canvas/SVG engines."""
+    cfg = load_watermark_config(mode_id, watermarks_dir=watermarks_dir)
+    payload: Dict[str, Any] = {
+        "mode": cfg["mode"],
+        "handle": cfg["handle"],
+        "style": cfg["style"],
+        "aspect": cfg["aspect"],
+        "opacity": cfg["opacity"],
+        "scale_width": cfg["scale_width"],
+        "shadow": cfg["shadow"],
+        "speed_px_s": cfg.get("speed_px_s", 96.0),
+        "has_logo": False,
+        "kind": "text_fallback" if cfg["handle"] else "none",
+        "logo_data_uri": "",
+        "logo_width": 0,
+        "logo_height": 0,
+    }
+    logo_path_str = str(cfg.get("logo_path") or "").strip()
+    if logo_path_str and Path(logo_path_str).is_file():
+        tmp_png: Optional[Path] = None
+        try:
+            from PIL import Image
+
+            tmp_png = prepare_trimmed_watermark_png(
+                logo_path_str,
+                target_width=int(cfg["scale_width"]),
+                opacity=float(cfg["opacity"]) if include_opacity_in_png else 1.0,
+                shadow=bool(cfg["shadow"]),
+            )
+            with Image.open(tmp_png) as im_out:
+                pw, ph = im_out.size
+            b64 = base64.b64encode(tmp_png.read_bytes()).decode("ascii")
+            payload["has_logo"] = True
+            payload["kind"] = "png"
+            payload["logo_data_uri"] = f"data:image/png;base64,{b64}"
+            payload["logo_width"] = int(pw)
+            payload["logo_height"] = int(ph)
+        except Exception as ex:
+            print(f"⚠️ [Watermark] unable to prepare logo for mode {cfg['mode']}: {ex}", flush=True)
+        finally:
+            if tmp_png is not None and tmp_png.exists():
+                tmp_png.unlink(missing_ok=True)
+    return payload
+
+
+def resolve_watermark_safe_coords(
+    style: str,
+    aspect: str,
+    *,
+    is_text: bool = False,
+) -> Tuple[str, str]:
+    """Return FFmpeg safe-zone `(x, y)` expressions for 9:16 and 16:9 watermarks."""
+    st = str(style or "top_left").strip().lower()
+    is_landscape = str(aspect or "").strip() == "16:9"
+    w_var = "tw" if is_text else "w"
+    h_var = "th" if is_text else "h"
+    W_var = "w" if is_text else "W"
+    H_var = "h" if is_text else "H"
+
+    if is_landscape:
+        if st == "top_left":
+            return ("44", "36")
+        if st == "bottom_left":
+            return ("44", f"{H_var}-{h_var}-36")
+        if st == "bottom_right":
+            return (f"{W_var}-{w_var}-44", f"{H_var}-{h_var}-36")
+        # Default 16:9 safe zone: top_right -> x=W-w-44, y=36
+        return (f"{W_var}-{w_var}-44", "36")
+
+    # 9:16 vertical safe zones: y=130 avoids top status/Live bar; top_left avoids right Like/Comment column
+    if st == "top_right":
+        return (f"{W_var}-{w_var}-42", "130")
+    if st == "bottom_left":
+        return ("42", f"{H_var}-{h_var}-240")
+    if st == "bottom_right":
+        return (f"{W_var}-{w_var}-42", f"{H_var}-{h_var}-240")
+    return ("42", "130")
+
+
+def apply_mode_watermark(
+    input_mp4: Union[str, Path],
+    output_mp4: Union[str, Path],
+    mode_id: Any,
+    *,
+    watermarks_dir: Optional[Union[str, Path]] = None,
+    skip_if_engine_native: bool = True,
+    force: bool = False,
+    aspect_override: str = "",
+    video_width: Optional[int] = None,
+    video_height: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Apply channel PNG logo watermark (or `@handle` text fallback) onto an MP4 using central `assets/watermarks/`."""
+    v_in = Path(input_mp4)
+    v_out = Path(output_mp4)
+    mc = _normalize_watermark_mode_id(mode_id)
+
+    def _noop(reason: str) -> Dict[str, Any]:
+        if v_in.is_file() and v_in.resolve() != v_out.resolve():
+            v_out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(v_in, v_out)
+        return {
+            "applied": False,
+            "kind": "none",
+            "skipped_reason": reason,
+            "mode": mc,
+            "output_path": str(v_out),
+        }
+
+    if skip_if_engine_native and not force and mc in ENGINE_NATIVE_WATERMARK_MODES:
+        return _noop("engine_native_watermark")
+
+    if not v_in.is_file():
+        return _noop("missing_input_video")
+
+    cfg = load_watermark_config(mc, watermarks_dir=watermarks_dir)
+    if cfg["style"] == "dvd_bounce" and not force:
+        return _noop("engine_native_watermark")
+
+    eff_aspect = str(aspect_override or "").strip()
+    if not eff_aspect:
+        if video_width and video_height:
+            eff_aspect = "16:9" if int(video_width) > int(video_height) else "9:16"
+        else:
+            eff_aspect = str(cfg.get("aspect") or "9:16").strip()
+
+    logo_path_str = str(cfg.get("logo_path") or "").strip()
+    handle = str(cfg.get("handle") or "").strip()
+
+    if not logo_path_str and not handle:
+        return _noop("no_logo_or_handle")
+
+    v_out.parent.mkdir(parents=True, exist_ok=True)
+    in_place = v_in.resolve() == v_out.resolve()
+    tmp_dir_ctx = tempfile.TemporaryDirectory(prefix="mode_wm_")
+    try:
+        tmp_dir = Path(tmp_dir_ctx.name)
+        render_target = (tmp_dir / f"{v_out.stem}_wm_out.mp4") if in_place else v_out
+
+        if logo_path_str and Path(logo_path_str).is_file():
+            trimmed_png = prepare_trimmed_watermark_png(
+                logo_path_str,
+                target_width=int(cfg["scale_width"]),
+                opacity=float(cfg["opacity"]),
+                shadow=bool(cfg["shadow"]),
+                out_path=tmp_dir / f"wm_{mc}.png",
+            )
+            x_expr, y_expr = resolve_watermark_safe_coords(cfg["style"], eff_aspect, is_text=False)
+            fc = f"[0:v][1:v]overlay={x_expr}:{y_expr}:format=auto[v]"
+            cmd = [
+                "ffmpeg", "-y", "-v", "error",
+                "-i", str(v_in),
+                "-i", str(trimmed_png),
+                "-filter_complex", fc,
+                "-map", "[v]",
+                "-map", "0:a?",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "copy",
+                "-movflags", "+faststart",
+                str(render_target),
+            ]
+            subprocess.run(cmd, check=True)
+            if in_place:
+                shutil.move(str(render_target), str(v_out))
+            return {
+                "applied": True,
+                "kind": "png",
+                "mode": mc,
+                "style": cfg["style"],
+                "aspect": eff_aspect,
+                "x": x_expr,
+                "y": y_expr,
+                "opacity": cfg["opacity"],
+                "scale_width": cfg["scale_width"],
+                "shadow": cfg["shadow"],
+                "logo_path": logo_path_str,
+                "output_path": str(v_out),
+            }
+
+        # Fallback: translucent white @handle text with soft dark shadow at exact safe zone
+        x_expr, y_expr = resolve_watermark_safe_coords(cfg["style"], eff_aspect, is_text=True)
+        font_path = _find_watermark_font()
+        font_size = 24 if eff_aspect == "16:9" else 28
+        op = float(cfg["opacity"])
+        sh_op = round(min(0.55, op * 1.65), 2)
+        dt_parts = [
+            f"text='{_escape_drawtext_value(handle)}'",
+            f"fontsize={font_size}",
+            f"fontcolor=white@{op:.2f}",
+            f"x={x_expr}",
+            f"y={y_expr}",
+        ]
+        if cfg["shadow"]:
+            dt_parts.extend([f"shadowcolor=black@{sh_op:.2f}", "shadowx=2", "shadowy=2"])
+        if font_path:
+            dt_parts.insert(0, f"fontfile='{_escape_drawtext_value(font_path)}'")
+        vf = "drawtext=" + ":".join(dt_parts)
+        cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-i", str(v_in),
+            "-vf", vf,
+            "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            str(render_target),
+        ]
+        subprocess.run(cmd, check=True)
+        if in_place:
+            shutil.move(str(render_target), str(v_out))
+        return {
+            "applied": True,
+            "kind": "text_fallback",
+            "mode": mc,
+            "handle": handle,
+            "style": cfg["style"],
+            "aspect": eff_aspect,
+            "x": x_expr,
+            "y": y_expr,
+            "opacity": op,
+            "shadow": cfg["shadow"],
+            "output_path": str(v_out),
+        }
+    finally:
+        tmp_dir_ctx.cleanup()
+
 

@@ -327,6 +327,9 @@ function inferDriveSubfolderFromFilename_(filename, storyMode) {
     'HOOK_TRIPITAKA': '10_Dharma_Studio_รันมือ',
     'SURREAL_DHARMA_ART': '10_Dharma_Studio_รันมือ',
     'TON_FREESTYLE_TALK': '10_Dharma_Studio_รันมือ',
+    'THAI_MV_2D': '11_MVเพลงไทย_2D',
+    'THAI_MV_SHORTS': '11_MVเพลงไทย_2D',
+    'MV11': '11_MVเพลงไทย_2D',
     'AUTO_COMPILATION': '92_รวมคลิปรายสัปดาห์'
   };
 
@@ -358,6 +361,8 @@ function inferDriveSubfolderFromFilename_(filename, storyMode) {
     nameUp.indexOf('COOKING') === 0
   ) {
     baseFolder = '08_เกมฟิสิกส์_ASMR';
+  } else if (nameUp.indexOf('MV11') === 0 || nameUp.indexOf('THAI_MV') === 0) {
+    baseFolder = '11_MVเพลงไทย_2D';
   } else if (nameUp.indexOf('COMPILATION') === 0) {
     baseFolder = '92_รวมคลิปรายสัปดาห์';
   } else if (

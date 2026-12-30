@@ -76,6 +76,13 @@ def main() -> None:
                 raise
             print(f"⚠️ [ProdSuite] ข้ามชั่วคราว (ไม่ทำให้ส่งคลิปเดิมพัง): {str(_pd_ex)[:140]}", flush=True)
             prod_bundle = {}
+    if not prod_bundle.get("enabled"):
+        try:
+            from shared_media_core import apply_mode_watermark
+
+            apply_mode_watermark(mp4_cand, mp4_cand, mode_code or "10")
+        except Exception as _wm_ex:
+            print(f"⚠️ [Watermark] ข้ามชั่วคราว: {str(_wm_ex)[:120]}", flush=True)
 
     ap = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(mp4_cand)],
