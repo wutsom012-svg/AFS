@@ -70,23 +70,13 @@ on:
         options:
           - '📺 กลุ่มซีรีส์ยาว YouTube'
           - '📖 กลุ่มพระไตรปิฎก'
-      seconds_per_image:
-        description: '9. วินาทีต่อ 1 ภาพ (ค่าเริ่มต้น 10 วิ) (แนะนำปล่อยเดิม)'
-        type: string
-        required: false
-        default: '10'
-      max_images_cap:
-        description: '10. จำนวนภาพสูงสุดต่อคลิป (ค่าเริ่มต้น 100 ภาพ) (แนะนำปล่อยเดิม)'
-        type: string
-        required: false
-        default: '100'
       external_audio_url:
-        description: '11. ลิงก์ไฟล์เสียง WAV ภายนอก (เว้นว่าง = ใช้ตามข้อ 3)'
+        description: '9. ลิงก์ไฟล์เสียง WAV ภายนอก (เว้นว่าง = ใช้ตามข้อ 3)'
         type: string
         required: false
         default: ''
       use_paid_image:
-        description: 'ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        description: '10. ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
         required: false
         type: boolean
         default: false
@@ -270,8 +260,8 @@ jobs:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           ELEVENLABS_VOICE_AJARN: ${{ secrets.ELEVENLABS_VOICE_AJARN }}
           ELEVENLABS_VOICE_PHIPAN: ${{ secrets.ELEVENLABS_VOICE_PHIPAN }}
-          SECONDS_PER_IMAGE: ${{ inputs.seconds_per_image || '10' }}
-          MAX_IMAGES_CAP: ${{ inputs.max_images_cap || '100' }}
+          SECONDS_PER_IMAGE: '10'
+          MAX_IMAGES_CAP: '100'
           EXTERNAL_AUDIO_URL: ${{ inputs.external_audio_url || '' }}
         run: python scripts/tripitaka_audiobook_engine.py --branding-dir assets/branding
 
@@ -345,6 +335,5 @@ jobs:
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git add episodes/tripitaka_book_cursor.json
             git commit -m "chore(audiobook): update book cursor [skip ci]"
-            git pull --rebase --autostash origin main || true
-            git push
+            bash scripts/safe_git_push.sh main
           fi

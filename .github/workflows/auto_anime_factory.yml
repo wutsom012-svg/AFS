@@ -13,31 +13,19 @@ name: '09 🎬 อนิเมะเรื่องยาว & ตำนาน�
         - '🚀 คิดบท + เรนเดอร์จบในตัว (แนะนำ)'
         - '🎬 เรนเดอร์เฉพาะตอนที่มีบทในชีต'
         - '📝 คิดบทลงชีตอย่างเดียว'
-      use_paid_nano_banana:
-        description: '11. ล็อกหน้า Nano Banana (เสียเงิน ~4-15฿/ตอน - แนะนำปิดไว้ก่อน)'
+      story_preset:
+        description: '2. สไตล์เนื้อเรื่อง (แนะนำปล่อยเดิม)'
         required: false
-        default: false
-        type: boolean
-      enable_transition_sfx:
-        description: '10. ใส่เสียงเปลี่ยนฉาก SFX (แนะนำปล่อยเดิม = ไม่ต้องติ๊ก)'
+        type: choice
+        default: '📖 ซีรีส์หลักตามปกติ (แนะนำ)'
+        options:
+        - '📖 ซีรีส์หลักตามปกติ (แนะนำ)'
+        - '🔮 ตำนานลึกลับ/ปริศนาต้นฉบับ'
+      ep_number:
+        description: '3. รหัสตอน เช่น EP01 (เว้นว่าง = รันตอนถัดไปออโต้)'
         required: false
-        default: false
-        type: boolean
-      use_single_shot_tts:
-        description: '7. เสียงพากย์เดียวทั้งตอน (แนะนำปล่อยเดิม = ติ๊กไว้)'
-        required: false
-        default: true
-        type: boolean
-      enable_v92_motion_fx:
-        description: '8. เอฟเฟกต์จังหวะ + ซับคาราโอเกะ (แนะนำปล่อยเดิม = ไม่ต้องติ๊ก)'
-        required: false
-        default: false
-        type: boolean
-      comic_action_fx:
-        description: '9. เอฟเฟกต์คอมิกตึกสั่น/สายฟ้า (แนะนำปล่อยเดิม = ไม่ต้องติ๊ก)'
-        required: false
-        default: false
-        type: boolean
+        type: string
+        default: ''
       aspect_ratio:
         description: '4. สัดส่วนภาพ (แนะนำปล่อยเดิม)'
         required: true
@@ -54,31 +42,28 @@ name: '09 🎬 อนิเมะเรื่องยาว & ตำนาน�
         options:
         - '👨 เสียงชาย (แนะนำ)'
         - '👩 เสียงหญิง'
-      ep_number:
-        description: '3. รหัสตอน เช่น EP01 (เว้นว่าง = รันตอนถัดไปออโต้)'
-        required: false
-        type: string
-        default: ''
       show_subtitles:
         description: '6. แสดงซับไตเติ้ลบนวิดีโอ (แนะนำปล่อยเดิม = ติ๊กไว้)'
         type: boolean
         required: false
         default: true
-      story_preset:
-        description: '2. สไตล์เนื้อเรื่อง (แนะนำปล่อยเดิม)'
+      use_single_shot_tts:
+        description: '7. เสียงพากย์เดียวทั้งตอน (แนะนำปล่อยเดิม = ติ๊กไว้)'
         required: false
-        type: choice
-        default: '📖 ซีรีส์หลักตามปกติ (แนะนำ)'
-        options:
-        - '📖 ซีรีส์หลักตามปกติ (แนะนำ)'
-        - '🔮 ตำนานลึกลับ/ปริศนาต้นฉบับ'
-      style_blueprint:
-        description: '12. JSON ปรับตำแหน่งซับเอง (เว้นว่าง = ออโต้)'
-        type: string
+        default: true
+        type: boolean
+      enable_v92_motion_fx:
+        description: '8. เอฟเฟกต์จังหวะ + ซับคาราโอเกะ (แนะนำปล่อยเดิม = ไม่ต้องติ๊ก)'
         required: false
-        default: ''
+        default: false
+        type: boolean
+      comic_action_fx:
+        description: '9. เอฟเฟกต์คอมิกตึกสั่น/สายฟ้า (แนะนำปล่อยเดิม = ไม่ต้องติ๊ก)'
+        required: false
+        default: false
+        type: boolean
       use_paid_image:
-        description: 'ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        description: '10. ใช้คีย์จ่ายเงินเจนภาพ/ปก/Nano Banana (ปิดไว้ = ใช้ตัวฟรี)'
         required: false
         type: boolean
         default: false
@@ -169,9 +154,8 @@ jobs:
         git config user.email "bot@localhost"
         git add factory_defaults.json
         if ! git diff --cached --quiet; then
-          git commit -m "chore: update anime defaults from GitHub Actions UI"
-          git pull --rebase --autostash origin main || true
-          git push
+          git commit -m "chore: update anime defaults from GitHub Actions UI [skip ci]"
+          bash scripts/safe_git_push.sh main
         fi
     - name: Resolve Anime Action Mode (V12.1 Unified)
       id: mode_cfg
@@ -201,8 +185,8 @@ jobs:
         GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
         GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
-        USE_PAID_NANO_BANANA: ${{ github.event.inputs.use_paid_nano_banana || 'false' }}
-        ENABLE_TRANSITION_SFX: ${{ github.event.inputs.enable_transition_sfx || 'false' }}
+        USE_PAID_NANO_BANANA: ${{ inputs.use_paid_image || 'false' }}
+        ENABLE_TRANSITION_SFX: 'false'
         ENABLE_SINGLE_SHOT_TTS: ${{ github.event.inputs.use_single_shot_tts == 'false' && 'false' || 'true' }}
         DISABLE_SINGLE_SHOT_TTS: ${{ github.event.inputs.use_single_shot_tts == 'false' && 'true' || 'false' }}
         ENABLE_V92_MOTION_FX: ${{ github.event.inputs.enable_v92_motion_fx || 'false' }}
@@ -269,9 +253,12 @@ jobs:
         key: asf-anime-py-pw-${{ runner.os }}-${{ hashFiles('requirements_upstream.txt') }}
     - name: Install FFmpeg, Thai Fonts & Python Audio Tools
       run: |
-        sudo apt-get update
-        sudo apt-get install -y ffmpeg fonts-thai-tlwg fonts-tlwg-loma
-        pip install requests pythainlp edge-tts gTTS numpy pillow
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fonts-tlwg-loma fonts-dejavu-core fontconfig >/dev/null
+        mkdir -p _fonts
+        curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
+        fc-cache -f >/dev/null 2>&1 || true
+        pip install -q requests pythainlp edge-tts gTTS numpy pillow
     - name: Generate Cloudflare FLUX Images, Female Voice & Build Bundle
       env:
         GAS_URL: ${{ secrets.GAS_URL }}
@@ -287,9 +274,9 @@ jobs:
         USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
         GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
         PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
-        USE_PAID_NANO_BANANA: ${{ github.event.inputs.use_paid_nano_banana || 'false' }}
-        IMAGE_ENGINE: ${{ github.event.inputs.use_paid_nano_banana == 'true' && 'HYBRID_NANO_BANANA' || 'FREE_FLUX_ONLY' }}
-        ENABLE_TRANSITION_SFX: ${{ github.event.inputs.enable_transition_sfx || 'false' }}
+        USE_PAID_NANO_BANANA: ${{ inputs.use_paid_image || 'false' }}
+        IMAGE_ENGINE: ${{ inputs.use_paid_image == true && 'HYBRID_NANO_BANANA' || 'FREE_FLUX_ONLY' }}
+        ENABLE_TRANSITION_SFX: 'false'
         ENABLE_SINGLE_SHOT_TTS: ${{ github.event.inputs.use_single_shot_tts == 'false' && 'false' || 'true' }}
         DISABLE_SINGLE_SHOT_TTS: ${{ github.event.inputs.use_single_shot_tts == 'false' && 'true' || 'false' }}
         ENABLE_V92_MOTION_FX: ${{ github.event.inputs.enable_v92_motion_fx || 'false' }}
@@ -300,7 +287,7 @@ jobs:
         ASPECT_RATIO: ${{ needs.plan-and-script.outputs.aspect_ratio }}
         VOICE_GENDER: ${{ needs.plan-and-script.outputs.voice_gender }}
         SHOW_SUBTITLES: ${{ inputs.show_subtitles == false && 'false' || 'true' }}
-        STYLE_BLUEPRINT: ${{ (github.event.inputs.style_blueprint || '') }}
+        STYLE_BLUEPRINT: ''
       run: python scripts/render_from_sheet.py
     - name: Render Final MP4 via HyperFrames CLI
       run: |

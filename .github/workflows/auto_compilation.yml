@@ -120,7 +120,6 @@ jobs:
         git config user.email "bot@localhost"
         git add episodes/compilation_history.json
         if ! git diff --cached --quiet; then
-          git commit -m "chore: update compilation history"
-          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
-          git push
+          git commit -m "chore: update compilation history [skip ci]"
+          bash scripts/safe_git_push.sh "${GITHUB_REF_NAME:-main}"
         fi

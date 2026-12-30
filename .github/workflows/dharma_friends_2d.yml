@@ -18,6 +18,11 @@ on:
         options:
           - '🎬 ผลิตคลิปเต็ม (แนะนำ)'
           - '📝 เขียนบทอย่างเดียว (รอตรวจ)'
+      use_paid_image:
+        description: '3. ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -32,6 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
+      MODE_CODE: '06'
       STORY_MODE: NEN_DHARMA_WALK
       CHANNEL_PROFILE: DHARMA_CAST_B
       DRIVE_SUBFOLDER: 06_ธรรมะ2D_เณรน้อย_พี่ธรรม
@@ -39,6 +45,8 @@ jobs:
       CUSTOM_PROMPT: ${{ inputs.topic_prompt || '' }}
       ASPECT_RATIO: '9:16'
       FPS: "24"
+      ENABLE_PRODUCTION_SUITE: 'true'
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
@@ -78,12 +86,13 @@ jobs:
       - name: Install FFmpeg, Fonts & Python Deps
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-tlwg-garuda fonts-tlwg-loma
+          sudo apt-get install -y -qq ffmpeg fonts-tlwg-garuda fonts-tlwg-loma fonts-dejavu-core fontconfig >/dev/null
           pip install -q pyyaml requests pillow numpy edge-tts gTTS google-genai pythainlp
           mkdir -p _fonts
           curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
           curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Medium.ttf" -o _fonts/Kanit-Medium.ttf || true
           curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Regular.ttf" -o _fonts/Kanit-Regular.ttf || true
+          fc-cache -f >/dev/null 2>&1 || true
 
       - name: Install Playwright Chromium
         if: env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'
@@ -104,7 +113,18 @@ jobs:
 
       - name: Deliver MP4 to Google Drive & Telegram
         if: success() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW' && hashFiles('_hf_project/meta.json') != ''
+        env:
+          STRICT_QC_GATE: 'true'
         run: python scripts/deliver_dharma_clip.py
+
+      - name: Upload Segment Cache Artifact (14d)
+        if: always() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'
+        uses: actions/upload-artifact@v4
+        with:
+          name: segment-cache-06-${{ env.SAFE_EP || github.run_number }}
+          path: _segment_cache/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload MP4 & Preview Artifact
         if: always()

@@ -29,7 +29,7 @@ try:
 except Exception:
     BKK_TZ = timezone(timedelta(hours=7))
 
-USER_AGENT = "AnimeStudioFactory/1.0 (https://github.com/wutsom012-svg/Anime-Studio-Factory)"
+USER_AGENT = "AnimeStudioFactory/1.0 (https://github.com/wutsom012-svg/AFS)"
 PIXABAY_PHOTO_URL = "https://pixabay.com/api/"
 PIXABAY_VIDEO_URL = "https://pixabay.com/api/videos/"
 FREESOUND_SEARCH_URL = "https://freesound.org/apiv2/search/"

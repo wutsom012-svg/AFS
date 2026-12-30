@@ -44,7 +44,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 TZ_BKK = timezone(timedelta(hours=7))
 
 DEFAULT_MODEL_ID = "openbmb/VoxCPM2"
-DEFAULT_GITHUB_REPO = "wutsom012-svg/Anime-Studio-Factory"
+DEFAULT_GITHUB_REPO = "wutsom012-svg/AFS"
 DEFAULT_WORKFLOW_FILE = "audiobook_factory.yml"
 DEFAULT_GITHUB_REF = "main"
 TARGET_SAMPLE_RATE = 44100
@@ -620,6 +620,7 @@ def trigger_audiobook_workflow(
             "Missing GH_TOKEN. Set `GH_TOKEN` in environment or Colab Secrets (userdata) before using --trigger-action."
         )
 
+    _ = (seconds_per_image, max_images_cap)  # Kept in signature for CLI compatibility; workflow uses safe defaults (10s / 100 cap).
     inputs: Dict[str, str] = {"external_audio_url": ext_url}
     optional_inputs = {
         "book_file": book_file,
@@ -627,8 +628,6 @@ def trigger_audiobook_workflow(
         "clip_length": clip_length,
         "voice_mode": voice_mode,
         "tg_target": tg_target,
-        "seconds_per_image": seconds_per_image,
-        "max_images_cap": max_images_cap,
     }
     for key, val in optional_inputs.items():
         if str(val or "").strip():

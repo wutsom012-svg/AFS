@@ -11,7 +11,7 @@ import requests
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OPENVERSE_API = "https://api.openverse.org/v1/audio/"
 HEADERS = {
-    "User-Agent": "AnimeStudioFactory/9.2 (https://github.com/wutsom012-svg/Anime-Studio-Factory)",
+    "User-Agent": "AnimeStudioFactory/9.2 (https://github.com/wutsom012-svg/AFS)",
     "Accept": "application/json",
 }
 BANNED_KW = (

@@ -279,7 +279,14 @@ jobs:
       run: python scripts/resolve_defaults.py
     - name: Commit Updated Physics Defaults
       if: env.SHOULD_SAVE_DEFAULTS == 'true'
-      run: "git config user.name \"github-actions[bot]\"\ngit config user.email \"bot@localhost\"\ngit add factory_defaults.json\nif ! git diff --cached --quiet; then\n  git commit -m \"chore: update physics defaults from GitHub Actions UI\"\n  git pull --rebase --autostash origin main || true\n  git push\nfi\n"
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "bot@localhost"
+        git add factory_defaults.json
+        if ! git diff --cached --quiet; then
+          git commit -m "chore: update physics defaults from GitHub Actions UI [skip ci]"
+          bash scripts/safe_git_push.sh main
+        fi
     - name: Generate & Render Physics Simulation via Canvas2D Arcade Engine
       if: env.SKIP_RUN != 'true'
       env:

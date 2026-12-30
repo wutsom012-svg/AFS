@@ -2,7 +2,7 @@
 """Zero-Key fail-open public API research helpers (Wikipedia REST, The Met v1.1, Jikan v4).
 
 Guarantees:
-- Sends User-Agent: AnimeStudioFactory/1.0 (https://github.com/wutsom012-svg/Anime-Studio-Factory)
+- Sends User-Agent: AnimeStudioFactory/1.0 (https://github.com/wutsom012-svg/AFS)
 - 5-second HTTP timeout per request
 - 24-hour disk cache at /tmp/asf_public_api_cache.json with stale fallback
 - All dates and log timestamps use Asia/Bangkok (UTC+7)
@@ -30,7 +30,7 @@ try:
 except Exception:
     BKK_TZ = timezone(timedelta(hours=7))
 
-USER_AGENT = "AnimeStudioFactory/1.0 (https://github.com/wutsom012-svg/Anime-Studio-Factory)"
+USER_AGENT = "AnimeStudioFactory/1.0 (https://github.com/wutsom012-svg/AFS)"
 DEFAULT_HEADERS = {
     "User-Agent": USER_AGENT,
     "Accept": "application/json",

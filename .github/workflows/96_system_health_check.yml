@@ -48,14 +48,18 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+          CF_ACCOUNTS: ${{ secrets.CF_ACCOUNTS }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           IN_SEND_TG: ${{ inputs.send_telegram }}
         run: |
-          EXTRA_ARGS=""
+          EXTRA_ARGS="--probe-gas"
           if [ "${IN_SEND_TG}" = "false" ]; then
-            EXTRA_ARGS="--no-telegram"
+            EXTRA_ARGS="${EXTRA_ARGS} --no-telegram"
           fi
           python scripts/system_health_check.py ${EXTRA_ARGS}

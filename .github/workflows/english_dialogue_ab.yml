@@ -55,6 +55,11 @@ on:
         type: string
         required: false
         default: '50'
+      use_paid_image:
+        description: '8. ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -69,6 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      MODE_CODE: '04'
       SOURCE_MODE: DUAL_EN_AB
       VOICE_MODE: DUAL_EN_AB
       ASPECT_RATIO: 16:9
@@ -82,6 +88,7 @@ jobs:
       SECONDS_PER_IMAGE: ${{ inputs.seconds_per_image || '15' }}
       MAX_IMAGES_CAP: ${{ inputs.max_images_cap || '50' }}
       FPS: "24"
+      USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
@@ -139,9 +146,10 @@ jobs:
       - name: Install FFmpeg, Fonts & Python Deps
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fontconfig >/dev/null
-          mkdir -p ~/.local/share/fonts
+          sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fonts-tlwg-loma fonts-dejavu-core fontconfig >/dev/null
+          mkdir -p ~/.local/share/fonts _fonts
           curl -sL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o ~/.local/share/fonts/Kanit-Bold.ttf || true
+          cp -f ~/.local/share/fonts/Kanit-Bold.ttf _fonts/Kanit-Bold.ttf 2>/dev/null || true
           fc-cache -f >/dev/null 2>&1 || true
           pip install -q pyyaml requests pillow numpy edge-tts gTTS google-genai pythainlp pypdf
 
@@ -152,6 +160,15 @@ jobs:
 
       - name: Render Long-Form MP4
         run: python scripts/tripitaka_audiobook_engine.py
+
+      - name: Upload Segment Cache Artifact (14d)
+        if: always() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'
+        uses: actions/upload-artifact@v4
+        with:
+          name: segment-cache-04-${{ env.SAFE_EP || github.run_number }}
+          path: _segment_cache/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Deliver MP4 to Google Drive & Telegram
         if: success() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW' && env.SKIP_HF_RENDER == 'true'
@@ -165,6 +182,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
           PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
+          ENABLE_PRODUCTION_SUITE: 'true'
+          STRICT_QC_GATE: 'true'
 
       - name: Backup MP4 Artifact (7d)
         if: always()
@@ -186,6 +205,5 @@ jobs:
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git add episodes/english_dialogue_cursor.json
             git commit -m "chore(english): advance topic cursor [skip ci]"
-            git pull --rebase --autostash origin main
-            git push origin main
+            bash scripts/safe_git_push.sh main
           fi

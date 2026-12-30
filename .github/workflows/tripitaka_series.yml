@@ -78,18 +78,8 @@ on:
         options:
           - '📺 กลุ่มซีรีส์ยาว YouTube'
           - '📖 กลุ่มพระไตรปิฎก'
-      seconds_per_image:
-        description: '10. วินาทีต่อ 1 ภาพ (ค่าเริ่มต้น 15 วิ) (แนะนำปล่อยเดิม)'
-        type: string
-        required: false
-        default: '15'
-      max_images_cap:
-        description: '11. จำนวนภาพสูงสุดต่อคลิป (ค่าเริ่มต้น 50 ภาพ) (แนะนำปล่อยเดิม)'
-        type: string
-        required: false
-        default: '50'
       use_paid_image:
-        description: 'ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        description: '10. ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
         required: false
         type: boolean
         default: false
@@ -231,8 +221,8 @@ jobs:
         env:
           SOURCE_MODE: SUTTACENTRAL_VERBATIM
           ASPECT_RATIO: 16:9
-          SECONDS_PER_IMAGE: ${{ inputs.seconds_per_image || '15' }}
-          MAX_IMAGES_CAP: ${{ inputs.max_images_cap || '50' }}
+          SECONDS_PER_IMAGE: '15'
+          MAX_IMAGES_CAP: '50'
 
       - name: Render Final MP4 via HyperFrames Runner (HTML5 + GSAP)
         if: (env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW') && env.SKIP_HF_RENDER != 'true'
@@ -269,8 +259,7 @@ jobs:
             git add episodes/tipitaka_84000_cursor.json episodes/tripitaka_library/
             [ -f episodes/tripitaka_book_cursor.json ] && git add episodes/tripitaka_book_cursor.json || true
             git commit -m "chore(tripitaka): advance SuttaCentral cursor & cache sutta [skip ci]"
-            git pull --rebase --autostash origin main || true
-            git push origin main || true
+            bash scripts/safe_git_push.sh main
           fi
       - name: Backup Long MP4 Artifact (7d)
         if: always()
