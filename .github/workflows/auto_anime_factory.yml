@@ -270,7 +270,7 @@ jobs:
     - name: Install FFmpeg, Thai Fonts & Python Audio Tools
       run: |
         sudo apt-get update
-        sudo apt-get install -y ffmpeg fonts-thai-tlwg
+        sudo apt-get install -y ffmpeg fonts-thai-tlwg fonts-tlwg-loma
         pip install requests pythainlp edge-tts gTTS numpy pillow
     - name: Generate Cloudflare FLUX Images, Female Voice & Build Bundle
       env:
@@ -311,7 +311,7 @@ jobs:
         CINEMA_FX_BGM: 'BGM_ONLY'
         ENABLE_TRANSITION_SFX: 'false'
       run: python scripts/mix_bgm_sfx.py
-    - name: Post-Production Suite (Branding, -14 LUFS, QC, Thumb, SEO, Short)
+    - name: Post-Production Suite (Branding, -14.5 LUFS, QC, SEO)
       env:
         MODE_CODE: '09'
         EP_NUMBER: ${{ needs.plan-and-script.outputs.ep_number || '' }}
@@ -322,6 +322,7 @@ jobs:
         GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
         PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
         ENABLE_PRODUCTION_SUITE: 'true'
+        STRICT_QC_GATE: 'true'
       run: python scripts/production_delivery.py
     - name: Upload Segment Cache Artifact (14d)
       if: always()

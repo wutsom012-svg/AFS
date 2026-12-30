@@ -344,6 +344,324 @@ def check_audio_peak(
     return parsed, []
 
 
+def check_audio_loudness_lufs(
+    video_path: Union[str, Path],
+    *,
+    min_lufs: float = -16.0,
+    max_lufs: float = -14.0,
+    max_true_peak_db: float = -1.0,
+    require_lufs: bool = False,
+    timeout: int = 120,
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Verify integrated loudness (-16..-14 LUFS) and true peak (<= -1.0 dBTP) via FFmpeg loudnorm JSON."""
+    vp = Path(video_path)
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostats",
+        "-i",
+        str(vp),
+        "-af",
+        "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
+        "-f",
+        "null",
+        "-",
+    ]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except Exception as ex:
+        msg = f"ตรวจ LUFS loudnorm ไม่สำเร็จ: {type(ex).__name__}: {str(ex)[:120]}"
+        return {"lufs": None, "true_peak_dbtp": None, "skipped": not require_lufs}, ([msg] if require_lufs else [])
+
+    if r.returncode != 0:
+        msg = f"FFmpeg loudnorm ล้มเหลว (exit {r.returncode})"
+        return {"lufs": None, "true_peak_dbtp": None, "skipped": not require_lufs}, ([msg] if require_lufs else [])
+
+    stderr_txt = str(r.stderr or "")
+    matches = re.findall(r'\{[^{}]*"input_i"[^{}]*\}', stderr_txt, flags=re.DOTALL)
+    if not matches:
+        return (
+            {"lufs": None, "true_peak_dbtp": None, "skipped": not require_lufs},
+            (["ไม่พบผลวัด LUFS JSON จาก FFmpeg loudnorm"] if require_lufs else []),
+        )
+    try:
+        info = json.loads(matches[-1])
+        lufs = _parse_db_value(str(info.get("input_i", "")))
+        tp_dbtp = _parse_db_value(str(info.get("input_tp", "")))
+    except Exception:
+        return (
+            {"lufs": None, "true_peak_dbtp": None, "skipped": not require_lufs},
+            (["ไม่สามารถแปลงค่า LUFS JSON จาก FFmpeg loudnorm ได้"] if require_lufs else []),
+        )
+
+    issues: List[str] = []
+    if not math.isfinite(lufs):
+        issues.append(f"ค่า LUFS ผิดปกติ (เสียงเงียบ/เกินขอบเขต): {lufs}")
+    elif lufs < float(min_lufs) or lufs > float(max_lufs):
+        issues.append(f"ความดังเสียง LUFS หลุดเกณฑ์: {lufs:.2f} LUFS (ต้องอยู่ระหว่าง {min_lufs:.1f} ถึง {max_lufs:.1f})")
+
+    if math.isfinite(tp_dbtp) and tp_dbtp > float(max_true_peak_db):
+        issues.append(f"True Peak เกินเกณฑ์: {tp_dbtp:.2f} dBTP > {max_true_peak_db:.1f} dBTP")
+
+    return {
+        "lufs": round(lufs, 2) if math.isfinite(lufs) else None,
+        "true_peak_dbtp": round(tp_dbtp, 2) if math.isfinite(tp_dbtp) else None,
+        "skipped": False,
+    }, issues
+
+
+def parse_srt_cues(srt_text: str) -> List[Tuple[int, float, float, str]]:
+    """Parse SRT text into `(index, start_sec, end_sec, body)` tuples."""
+    cleaned = str(srt_text or "").lstrip("\ufeff").strip()
+    if not cleaned:
+        return []
+    cues: List[Tuple[int, float, float, str]] = []
+    for block in re.split(r"\r?\n\s*\r?\n", cleaned):
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if len(lines) < 3 or not re.match(r"^\d+$", lines[0]):
+            continue
+        m_ts = _SRT_TS_LINE_RE.match(lines[1])
+        if not m_ts:
+            continue
+        start_s = _ts_groups_to_sec(m_ts.group(1), m_ts.group(2), m_ts.group(3), m_ts.group(4))
+        end_s = _ts_groups_to_sec(m_ts.group(5), m_ts.group(6), m_ts.group(7), m_ts.group(8))
+        body = "\n".join(lines[2:]).strip()
+        if end_s > start_s and body:
+            cues.append((int(lines[0]), start_s, end_s, body))
+    return cues
+
+
+def check_srt_audio_sync(
+    srt_path: Optional[Union[str, Path]],
+    *,
+    video_duration: Optional[float],
+    intro_duration: float = 0.0,
+    outro_duration: float = 0.0,
+    max_drift_sec: float = 0.200,
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Check SRT cue overlaps and drift against main video duration (minus intro/outro)."""
+    if not srt_path or not str(srt_path).strip() or not video_duration or video_duration <= 0:
+        return {}, []
+    sp = Path(srt_path)
+    if not sp.is_file():
+        return {}, []
+    try:
+        cues = parse_srt_cues(sp.read_text(encoding="utf-8"))
+    except Exception:
+        return {}, []
+    if not cues:
+        return {}, []
+
+    issues: List[str] = []
+    overlaps = 0
+    prev_end = -1.0
+    for cue_idx, st_s, en_s, _ in cues:
+        if prev_end >= 0.0 and st_s < prev_end - 0.05:
+            overlaps += 1
+            if overlaps <= 3:
+                issues.append(f"SRT cue #{cue_idx} ทับซ้อนเวลากับ cue ก่อนหน้า ({st_s:.3f}s < {prev_end:.3f}s)")
+        prev_end = max(prev_end, en_s)
+
+    first_start = cues[0][1]
+    last_end = cues[-1][2]
+    eff_intro = max(0.0, float(intro_duration or 0.0))
+    eff_outro = max(0.0, float(outro_duration or 0.0))
+    content_end = max(0.0, float(video_duration) - eff_outro)
+    drift_ms = round((last_end - content_end) * 1000.0, 1)
+
+    if eff_intro > 0.0 and first_start < max(0.0, eff_intro - 0.25):
+        issues.append(
+            f"ซับไตเติลเริ่มเร็วกว่าการ์ดอินโทร ({first_start:.3f}s < {eff_intro:.3f}s)"
+        )
+    if last_end > content_end + float(max_drift_sec):
+        issues.append(
+            f"ซับไตเติลเกินความยาวเนื้อหาหลัก +{drift_ms:.0f}ms (last_end={last_end:.3f}s > content_end={content_end:.3f}s)"
+        )
+    elif content_end - last_end > 1.5 and (content_end > 5.0):
+        issues.append(
+            f"ซับไตเติลจบก่อนเนื้อหาหลัก {abs(drift_ms):.0f}ms (last_end={last_end:.3f}s, content_end={content_end:.3f}s)"
+        )
+
+    return {
+        "first_cue_start_sec": round(first_start, 3),
+        "last_cue_end_sec": round(last_end, 3),
+        "content_end_sec": round(content_end, 3),
+        "drift_ms": drift_ms,
+        "overlap_count": overlaps,
+    }, issues
+
+
+def _parse_ratio(raw: str) -> Optional[float]:
+    s = str(raw or "").strip()
+    if not s or s.upper() == "N/A":
+        return None
+    if ":" in s or "/" in s:
+        sep = ":" if ":" in s else "/"
+        p1, _, p2 = s.partition(sep)
+        try:
+            a, b = float(p1), float(p2)
+            if a > 0 and b > 0:
+                return a / b
+        except ValueError:
+            return None
+        return None
+    try:
+        v = float(s)
+        return v if v > 0 else None
+    except ValueError:
+        return None
+
+
+def check_video_geometry(
+    video_path: Union[str, Path],
+    *,
+    expected_aspect_ratio: str = "",
+    expected_width: Optional[int] = None,
+    expected_height: Optional[int] = None,
+    timeout: int = 30,
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Verify width/height, SAR ~1:1, and orientation match expected delivery profile."""
+    vp = Path(video_path)
+    try:
+        r = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height,sample_aspect_ratio,display_aspect_ratio",
+                "-of",
+                "json",
+                str(vp),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if r.returncode != 0 or not (r.stdout or "").strip():
+            return {"skipped": True}, []
+        payload = json.loads(r.stdout)
+        streams = payload.get("streams") or []
+        if not streams:
+            return {"skipped": True}, []
+        st = streams[0]
+    except Exception:
+        return {"skipped": True}, []
+
+    w = int(st.get("width") or 0)
+    h = int(st.get("height") or 0)
+    sar_raw = str(st.get("sample_aspect_ratio") or "")
+    dar_raw = str(st.get("display_aspect_ratio") or "")
+    issues: List[str] = []
+    if w <= 0 or h <= 0:
+        issues.append(f"ขนาดเฟรมวิดีโอไม่ถูกต้อง: {w}x{h}")
+    sar_val = _parse_ratio(sar_raw)
+    if sar_val is not None and abs(sar_val - 1.0) > 0.05:
+        issues.append(f"สัดส่วนพิกเซล (SAR) เบี้ยวผิดรูป: {sar_raw} (ต้องใกล้ 1:1)")
+
+    ar = str(expected_aspect_ratio or "").strip()
+    if ar == "9:16":
+        ew = int(expected_width or 1080)
+        eh = int(expected_height or 1920)
+        if w != ew or h != eh:
+            issues.append(f"ขนาดคลิป Short-form ไม่ตรงโปรไฟล์: ได้ {w}x{h} (ต้องเป็น {ew}x{eh})")
+    elif ar == "16:9" and w > 0 and h > 0:
+        if w <= h or abs((w / float(h)) - (16.0 / 9.0)) > 0.05:
+            issues.append(f"สัดส่วนคลิป Long-form ไม่ใช่ 16:9: ได้ {w}x{h}")
+
+    return {
+        "width": w,
+        "height": h,
+        "sar": sar_raw,
+        "dar": dar_raw,
+        "skipped": False,
+    }, issues
+
+
+def check_caption_and_meta(
+    caption_path: Optional[Union[str, Path]],
+    meta_json_path: Optional[Union[str, Path]] = None,
+    *,
+    mode: str = "",
+    delivery_group: str = "",
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Validate `_caption.txt` and `_meta.json` match the mode's delivery group with no JSON leak/fallback."""
+    grp = str(delivery_group or "").strip().lower()
+    mc = str(mode or "").strip().zfill(2) if str(mode or "").strip().isdigit() else str(mode or "").strip()
+    if not grp:
+        if mc in {"01", "02", "03", "92", "04"}:
+            grp = "longform"
+        elif mc in {"05", "07", "08", "09"}:
+            grp = "shortform"
+
+    issues: List[str] = []
+    used_fallback = False
+    has_json_leak = False
+
+    if meta_json_path and str(meta_json_path).strip():
+        mp = Path(meta_json_path)
+        if mp.is_file():
+            try:
+                mobj = json.loads(mp.read_text(encoding="utf-8"))
+                if isinstance(mobj, dict):
+                    used_fallback = bool(mobj.get("used_fallback")) or (str(mobj.get("source") or "").strip().lower() == "fallback")
+                    if used_fallback:
+                        issues.append("SEO meta เป็น fallback (ต้อง fallback=False)")
+            except Exception as ex:
+                issues.append(f"อ่าน _meta.json ไม่สำเร็จ: {type(ex).__name__}")
+
+    if not caption_path or not str(caption_path).strip():
+        return {"group": grp, "used_fallback": used_fallback, "has_json_leak": False}, ["ไม่พบไฟล์ _caption.txt สำหรับตรวจสอบ"]
+
+    cp = Path(caption_path)
+    if not cp.is_file():
+        return {"group": grp, "used_fallback": used_fallback, "has_json_leak": False}, [f"ไม่พบไฟล์ _caption.txt: {cp}"]
+
+    try:
+        cap_txt = cp.read_text(encoding="utf-8").strip()
+    except Exception as ex:
+        return {"group": grp, "used_fallback": used_fallback, "has_json_leak": False}, [f"อ่าน _caption.txt ไม่สำเร็จ: {type(ex).__name__}"]
+
+    if not cap_txt:
+        issues.append("ไฟล์ _caption.txt ว่างเปล่า")
+        return {"group": grp, "used_fallback": used_fallback, "has_json_leak": False}, issues
+
+    leak_re = re.compile(r'("youtube_shorts"\s*:|"facebook_reels"\s*:|"pinned_comment"\s*:|^\s*\{\s*"youtube")', flags=re.IGNORECASE | re.MULTILINE)
+    if leak_re.search(cap_txt) or re.search(r"^\s*```json", cap_txt, flags=re.IGNORECASE | re.MULTILINE):
+        has_json_leak = True
+        issues.append("พบ JSON รั่วในไฟล์ _caption.txt")
+
+    if grp == "longform":
+        if "=== YOUTUBE ===" not in cap_txt:
+            issues.append("แคปชั่น Long-form ขาดหัวข้อ === YOUTUBE ===")
+        if "=== FACEBOOK ===" not in cap_txt:
+            issues.append("แคปชั่น Long-form ขาดหัวข้อ === FACEBOOK ===")
+        for forbidden in ("=== TIKTOK ===", "=== YOUTUBE SHORTS ===", "=== FACEBOOK REELS ==="):
+            if forbidden in cap_txt:
+                issues.append(f"แคปชั่น Long-form ไม่ควรมี {forbidden}")
+        if re.search(r"(?i)#shorts\b", cap_txt):
+            issues.append("แคปชั่น Long-form ไม่ควรมี #Shorts")
+    elif grp == "shortform":
+        for req in ("=== YOUTUBE SHORTS ===", "=== TIKTOK ===", "=== FACEBOOK REELS ==="):
+            if req not in cap_txt:
+                issues.append(f"แคปชั่น Short-form ขาดหัวข้อ {req}")
+        if "=== YOUTUBE ===" in cap_txt:
+            issues.append("แคปชั่น Short-form ไม่ควรมี === YOUTUBE === (ต้องเป็น YOUTUBE SHORTS)")
+        if not re.search(r"(?i)#shorts\b", cap_txt):
+            issues.append("แคปชั่น Short-form ขาดแท็ก #Shorts")
+        if re.search(r"(?i)timestamps\s*:", cap_txt):
+            issues.append("แคปชั่น Short-form ห้ามมี Timestamps ยาว")
+
+    return {
+        "group": grp,
+        "used_fallback": used_fallback,
+        "has_json_leak": has_json_leak,
+        "caption_chars": len(cap_txt),
+    }, issues
+
+
 def _probe_duration_sec(video_path: Path, timeout: int = 15) -> float:
     try:
         r = subprocess.run(
@@ -388,7 +706,9 @@ def _capture_video_frames_b64(
     tmp_dir: Path,
     label: str,
     *,
-    sample_count: int = 2,
+    sample_count: int = 4,
+    intro_duration: float = 0.0,
+    outro_duration: float = 0.0,
     timeout: int = 30,
 ) -> List[Tuple[str, str]]:
     if not video_path.is_file():
@@ -400,8 +720,19 @@ def _capture_video_frames_b64(
         return []
 
     dur = _probe_duration_sec(video_path, timeout=min(15, timeout))
-    if dur > 1.0 and sample_count >= 2:
-        timestamps = [round(dur * 0.30, 2), round(dur * 0.70, 2)]
+    has_cards = (float(intro_duration or 0.0) > 0.0) or (float(outro_duration or 0.0) > 0.0)
+    if has_cards and dur > (intro_duration + outro_duration + 2.0):
+        start_b = max(0.2, float(intro_duration or 0.0) + 0.3)
+        end_b = max(start_b + 0.5, dur - float(outro_duration or 0.0) - 0.3)
+        span = max(0.1, end_b - start_b)
+    else:
+        start_b = 0.0
+        span = dur
+
+    if dur > 1.0 and sample_count >= 4:
+        timestamps = [round(max(0.2, start_b + span * frac), 2) for frac in (0.18, 0.40, 0.62, 0.84)]
+    elif dur > 1.0 and sample_count >= 2:
+        timestamps = [round(max(0.2, start_b + span * frac), 2) for frac in (0.30, 0.70)]
     elif dur > 0.2:
         timestamps = [round(dur * 0.50, 2)]
     else:
@@ -506,6 +837,22 @@ def _coerce_bool(val: Any) -> bool:
     return str(val or "").strip().lower() in ("true", "1", "yes")
 
 
+def _mode_visual_guidance(mode: str, has_thumb: bool) -> str:
+    mc = str(mode or "").strip().zfill(2) if str(mode or "").strip().isdigit() else str(mode or "").strip()
+    parts = []
+    if mc == "02":
+        parts.append("- โหมด 02 พระไตรปิฎก: ต้องเป็นอินเดียโบราณเท่านั้น (เจดีย์ทรงสถูปสาญจีอนุญาต) ห้ามมีหลังคา/โคมแดงจีน ห้ามภาพหลุดสยองขวัญ ห้ามมีดวงจันทร์หรือดวงอาทิตย์ซ้อน 2 ดวง")
+    elif mc == "07":
+        parts.append("- โหมด 07 การ์ตูน 2D: ห้ามมีสติกเกอร์/ข้อความทับตา ใบหน้า หรือตัวละคร และห้ามมี danmaku/ตัวหนังสือถูกตัดขอบ")
+    elif mc == "08":
+        parts.append("- โหมด 08 เกมฟิสิกส์: วงแหวน/ลูกบอลต้องกลมสมมาตรไม่ยืดเบี้ยว ไม่หลุดขอบจอ และข้อความหัวเรื่องต้องสอดคล้องกับเกมที่เห็นในเฟรม")
+    elif mc == "09":
+        parts.append("- โหมด 09 อนิเมะ 9:16: สไตล์อนิเมะคมชัด ห้ามมีตัวอักษรประหลาด/ภาษาจีนเพี้ยนบนป้ายหรือธงฉากหลัง")
+    if has_thumb:
+        parts.append("- ปก youtube_thumb: ข้อความต้องสั้นกระชับ (1-4 คำ) ไม่รก และมุมขวาล่าง 20% ต้องโล่งไม่ทับข้อความ")
+    return "\n".join(parts)
+
+
 def run_visual_qc(
     video_path: Optional[Union[str, Path]] = None,
     short_path: Optional[Union[str, Path]] = None,
@@ -513,9 +860,14 @@ def run_visual_qc(
     *,
     keys: Optional[Sequence[str]] = None,
     model: str = VISUAL_QC_MODEL,
+    mode: str = "",
+    delivery_group: str = "",
+    intro_duration: float = 0.0,
+    outro_duration: float = 0.0,
+    sample_count: int = 4,
     timeout: int = 45,
 ) -> Dict[str, Any]:
-    """Inspect real rendered frames from .mp4, _SHORT.mp4, and _thumb.jpg via Gemini Vision (free keys only)."""
+    """Inspect real rendered frames from .mp4 (4 frames), optional _SHORT.mp4, and optional _thumb.jpg via free Gemini Vision."""
     _scripts_dir = Path(__file__).resolve().parent
     if str(_scripts_dir) not in sys.path:
         sys.path.insert(0, str(_scripts_dir))
@@ -531,9 +883,14 @@ def run_visual_qc(
             "skipped": True,
             "reason": "no_gemini_api_keys",
             "passed": True,
+            "score": None,
             "double_subtitles": False,
             "wall_of_text": False,
             "text_clipping_or_unreadable": False,
+            "thai_font_broken": False,
+            "geometry_distorted": False,
+            "style_violation": False,
+            "thumb_issue": False,
             "issues": [],
             "details": "",
             "model": "",
@@ -541,11 +898,20 @@ def run_visual_qc(
         }
 
     visual_items: List[Tuple[str, str]] = []
+    has_thumb = False
     with tempfile.TemporaryDirectory(prefix="visqc_") as td:
         td_p = Path(td)
         if video_path is not None and str(video_path).strip():
             visual_items.extend(
-                _capture_video_frames_b64(Path(video_path), 960, td_p, "main_video", sample_count=2)
+                _capture_video_frames_b64(
+                    Path(video_path),
+                    960,
+                    td_p,
+                    "main_video",
+                    sample_count=sample_count,
+                    intro_duration=intro_duration,
+                    outro_duration=outro_duration,
+                )
             )
         if short_path is not None and str(short_path).strip():
             visual_items.extend(
@@ -555,15 +921,21 @@ def run_visual_qc(
             tb64 = _thumbnail_to_b64(Path(thumb_path), max_dim=640)
             if tb64:
                 visual_items.append(("youtube_thumb", tb64))
+                has_thumb = True
 
     if not visual_items:
         return {
             "skipped": True,
             "reason": "no_visual_inputs",
             "passed": True,
+            "score": None,
             "double_subtitles": False,
             "wall_of_text": False,
             "text_clipping_or_unreadable": False,
+            "thai_font_broken": False,
+            "geometry_distorted": False,
+            "style_violation": False,
+            "thumb_issue": False,
             "issues": [],
             "details": "",
             "model": "",
@@ -571,18 +943,32 @@ def run_visual_qc(
         }
 
     labels = [lbl for lbl, _ in visual_items]
+    mode_notes = _mode_visual_guidance(mode, has_thumb)
+    mode_block = f"\nข้อกำหนดเฉพาะโหมด:\n{mode_notes}\n" if mode_notes else ""
     prompt = (
-        "คุณคือผู้ตรวจสอบคุณภาพภาพและซับไตเติล (Visual QC) ของวิดีโอ YouTube / Shorts\n"
+        "คุณคือผู้ตรวจสอบคุณภาพภาพและซับไตเติล (Visual QC) ของวิดีโอ YouTube / Shorts / TikTok\n"
+        f"โหมด: {mode or 'generic'} | กลุ่ม: {delivery_group or 'auto'}\n"
         f"ภาพที่แนบตามลำดับ: {', '.join(labels)}\n"
-        "ตรวจหาความผิดปกติ 3 ข้อต่อไปนี้อย่างเคร่งครัด:\n"
+        "ตรวจหาความผิดปกติต่อไปนี้อย่างเคร่งครัด:\n"
         "1. double_subtitles: มีซับไตเติลซ้อนกัน 2 ชั้น หรือมีตัวหนังสือซับเดิม+ซับใหม่ทับซ้อนกันหรือไม่\n"
         "2. wall_of_text: มีซับไตเติลคำบรรยายด้านล่างบนจอเกิน 2 บรรทัดพร้อมกัน (>2 บรรทัด) หรือข้อความยาวอัดแน่นเต็มจอจนรกหรือไม่ (ไม่นับการ์ดสรุปหัวข้อ/บูลเล็ตมีกรอบด้านบนจอที่มี 2-3 ข้อสั้นๆ หรือป้ายชื่อช่อง/ชื่อผู้พูด)\n"
-        "3. text_clipping_or_unreadable: มีข้อความบนวิดีโอ/Shorts/ปก ถูกตัดขอบ ล้นจอ จมพื้นหลัง อ่านไม่ออก หรือโดนมุมขวาล่าง timestamp ทับหรือไม่\n\n"
+        "3. text_clipping_or_unreadable: มีข้อความบนวิดีโอ/ปกถูกตัดขอบ ล้นจอ จมพื้นหลัง อ่านไม่ออก หรือโดนทับหรือไม่\n"
+        "4. thai_font_broken: สระ/วรรณยุกต์ไทยหาย ลอยเพี้ยน หรือเป็นสี่เหลี่ยม tofu หรือไม่\n"
+        "5. geometry_distorted: ภาพหรือรูปทรงเรขาคณิต (เช่น วงกลม/ลูกบอล/ตัวละคร) ยืดเบี้ยวหรือหลุดสัดส่วนหรือไม่\n"
+        "6. style_violation: หลุดสไตล์ของโหมด มีภาพพัง มีดวงจันทร์ซ้อน/หลังคาจีนในโหมดพุทธกาล มีตัวหนังสือจีนมั่ว หรือสติกเกอร์ทับหน้าตัวละครหรือไม่\n"
+        "7. thumb_issue: (เฉพาะถ้ามี youtube_thumb) ปกรก ตัวหนังสือเกิน 4 คำ หรือมุมขวาล่าง 20% ไม่โล่งหรือไม่\n"
+        "8. score: ให้คะแนนคุณภาพโดยรวม 1 ถึง 10 (ต้อง >= 8 จึงผ่าน)\n"
+        f"{mode_block}\n"
         "ตอบกลับเป็น JSON object เท่านั้น:\n"
         "{\n"
         '  "double_subtitles": false,\n'
         '  "wall_of_text": false,\n'
         '  "text_clipping_or_unreadable": false,\n'
+        '  "thai_font_broken": false,\n'
+        '  "geometry_distorted": false,\n'
+        '  "style_violation": false,\n'
+        '  "thumb_issue": false,\n'
+        '  "score": 9,\n'
         '  "summary": "คำอธิบายสั้นๆ ภาษาไทย"\n'
         "}"
     )
@@ -618,9 +1004,14 @@ def run_visual_qc(
             "skipped": True,
             "reason": f"api_error:{type(ex).__name__}",
             "passed": True,
+            "score": None,
             "double_subtitles": False,
             "wall_of_text": False,
             "text_clipping_or_unreadable": False,
+            "thai_font_broken": False,
+            "geometry_distorted": False,
+            "style_violation": False,
+            "thumb_issue": False,
             "issues": [],
             "details": "",
             "model": "",
@@ -632,9 +1023,14 @@ def run_visual_qc(
             "skipped": True,
             "reason": str(meta.get("error") or "api_failed"),
             "passed": True,
+            "score": None,
             "double_subtitles": False,
             "wall_of_text": False,
             "text_clipping_or_unreadable": False,
+            "thai_font_broken": False,
+            "geometry_distorted": False,
+            "style_violation": False,
+            "thumb_issue": False,
             "issues": [],
             "details": "",
             "model": "",
@@ -645,6 +1041,15 @@ def run_visual_qc(
     dbl = _coerce_bool(data.get("double_subtitles"))
     wall = _coerce_bool(data.get("wall_of_text"))
     clip = _coerce_bool(data.get("text_clipping_or_unreadable"))
+    thai_broken = _coerce_bool(data.get("thai_font_broken", False))
+    geom_bad = _coerce_bool(data.get("geometry_distorted", False))
+    style_bad = _coerce_bool(data.get("style_violation", False))
+    thumb_bad = _coerce_bool(data.get("thumb_issue", False)) if has_thumb else False
+    try:
+        raw_score = data.get("score")
+        score = float(raw_score) if raw_score is not None else 9.0
+    except (TypeError, ValueError):
+        score = 9.0
     details = _clean_thai_punctuation(data.get("summary") or "")
     vis_issues: List[str] = []
     if dbl:
@@ -653,14 +1058,29 @@ def run_visual_qc(
         vis_issues.append("ตรวจพบซับเกิน 2 บรรทัดเป็นกำแพงตัวหนังสือ (wall_of_text)")
     if clip:
         vis_issues.append("ตรวจพบข้อความถูกตัดขอบหรืออ่านไม่ออก (text_clipping_or_unreadable)")
+    if thai_broken:
+        vis_issues.append("ตรวจพบฟอนต์ไทย/สระวรรณยุกต์เพี้ยน (thai_font_broken)")
+    if geom_bad:
+        vis_issues.append("ตรวจพบสัดส่วน/รูปทรงเบี้ยวผิดรูป (geometry_distorted)")
+    if style_bad:
+        vis_issues.append(f"ตรวจพบภาพหลุดสไตล์หรือสิ่งผิดปกติ (style_violation): {details[:100]}")
+    if thumb_bad:
+        vis_issues.append("ตรวจพบปัญหาปก thumbnail (thumb_issue)")
+    if score < 8.0:
+        vis_issues.append(f"คะแนน Vision QC ต่ำกว่าเกณฑ์: {score:.1f}/10 (ต้อง >= 8.0)")
 
     return {
         "skipped": False,
         "reason": "",
         "passed": len(vis_issues) == 0,
+        "score": round(score, 1),
         "double_subtitles": dbl,
         "wall_of_text": wall,
         "text_clipping_or_unreadable": clip,
+        "thai_font_broken": thai_broken,
+        "geometry_distorted": geom_bad,
+        "style_violation": style_bad,
+        "thumb_issue": thumb_bad,
         "issues": vis_issues,
         "details": details,
         "model": str(meta.get("model") or model),
@@ -683,6 +1103,10 @@ def format_telegram_summary(
     max_sil = metrics.get("max_silence_sec")
     cue_cnt = metrics.get("srt_cue_count")
     max_vol = metrics.get("max_volume_db")
+    lufs = metrics.get("lufs")
+    tp_dbtp = metrics.get("true_peak_dbtp")
+    sync_drift = metrics.get("sync_drift_ms")
+    geom = metrics.get("geometry")
     vis_qc = metrics.get("visual_qc")
 
     dur_txt = f"{dur:.1f}s" if isinstance(dur, (int, float)) else "-"
@@ -692,17 +1116,20 @@ def format_telegram_summary(
         vol_txt = "-inf dB" if max_vol == float("-inf") else f"{max_vol:.2f} dB"
     else:
         vol_txt = "-"
+    lufs_txt = f"{lufs:.2f} LUFS / {tp_dbtp:.2f} dBTP" if (isinstance(lufs, (int, float)) and isinstance(tp_dbtp, (int, float))) else "-"
+    drift_txt = f"{sync_drift:+.0f}ms" if isinstance(sync_drift, (int, float)) else "-"
+    geom_txt = f"{geom.get('width')}x{geom.get('height')}" if (isinstance(geom, dict) and geom.get("width")) else "-"
 
     if result.passed:
         lines = [
             f"✅ QC PASS | {label}",
-            f"- ความยาววิดีโอ: {dur_txt}",
-            f"- ช่วงเงียบสูงสุด: {sil_txt} (เกณฑ์ <= {max_silence_sec:.1f}s)",
-            f"- ซับไตเติล SRT: {srt_txt}",
-            f"- Audio peak: {vol_txt} (เกณฑ์ <= {max_peak_db:.1f} dB)",
+            f"- ความยาววิดีโอ: {dur_txt} ({geom_txt})",
+            f"- เสียง: {lufs_txt} | Peak={vol_txt} | เงียบสูงสุด={sil_txt}",
+            f"- ซับไตเติล SRT: {srt_txt} | Sync drift={drift_txt}",
         ]
         if isinstance(vis_qc, dict) and not vis_qc.get("skipped"):
-            lines.append(f"- Vision QC: PASS ({vis_qc.get('model') or VISUAL_QC_MODEL})")
+            sc_txt = f"{vis_qc.get('score')}/10" if vis_qc.get("score") is not None else "OK"
+            lines.append(f"- Vision QC: PASS {sc_txt} ({vis_qc.get('model') or VISUAL_QC_MODEL})")
         lines.append("พร้อมส่งออกและอัปโหลด")
     else:
         lines = [
@@ -712,7 +1139,7 @@ def format_telegram_summary(
         for idx, issue in enumerate(result.issues, start=1):
             lines.append(f"{idx}. {_clean_thai_punctuation(issue)}")
         lines.append(
-            f"ข้อมูลตรวจวัด: ความยาว={dur_txt} | เงียบสูงสุด={sil_txt} | SRT={srt_txt} | Peak={vol_txt}"
+            f"ข้อมูลตรวจวัด: ยาว={dur_txt} ({geom_txt}) | LUFS={lufs_txt} | เงียบ={sil_txt} | SRT={srt_txt} | Drift={drift_txt} | Peak={vol_txt}"
         )
 
     return _clean_thai_punctuation("\n".join(lines))[:4000]
@@ -725,18 +1152,34 @@ def run_qc_gate(
     short_path: Optional[Union[str, Path]] = None,
     thumb_path: Optional[Union[str, Path]] = None,
     episode: str = "",
+    mode: str = "",
+    delivery_profile: Optional[Dict[str, Any]] = None,
+    caption_path: Optional[Union[str, Path]] = None,
+    meta_json_path: Optional[Union[str, Path]] = None,
+    intro_duration: float = 0.0,
+    outro_duration: float = 0.0,
+    expected_aspect_ratio: str = "",
+    expected_width: Optional[int] = None,
+    expected_height: Optional[int] = None,
     max_silence_sec: float = DEFAULT_MAX_SILENCE_SEC,
     silence_noise_db: float = DEFAULT_SILENCE_NOISE_DB,
     max_peak_db: float = DEFAULT_MAX_PEAK_DB,
+    min_lufs: float = -16.0,
+    max_lufs: float = -14.0,
+    max_true_peak_db: float = -1.0,
+    max_drift_ms: float = 200.0,
     require_srt: bool = True,
+    require_lufs: bool = False,
+    require_caption: bool = False,
     enable_visual_qc: bool = True,
     notify_on_fail: bool = True,
     timeout: int = 120,
 ) -> QCResult:
-    """Run all pre-delivery QC checks (duration, silence, SRT, peak, and Gemini Vision QC)."""
+    """Run all pre-delivery QC checks (duration, silence, loudness, SRT, sync, geometry, caption, and Vision QC)."""
     vp = Path(video_path)
     issues: List[str] = []
     metrics: Dict[str, Any] = {}
+    eff_group = str((delivery_profile or {}).get("group") or "").strip()
 
     # 1) Video duration > 0
     dur, dur_issues = check_video_duration(vp, timeout=min(timeout, 60))
@@ -788,13 +1231,67 @@ def run_qc_gate(
         metrics["max_volume_db"] = None
         metrics["mean_volume_db"] = None
 
-    # 5) Gemini Vision QC (free keys only; graceful skip when GEMINI_API_KEYS is unset)
+    # 5) Integrated loudness (-16..-14 LUFS) & True Peak (<= -1.0 dBTP)
+    if can_scan_video:
+        lufs_meta, lufs_issues = check_audio_loudness_lufs(
+            vp,
+            min_lufs=min_lufs,
+            max_lufs=max_lufs,
+            max_true_peak_db=max_true_peak_db,
+            require_lufs=require_lufs,
+            timeout=timeout,
+        )
+        metrics["lufs"] = lufs_meta.get("lufs")
+        metrics["true_peak_dbtp"] = lufs_meta.get("true_peak_dbtp")
+        issues.extend(lufs_issues)
+
+    # 6) SRT-to-audio sync drift (<= 200ms)
+    if srt_path and str(srt_path).strip() and dur and dur > 0:
+        sync_meta, sync_issues = check_srt_audio_sync(
+            srt_path,
+            video_duration=dur,
+            intro_duration=intro_duration,
+            outro_duration=outro_duration,
+            max_drift_sec=float(max_drift_ms) / 1000.0,
+        )
+        metrics["sync_drift_ms"] = sync_meta.get("drift_ms")
+        metrics["sync_overlap_count"] = sync_meta.get("overlap_count")
+        issues.extend(sync_issues)
+
+    # 7) Video geometry & SAR
+    if can_scan_video and (expected_aspect_ratio or expected_width or expected_height):
+        geom_meta, geom_issues = check_video_geometry(
+            vp,
+            expected_aspect_ratio=expected_aspect_ratio or str((delivery_profile or {}).get("aspect_ratio") or ""),
+            expected_width=expected_width or (delivery_profile or {}).get("expected_width"),
+            expected_height=expected_height or (delivery_profile or {}).get("expected_height"),
+        )
+        metrics["geometry"] = geom_meta
+        issues.extend(geom_issues)
+
+    # 8) Caption & SEO meta check (platform headers, fallback=False, no JSON leak)
+    if require_caption or (caption_path and str(caption_path).strip()) or (meta_json_path and str(meta_json_path).strip()):
+        cap_meta, cap_issues = check_caption_and_meta(
+            caption_path,
+            meta_json_path,
+            mode=mode,
+            delivery_group=eff_group,
+        )
+        metrics["caption_qc"] = cap_meta
+        issues.extend(cap_issues)
+
+    # 9) Gemini Vision QC (free keys only; graceful skip when GEMINI_API_KEYS is unset)
     vis_res: Dict[str, Any] = {"skipped": True, "reason": "disabled", "passed": True, "issues": []}
     if enable_visual_qc:
         vis_res = run_visual_qc(
             vp if can_scan_video else None,
             short_path=short_path,
             thumb_path=thumb_path,
+            mode=mode,
+            delivery_group=eff_group,
+            intro_duration=intro_duration,
+            outro_duration=outro_duration,
+            sample_count=4,
         )
     metrics["visual_qc"] = vis_res
     vis_failed = (not vis_res.get("skipped")) and (not vis_res.get("passed"))
@@ -813,7 +1310,7 @@ def run_qc_gate(
         max_silence_sec=max_silence_sec,
         max_peak_db=max_peak_db,
     )
-    if vis_failed and notify_on_fail:
+    if (not result.passed) and notify_on_fail:
         send_qc_telegram_alert(result)
     return result
 
@@ -848,17 +1345,24 @@ def send_qc_telegram_alert(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run automated pre-delivery QC gate checks on video, SRT, Short, and thumbnail files."
+        description="Run automated pre-delivery QC gate checks on video, SRT, caption, and thumbnail files."
     )
     parser.add_argument("--video", required=True, help="Video file path to validate.")
     parser.add_argument("--srt", default="", help="SRT subtitle file path to validate.")
     parser.add_argument("--short", default="", help="Optional 9:16 _SHORT.mp4 file for Vision QC.")
     parser.add_argument("--thumb", default="", help="Optional _thumb.jpg file for Vision QC.")
+    parser.add_argument("--caption", default="", help="Optional _caption.txt file to validate.")
+    parser.add_argument("--meta-json", default="", help="Optional _meta.json file to validate.")
+    parser.add_argument("--mode", default="", help="Optional mode code (01,02,03,05,07,08,09,92).")
+    parser.add_argument("--aspect-ratio", default="", help="Expected aspect ratio (16:9 or 9:16).")
+    parser.add_argument("--intro-duration", type=float, default=0.0, help="Intro card duration in seconds.")
+    parser.add_argument("--outro-duration", type=float, default=0.0, help="Outro card duration in seconds.")
     parser.add_argument("--episode", default="", help="Optional episode label for Telegram summary.")
     parser.add_argument("--max-silence", type=float, default=DEFAULT_MAX_SILENCE_SEC, help="Max allowed silence (seconds).")
     parser.add_argument("--silence-noise", type=float, default=DEFAULT_SILENCE_NOISE_DB, help="Silence threshold (dB).")
     parser.add_argument("--max-peak-db", type=float, default=DEFAULT_MAX_PEAK_DB, help="Max allowed audio peak (dB).")
     parser.add_argument("--allow-missing-srt", action="store_true", help="Skip SRT check when --srt is omitted.")
+    parser.add_argument("--no-visual-qc", action="store_true", help="Disable Gemini Vision QC.")
     parser.add_argument("--json", action="store_true", help="Print JSON output.")
     parser.add_argument("--notify-telegram", action="store_true", help="Send summary alert via Telegram env vars.")
     args = parser.parse_args(argv)
@@ -869,10 +1373,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         short_path=args.short or None,
         thumb_path=args.thumb or None,
         episode=args.episode,
+        mode=args.mode,
+        caption_path=args.caption or None,
+        meta_json_path=args.meta_json or None,
+        intro_duration=args.intro_duration,
+        outro_duration=args.outro_duration,
+        expected_aspect_ratio=args.aspect_ratio,
         max_silence_sec=args.max_silence,
         silence_noise_db=args.silence_noise,
         max_peak_db=args.max_peak_db,
         require_srt=not args.allow_missing_srt,
+        enable_visual_qc=not args.no_visual_qc,
     )
     if args.notify_telegram:
         send_qc_telegram_alert(result)

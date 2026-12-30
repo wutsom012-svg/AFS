@@ -39,7 +39,7 @@ VALID_SRT = """1
 """
 
 
-def _route_ffmpeg(duration: str = "45.0", silence_err: str = "", volume_err: str = "mean_volume: -14.2 dB\nmax_volume: -1.5 dB\n"):
+def _route_ffmpeg(duration: str = "8.2", silence_err: str = "", volume_err: str = "mean_volume: -14.2 dB\nmax_volume: -1.5 dB\n"):
     def _runner(cmd, **_kwargs):
         if cmd[0] == "ffprobe":
             return _mock_proc(0, stdout=duration)
@@ -62,13 +62,13 @@ class TestQCGate(unittest.TestCase):
             vid.write_bytes(b"video-bytes")
             srt.write_text(VALID_SRT, encoding="utf-8")
 
-            with mock.patch("qc_gate.subprocess.run", side_effect=_route_ffmpeg(duration="48.2\n")):
+            with mock.patch("qc_gate.subprocess.run", side_effect=_route_ffmpeg(duration="8.2\n")):
                 res = qg.run_qc_gate(vid, srt, episode="EP01")
 
             self.assertIsInstance(res, qg.QCResult)
             self.assertTrue(res.passed)
             self.assertEqual(res.issues, [])
-            self.assertEqual(res.metrics["duration_sec"], 48.2)
+            self.assertEqual(res.metrics["duration_sec"], 8.2)
             self.assertEqual(res.metrics["max_silence_sec"], 0.0)
             self.assertEqual(res.metrics["srt_cue_count"], 2)
             self.assertEqual(res.metrics["max_volume_db"], -1.5)
@@ -258,7 +258,7 @@ class TestQCGate(unittest.TestCase):
             srt.write_text(VALID_SRT, encoding="utf-8")
 
             buf = io.StringIO()
-            with mock.patch("qc_gate.subprocess.run", side_effect=_route_ffmpeg(duration="30.0\n")), redirect_stdout(buf):
+            with mock.patch("qc_gate.subprocess.run", side_effect=_route_ffmpeg(duration="8.2\n")), redirect_stdout(buf):
                 rc_ok = qg.main(["--video", str(vid), "--srt", str(srt), "--episode", "EP01", "--json"])
             self.assertEqual(rc_ok, 0)
             payload = json.loads(buf.getvalue())

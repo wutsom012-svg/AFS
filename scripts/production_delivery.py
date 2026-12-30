@@ -42,13 +42,131 @@ DEFAULT_DELIVERY_DIR = REPO_ROOT / "_delivery_out"
 BUNDLE_FILENAME = "_delivery_bundle.json"
 DEFAULT_ENABLED_MODES = frozenset({"01", "02", "03", "05", "07", "08", "09", "92"})
 HIGHLIGHT_LONGFORM_MODES = frozenset({"01", "02", "03", "09"})
-SHORTFORM_WATERMARK_MODES = frozenset({"05", "07", "08"})
+SHORTFORM_WATERMARK_MODES = frozenset({"05", "07", "08", "09"})
+LONGFORM_DELIVERY_MODES = frozenset({"01", "02", "03", "92"})
+SHORTFORM_DELIVERY_MODES = frozenset({"05", "07", "08", "09"})
+
+MODE_DELIVERY_PROFILES: Dict[str, Dict[str, Any]] = {
+    "01": {
+        "group": "longform",
+        "aspect_ratio": "16:9",
+        "expected_width": 1280,
+        "expected_height": 720,
+        "branding": "intro_outro",
+        "generate_short": False,
+        "generate_thumbnail": True,
+        "caption_platforms": ("youtube_long", "facebook"),
+    },
+    "02": {
+        "group": "longform",
+        "aspect_ratio": "16:9",
+        "expected_width": 1280,
+        "expected_height": 720,
+        "branding": "intro_outro",
+        "generate_short": False,
+        "generate_thumbnail": True,
+        "caption_platforms": ("youtube_long", "facebook"),
+    },
+    "03": {
+        "group": "longform",
+        "aspect_ratio": "16:9",
+        "expected_width": 1280,
+        "expected_height": 720,
+        "branding": "intro_outro",
+        "generate_short": False,
+        "generate_thumbnail": True,
+        "caption_platforms": ("youtube_long", "facebook"),
+    },
+    "92": {
+        "group": "longform",
+        "aspect_ratio": "16:9",
+        "expected_width": 1280,
+        "expected_height": 720,
+        "branding": "intro_outro",
+        "generate_short": False,
+        "generate_thumbnail": True,
+        "caption_platforms": ("youtube_long", "facebook"),
+    },
+    "05": {
+        "group": "shortform",
+        "aspect_ratio": "9:16",
+        "expected_width": 1080,
+        "expected_height": 1920,
+        "branding": "watermark",
+        "generate_short": False,
+        "generate_thumbnail": False,
+        "caption_platforms": ("youtube_shorts", "tiktok", "facebook_reels"),
+    },
+    "07": {
+        "group": "shortform",
+        "aspect_ratio": "9:16",
+        "expected_width": 1080,
+        "expected_height": 1920,
+        "branding": "watermark",
+        "generate_short": False,
+        "generate_thumbnail": False,
+        "caption_platforms": ("youtube_shorts", "tiktok", "facebook_reels"),
+    },
+    "08": {
+        "group": "shortform",
+        "aspect_ratio": "9:16",
+        "expected_width": 1080,
+        "expected_height": 1920,
+        "branding": "watermark",
+        "generate_short": False,
+        "generate_thumbnail": False,
+        "caption_platforms": ("youtube_shorts", "tiktok", "facebook_reels"),
+    },
+    "09": {
+        "group": "shortform",
+        "aspect_ratio": "9:16",
+        "expected_width": 1080,
+        "expected_height": 1920,
+        "branding": "watermark",
+        "generate_short": False,
+        "generate_thumbnail": False,
+        "caption_platforms": ("youtube_shorts", "tiktok", "facebook_reels"),
+    },
+}
+
 USE_PAID_IMAGE_ENV_VAR = "USE_PAID_IMAGE"
 PAID_IMAGE_ENV_VAR = "GEMINI_IMAGE_PAID_KEY"
 PAID_IMAGE_FALLBACK_ENV_VAR = "PAID_IMAGE_API_KEY"
 
 _FALSE_TOKENS = frozenset({"0", "false", "no", "off"})
 _TRUE_TOKENS = frozenset({"1", "true", "yes", "on"})
+
+
+class QCGateBlockedError(RuntimeError):
+    """Raised when STRICT_QC_GATE=true blocks delivery after QC failure."""
+
+
+def get_mode_delivery_profile(mode_code: str, aspect_ratio: str = "") -> Dict[str, Any]:
+    """Return a fresh copy of the delivery profile for ``mode_code``."""
+    mc = segment_cache.normalize_mode_code(mode_code)
+    if mc in MODE_DELIVERY_PROFILES:
+        return dict(MODE_DELIVERY_PROFILES[mc])
+    if str(aspect_ratio or "").strip() == "16:9" or mc == "04":
+        return {
+            "group": "longform",
+            "aspect_ratio": "16:9",
+            "expected_width": 1280,
+            "expected_height": 720,
+            "branding": "intro_outro",
+            "generate_short": False,
+            "generate_thumbnail": True,
+            "caption_platforms": ("youtube_long", "facebook"),
+        }
+    return {
+        "group": "shortform",
+        "aspect_ratio": "9:16",
+        "expected_width": 1080,
+        "expected_height": 1920,
+        "branding": "watermark",
+        "generate_short": False,
+        "generate_thumbnail": False,
+        "caption_platforms": ("youtube_shorts", "tiktok", "facebook_reels"),
+    }
 
 _SRT_LINE_RE = re.compile(
     r"^(\d{2,}):([0-5]\d):([0-5]\d)[,.](\d{3})\s*-->\s*"
@@ -428,18 +546,25 @@ def apply_branding_to_video(
             ],
             check=True,
         )
+        actual_intro_dur = float(
+            shared_media_core.probe_media_duration(intro_mp4, default=intro_dur, min_dur=0.1) or intro_dur
+        )
+        actual_outro_dur = float(
+            shared_media_core.probe_media_duration(outro_mp4, default=outro_dur, min_dur=0.1) or outro_dur
+        )
+
         if branded_tmp.is_file() and branded_tmp.stat().st_size > 0:
             shutil.move(str(branded_tmp), str(v_path))
             if srt_path is not None and Path(srt_path).is_file():
-                shift_srt_timestamps(srt_path, intro_dur)
+                shift_srt_timestamps(srt_path, actual_intro_dur)
             return {
                 "branding_type": "intro_outro",
                 "applied": True,
                 "cover_source": cover_source,
                 "cover_path": cached_cover_str,
                 "bgm_used": bgm_file is not None,
-                "intro_duration": intro_dur,
-                "outro_duration": outro_dur,
+                "intro_duration": round(actual_intro_dur, 3),
+                "outro_duration": round(actual_outro_dur, 3),
             }
         return {"branding_type": "intro_outro", "applied": False, "intro_duration": 0.0, "outro_duration": 0.0}
     finally:
@@ -506,6 +631,8 @@ def run_delivery_production_suite(
 
     out_dir = Path(output_dir) if output_dir is not None else DEFAULT_DELIVERY_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
+    profile = get_mode_delivery_profile(mc, aspect_ratio)
+    eff_aspect = str(aspect_ratio or profile["aspect_ratio"]).strip()
     eff_title = str(title or episode_id).strip()
     eff_srt = Path(srt_path) if (srt_path is not None and str(srt_path).strip()) else None
     orig_srt_text = ""
@@ -532,7 +659,7 @@ def run_delivery_production_suite(
     safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", str(episode_id or "episode")).strip("_") or "episode"
     cover_cache_p = out_dir / f"{safe_ep}_cover_bg.jpg"
     errors: List[str] = []
-    branding_info: Dict[str, Any] = {"branding_type": "skipped", "applied": False}
+    branding_info: Dict[str, Any] = {"branding_type": "skipped", "applied": False, "intro_duration": 0.0, "outro_duration": 0.0}
 
     # 1) Intro/Outro (16:9) or Watermark (9:16)
     if not skip_branding and _env_flag("ENABLE_BRANDING", True):
@@ -541,7 +668,7 @@ def run_delivery_production_suite(
                 "mode_code": mc,
                 "episode_id": episode_id,
                 "title": eff_title,
-                "aspect_ratio": aspect_ratio,
+                "aspect_ratio": eff_aspect,
                 "srt_path": eff_srt,
                 "covers_dir": covers_dir,
                 "bgm_path": bgm_path,
@@ -561,7 +688,7 @@ def run_delivery_production_suite(
             errors.append(msg)
             print(f"⚠️ [ProdSuite] {msg}", flush=True)
 
-    # 2) Audio Mastering (-14 LUFS; avoid double-mixing BGM when already_has_bgm=True and use 2-pass linear loudnorm)
+    # 2) Audio Mastering (-14.5 LUFS, TP=-1.5 dBTP; avoid double-mixing BGM when already_has_bgm=True)
     master_info: Dict[str, Any] = {}
     if _env_flag("ENABLE_AUDIO_MASTERING", True):
         try:
@@ -572,15 +699,19 @@ def run_delivery_production_suite(
                 bgm_category=_bgm_category_for_mode(mc),
                 auto_pick_bgm=(not already_has_bgm),
                 bgm_volume=audio_mastering.get_default_bgm_volume(mc),
+                target_lufs=-14.5,
+                true_peak_db=-1.5,
                 two_pass_linear=bool(already_has_bgm),
             )
             master_info = {
                 "target_lufs": master_res.get("target_lufs"),
+                "true_peak_db": master_res.get("true_peak_db"),
                 "bgm_used": master_res.get("bgm_used"),
                 "linear_loudnorm": master_res.get("linear_loudnorm"),
             }
             print(
-                f"🔊 [ProdSuite Master] -14 LUFS done (bgm_used={master_res.get('bgm_used')}, linear={master_res.get('linear_loudnorm')})",
+                f"🔊 [ProdSuite Master] {master_res.get('target_lufs')} LUFS / TP={master_res.get('true_peak_db')} done "
+                f"(bgm_used={master_res.get('bgm_used')}, linear={master_res.get('linear_loudnorm')})",
                 flush=True,
             )
         except Exception as ex:
@@ -616,52 +747,55 @@ def run_delivery_production_suite(
                 seo_headline_hint = thumb_hook
             elif yt_titles:
                 seo_headline_hint = str(yt_titles[0] or "").strip()
-        print(f"📝 [ProdSuite SEO] {cp.name} (fallback={seo_res.get('used_fallback')})", flush=True)
+        print(f"📝 [ProdSuite SEO] {cp.name} (group={profile['group']}, fallback={seo_res.get('used_fallback')})", flush=True)
     except Exception as ex:
         msg = f"seo_pack: {type(ex).__name__}: {str(ex)[:140]}"
         errors.append(msg)
         print(f"⚠️ [ProdSuite] {msg}", flush=True)
 
-    # 4) Auto Thumbnail (<episode>_thumb.jpg) — never pulls frames from subtitle-burned MP4; paid opt-in only
+    # 4) Auto Thumbnail (<episode>_thumb.jpg) — enabled by default for Long-form only; Short-form skips by default
     thumb_path = ""
-    try:
-        thumb_kwargs: Dict[str, Any] = {
-            "video_path": None if eff_burned_subs else (v_path if v_path.is_file() else None),
-            "raw_scene_images": clean_scene_imgs,
-            "has_burned_subtitles": eff_burned_subs,
-            "fallback_headline": seo_headline_hint,
-            "covers_dir": covers_dir,
-            "aspect_ratio": aspect_ratio,
-        }
-        cached_cov_raw = str(branding_info.get("cover_path") or "").strip()
-        if cached_cov_raw and Path(cached_cov_raw).is_file():
-            thumb_kwargs["pre_resolved_cover"] = (
-                Path(cached_cov_raw),
-                str(branding_info.get("cover_source") or "paid_api"),
+    if _env_flag("ENABLE_THUMBNAIL", bool(profile["generate_thumbnail"])):
+        try:
+            thumb_kwargs: Dict[str, Any] = {
+                "video_path": None if eff_burned_subs else (v_path if v_path.is_file() else None),
+                "raw_scene_images": clean_scene_imgs,
+                "has_burned_subtitles": eff_burned_subs,
+                "fallback_headline": seo_headline_hint,
+                "covers_dir": covers_dir,
+                "aspect_ratio": eff_aspect,
+            }
+            cached_cov_raw = str(branding_info.get("cover_path") or "").strip()
+            if cached_cov_raw and Path(cached_cov_raw).is_file():
+                thumb_kwargs["pre_resolved_cover"] = (
+                    Path(cached_cov_raw),
+                    str(branding_info.get("cover_source") or "paid_api"),
+                )
+            if paid_enabled and eff_paid_key:
+                thumb_kwargs["paid_api_key"] = eff_paid_key
+            th_res = auto_thumbnail_engine.create_episode_thumbnail(
+                mc or "02",
+                episode_id,
+                eff_title,
+                out_dir,
+                **thumb_kwargs,
             )
-        if paid_enabled and eff_paid_key:
-            thumb_kwargs["paid_api_key"] = eff_paid_key
-        th_res = auto_thumbnail_engine.create_episode_thumbnail(
-            mc or "02",
-            episode_id,
-            eff_title,
-            out_dir,
-            **thumb_kwargs,
-        )
-        tp = Path(th_res["thumb_path"])
-        if tp.is_file():
-            thumb_path = str(tp)
-            print(f"🖼️ [ProdSuite Thumb] {tp.name} (source={th_res.get('cover_source')})", flush=True)
-    except Exception as ex:
-        msg = f"thumbnail: {type(ex).__name__}: {str(ex)[:140]}"
-        errors.append(msg)
-        print(f"⚠️ [ProdSuite] {msg}", flush=True)
+            tp = Path(th_res["thumb_path"])
+            if tp.is_file():
+                thumb_path = str(tp)
+                print(f"🖼️ [ProdSuite Thumb] {tp.name} (source={th_res.get('cover_source')})", flush=True)
+        except Exception as ex:
+            msg = f"thumbnail: {type(ex).__name__}: {str(ex)[:140]}"
+            errors.append(msg)
+            print(f"⚠️ [ProdSuite] {msg}", flush=True)
+    else:
+        print(f"ℹ️ [ProdSuite Thumb] skipped by delivery profile (mode={mc}, group={profile['group']})", flush=True)
 
-    # 5) 9:16 Highlight Short (longform modes 01, 02, 03, 09) — prefers clean pre-subtitle MP4 with unshifted SRT
+    # 5) 9:16 Highlight Short — disabled by default in MODE_DELIVERY_PROFILES (opt-in via ENABLE_HIGHLIGHT_CUTTER=true)
     short_mp4_path = ""
     _, _, probed_dur = shared_media_core.ffprobe_video_meta(v_path, {"width": 1280, "height": 720, "total_duration": 0})
-    is_longform_clip = (str(aspect_ratio).strip() == "16:9") or (probed_dur >= 90.0)
-    if mc in HIGHLIGHT_LONGFORM_MODES and is_longform_clip and _env_flag("ENABLE_HIGHLIGHT_CUTTER", True):
+    is_longform_clip = (eff_aspect == "16:9") or (probed_dur >= 90.0)
+    if mc in HIGHLIGHT_LONGFORM_MODES and is_longform_clip and _env_flag("ENABLE_HIGHLIGHT_CUTTER", bool(profile["generate_short"])):
         try:
             with tempfile.TemporaryDirectory(prefix="hl_srt_") as hl_td:
                 if eff_clean_video is not None:
@@ -696,10 +830,11 @@ def run_delivery_production_suite(
             errors.append(msg)
             print(f"⚠️ [ProdSuite] {msg}", flush=True)
 
-    # 6) QC Gate (technical checks + Gemini Vision QC over main MP4, _SHORT.mp4, and _thumb.jpg)
+    # 6) QC Gate (technical checks + loudness + sync + geometry + caption + 4-frame Gemini Vision QC)
     qc_passed: Optional[bool] = None
     qc_summary = ""
     qc_issues: List[str] = []
+    qc_metrics: Dict[str, Any] = {}
     if _env_flag("ENABLE_QC_GATE", True):
         try:
             has_srt = bool(eff_srt is not None and eff_srt.is_file())
@@ -710,25 +845,33 @@ def run_delivery_production_suite(
                 thumb_path=thumb_path or None,
                 episode=episode_id,
                 require_srt=has_srt,
+                mode=mc,
+                delivery_profile=profile,
+                caption_path=caption_path or None,
+                meta_json_path=meta_json_path or None,
+                intro_duration=float(branding_info.get("intro_duration") or 0.0),
+                outro_duration=float(branding_info.get("outro_duration") or 0.0),
+                expected_aspect_ratio=profile["aspect_ratio"],
+                expected_width=int(profile["expected_width"]),
+                expected_height=int(profile["expected_height"]),
             )
             qc_passed = bool(qc_res.passed)
             qc_summary = str(qc_res.telegram_summary or "")
             qc_issues = list(qc_res.issues or [])
+            qc_metrics = dict(qc_res.metrics or {})
             print(qc_summary, flush=True)
         except Exception as ex:
             msg = f"qc_gate: {type(ex).__name__}: {str(ex)[:140]}"
             errors.append(msg)
             print(f"⚠️ [ProdSuite] {msg}", flush=True)
 
-    if qc_passed is False and _env_flag("STRICT_QC_GATE", False):
-        raise RuntimeError(f"STRICT_QC_GATE blocked delivery for {episode_id}: {'; '.join(qc_issues)[:200]}")
-
     bundle = {
         "enabled": True,
         "mode": mc,
+        "delivery_profile": profile,
         "episode_id": episode_id,
         "title": eff_title,
-        "aspect_ratio": aspect_ratio,
+        "aspect_ratio": eff_aspect,
         "video_path": str(v_path),
         "clean_video_path": str(eff_clean_video) if eff_clean_video is not None else "",
         "srt_path": str(eff_srt) if (eff_srt and eff_srt.is_file()) else "",
@@ -740,10 +883,13 @@ def run_delivery_production_suite(
         "mastering": master_info,
         "qc_passed": qc_passed,
         "qc_issues": qc_issues,
+        "qc_metrics": qc_metrics,
         "qc_summary": qc_summary,
         "errors": errors,
     }
     _write_bundle_json(out_dir, bundle)
+    if qc_passed is False and _env_flag("STRICT_QC_GATE", False):
+        raise QCGateBlockedError(f"STRICT_QC_GATE blocked delivery for {episode_id}: {'; '.join(qc_issues)[:240]}")
     return bundle
 
 
@@ -790,6 +936,14 @@ def deliver_companions_to_telegram(
     if not (bot_token and chat_id):
         return results
     label = title or episode_code
+    prof = bundle.get("delivery_profile")
+    if not isinstance(prof, dict):
+        prof = get_mode_delivery_profile(str(bundle.get("mode") or ""), str(bundle.get("aspect_ratio") or ""))
+    cap_header = (
+        "📝 แคปชั่น YouTube + Facebook"
+        if prof.get("group") == "longform"
+        else "📝 แคปชั่น Shorts + TikTok + Reels"
+    )
 
     thumb_raw = str(bundle.get("thumb_path") or "").strip()
     if thumb_raw and Path(thumb_raw).is_file():
@@ -805,7 +959,7 @@ def deliver_companions_to_telegram(
     if cap_raw and Path(cap_raw).is_file():
         results["caption_path"] = shared_media_core.send_telegram_document(
             Path(cap_raw),
-            f"📝 แคปชั่น 3 แพลตฟอร์ม | {label}",
+            f"{cap_header} | {label}",
             bot_token,
             chat_id,
             filename=Path(cap_raw).name,

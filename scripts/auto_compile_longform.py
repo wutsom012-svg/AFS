@@ -19,12 +19,29 @@ from pathlib import Path
 
 HISTORY_PATH = Path("episodes/compilation_history.json")
 PROFILE_KEYS = ("vcodec", "width", "height", "fps", "acodec", "sample_rate")
+CHANNEL_WORKFLOW_MAP = {
+    "01": "audiobook_factory.yml",
+    "02": "tripitaka_series.yml",
+    "03": "history_longform.yml",
+    "04": "english_dialogue_ab.yml",
+}
+_SKIP_ARTIFACT_TOKENS = ("segment-cache", "draft-assets", "delivery-bundle", "qc-report")
+_SKIP_MP4_SUFFIXES = ("_SHORT.mp4", "_tgcomp.mp4", "_intro.mp4", "_outro.mp4", "_wm.mp4", "_v292mix.mp4")
+
+
+def _normalize_fps(fps_val: float) -> float:
+    f = round(float(fps_val or 0.0), 2)
+    if 23.9 <= f <= 24.1:
+        return 24.0
+    if 29.9 <= f <= 30.1:
+        return 30.0
+    return f
 
 
 def _fps(rate: str) -> float:
     try:
         n, _, d = str(rate).partition("/")
-        return round(float(n) / float(d or 1), 2) if float(d or 1) else 0.0
+        return _normalize_fps(float(n) / float(d or 1)) if float(d or 1) else 0.0
     except (ValueError, ZeroDivisionError):
         return 0.0
 
@@ -61,7 +78,13 @@ def parse_probe_json(j: dict) -> dict | None:
 
 
 def _sig(profile: dict) -> tuple:
-    return tuple(profile.get(k) for k in PROFILE_KEYS)
+    vals = []
+    for k in PROFILE_KEYS:
+        v = profile.get(k)
+        if k == "fps" and isinstance(v, (int, float)):
+            v = _normalize_fps(v)
+        vals.append(v)
+    return tuple(vals)
 
 
 def filter_compatible_clips(clips: list[tuple[str, dict | None]]) -> tuple[list[tuple[str, dict]], list[str]]:
@@ -117,6 +140,114 @@ def _natural_key(p: Path):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", p.name)]
 
 
+def _channel_code_from_folder(channel_folder: str) -> str:
+    raw = str(channel_folder or "").strip()
+    m = re.match(r"^(0[1-4])\b", raw)
+    if m:
+        return m.group(1)
+    low = raw.lower()
+    if "พระไตรปิฎก" in raw or "tripitaka" in low or "suttacentral" in low:
+        return "02"
+    if "ประวัติศาสตร์" in raw or "history" in low:
+        return "03"
+    if "audiobook" in low or "หนังสือเสียง" in raw or "นิทาน" in raw:
+        return "01"
+    if "english" in low or "อังกฤษ" in raw:
+        return "04"
+    return ""
+
+
+def download_from_github_artifacts(channel_folder: str, dest: Path, limit: int) -> int:
+    """Fallback: download non-cache rendered MP4 artifacts from recent successful runs."""
+    import io
+    import zipfile
+    import requests
+
+    tok = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    if not tok or not repo:
+        print("ℹ️ ไม่มี GITHUB_TOKEN หรือ GITHUB_REPOSITORY -> ข้าม fallback ดาวน์โหลดจาก GitHub Artifacts", flush=True)
+        return 0
+    ch_code = _channel_code_from_folder(channel_folder)
+    wf_file = CHANNEL_WORKFLOW_MAP.get(ch_code, "")
+    if not wf_file:
+        print(f"ℹ️ ไม่พบ workflow mapping สำหรับช่อง {channel_folder!r} -> ข้าม artifact fallback", flush=True)
+        return 0
+
+    headers = {
+        "Authorization": f"Bearer {tok}",
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "AnimeStudioFactory/14.1",
+    }
+    dest.mkdir(parents=True, exist_ok=True)
+    downloaded = 0
+    try:
+        runs_url = f"https://api.github.com/repos/{repo}/actions/workflows/{wf_file}/runs?status=success&per_page=15"
+        resp = requests.get(runs_url, headers=headers, timeout=30)
+        if resp.status_code != 200:
+            print(f"⚠️ GitHub runs API HTTP {resp.status_code} สำหรับ {wf_file}", flush=True)
+            return 0
+        runs = (resp.json() or {}).get("workflow_runs") or []
+    except Exception as ex:
+        print(f"⚠️ GitHub runs API ล้มเหลว: {str(ex)[:120]}", flush=True)
+        return 0
+
+    for run in runs:
+        if downloaded >= limit:
+            break
+        run_id = str(run.get("id") or "").strip()
+        art_url = str(run.get("artifacts_url") or "").strip()
+        if not art_url:
+            continue
+        try:
+            ar = requests.get(art_url, headers=headers, timeout=30)
+            if ar.status_code != 200:
+                continue
+            artifacts = (ar.json() or {}).get("artifacts") or []
+        except Exception:
+            continue
+
+        for art in artifacts:
+            if downloaded >= limit:
+                break
+            if art.get("expired"):
+                continue
+            art_name = str(art.get("name") or "")
+            low_name = art_name.lower()
+            if any(tok_skip in low_name for tok_skip in _SKIP_ARTIFACT_TOKENS):
+                continue
+            dl_url = str(art.get("archive_download_url") or "").strip()
+            if not dl_url:
+                continue
+            try:
+                zr = requests.get(dl_url, headers=headers, allow_redirects=True, timeout=180)
+                if zr.status_code != 200 or not zr.content:
+                    continue
+                with zipfile.ZipFile(io.BytesIO(zr.content)) as zf:
+                    for member in zf.namelist():
+                        if downloaded >= limit:
+                            break
+                        base = Path(member).name
+                        if not base.lower().endswith(".mp4"):
+                            continue
+                        if base.endswith(_SKIP_MP4_SUFFIXES):
+                            continue
+                        out_name = f"{run_id}_{base}" if (run_id and not base.startswith(run_id)) else base
+                        out_p = dest / out_name
+                        if out_p.exists():
+                            continue
+                        data = zf.read(member)
+                        if len(data) < 20_000:
+                            continue
+                        out_p.write_bytes(data)
+                        downloaded += 1
+                        print(f"⬇️ [Artifact Fallback] ดาวน์โหลด {out_name} ({len(data) / 1048576:.2f} MB)", flush=True)
+            except Exception as ex:
+                print(f"⚠️ ดาวน์โหลด artifact {art_name} ไม่สำเร็จ: {str(ex)[:100]}", flush=True)
+                continue
+    return downloaded
+
+
 def download_from_drive(channel_folder: str, dest: Path, limit: int) -> None:
     """Optional: pull MP4s via the GAS web app (DHARMA_GAS_URL). Requires the GAS to
     implement actions `list_videos` {subfolder} and `get_video` {file_id}; otherwise no-op."""
@@ -161,6 +292,38 @@ def download_from_drive(channel_folder: str, dest: Path, limit: int) -> None:
             (dest / f["name"]).write_bytes(base64.b64decode(g["base64"]))
         except Exception as e:
             print(f"⚠️ ดาวน์โหลด {f.get('name')} ไม่สำเร็จ: {str(e)[:100]}", flush=True)
+
+
+def _concat_reencode_1280x720(clip_paths: list[Path], out_mp4: Path) -> None:
+    """Clean 1280x720@24fps yuv420p + aac 44100 stereo fallback concat when -c copy fails."""
+    inputs: list[str] = []
+    fc_parts: list[str] = []
+    concat_in: list[str] = []
+    for idx, cp in enumerate(clip_paths):
+        inputs.extend(["-i", str(cp)])
+        fc_parts.append(
+            f"[{idx}:v]scale=1280:720:force_original_aspect_ratio=decrease,"
+            "pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p"
+            f"[v{idx}];"
+        )
+        fc_parts.append(
+            f"[{idx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a{idx}];"
+        )
+        concat_in.append(f"[v{idx}][a{idx}]")
+    fc = "".join(fc_parts) + "".join(concat_in) + f"concat=n={len(clip_paths)}:v=1:a=1[vout][aout]"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            *inputs,
+            "-filter_complex", fc,
+            "-map", "[vout]", "-map", "[aout]",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+            "-movflags", "+faststart",
+            str(out_mp4),
+        ],
+        check=True,
+    )
 
 
 def _write_chapters_srt(kept: list[tuple[str, dict]], srt_path: Path) -> Path:
@@ -276,7 +439,7 @@ def run_compilation_post_production(
     chapters_path: Path,
     channel: str = "",
 ) -> dict:
-    """Run Mode 92 post-production (16:9 Intro/Outro + silence safeguard, -14 LUFS Zero-Drone, QC, Thumb, SEO)."""
+    """Run Mode 92 post-production (16:9 Intro/Outro + silence safeguard, -14.5 LUFS Zero-Drone, QC, Thumb, SEO)."""
     scripts_dir = str(Path(__file__).resolve().parent)
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
@@ -310,6 +473,8 @@ def run_compilation_post_production(
             already_has_bgm=True,
         )
     except Exception as ex:
+        if type(ex).__name__ == "QCGateBlockedError":
+            raise
         print(f"⚠️ [Mode 92 ProdSuite] ข้ามชั่วคราว (ไม่ให้รวมคลิปพัง): {str(ex)[:140]}", flush=True)
         return {"enabled": False, "error": str(ex)[:140]}
 
@@ -340,10 +505,13 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
 
     indir, outdir, hist_p = Path(a.input_dir), Path(a.out_dir), Path(a.history)
-    if a.drive:
-        download_from_drive(a.channel, indir, a.max_clips * 3)
     hist = load_history(hist_p)
     done = hist["compiled"]
+    if a.drive:
+        download_from_drive(a.channel, indir, a.max_clips * 3)
+        existing_cands = [p for p in indir.glob("*.mp4") if p.name not in done]
+        if len(existing_cands) < a.min_clips:
+            download_from_github_artifacts(a.channel, indir, a.max_clips * 3)
     cands = [p for p in sorted(indir.glob("*.mp4"), key=_natural_key) if p.name not in done]
     probed = [(p.name, probe_stream_profile(p)) for p in cands]
     kept, skipped = filter_compatible_clips(probed)
@@ -352,14 +520,26 @@ def main(argv=None) -> int:
         print(f"ℹ️ คลิปเข้ากันได้ {len(kept)} < min {a.min_clips} -> ยังไม่รวม (skipped={skipped})", flush=True)
         return 0
     outdir.mkdir(parents=True, exist_ok=True)
+    clip_paths = [indir / n for n, _ in kept]
     listf = outdir / "concat.txt"
-    listf.write_text("".join(f"file '{(indir / n).resolve().as_posix()}'\n" for n, _ in kept), encoding="utf-8")
+    listf.write_text("".join(f"file '{cp.resolve().as_posix()}'\n" for cp in clip_paths), encoding="utf-8")
     chapters_p = outdir / "chapters.txt"
     chapters_p.write_text(
         build_chapters_text([(title_of(Path(n)), p["duration"]) for n, p in kept]), encoding="utf-8")
     out_mp4 = outdir / "compilation.mp4"
-    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listf),
-                    "-c", "copy", "-movflags", "+faststart", str(out_mp4)], check=True)
+    raw_sigs = {tuple(p.get(k) for k in PROFILE_KEYS) for _, p in kept}
+    if len(raw_sigs) == 1:
+        cp_res = subprocess.run(
+            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listf),
+             "-c", "copy", "-movflags", "+faststart", str(out_mp4)],
+            capture_output=True, text=True,
+        )
+        if cp_res.returncode != 0 or not out_mp4.is_file() or out_mp4.stat().st_size <= 0:
+            print("⚠️ concat -c copy ไม่สำเร็จ -> สลับใช้ clean re-encode 1280x720@24fps", flush=True)
+            _concat_reencode_1280x720(clip_paths, out_mp4)
+    else:
+        print("ℹ️ พบ stream profile ต่างกันเล็กน้อย (เช่น fps) -> re-encode 1280x720@24fps", flush=True)
+        _concat_reencode_1280x720(clip_paths, out_mp4)
     title = a.title or f"{a.channel or 'Channel'} Compilation"
     (outdir / "title.txt").write_text(title, encoding="utf-8")
     code = re.sub(r"\W+", "_", title)[:60] or "compilation"
@@ -420,4 +600,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

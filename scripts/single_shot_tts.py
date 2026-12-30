@@ -13,7 +13,7 @@ import subprocess
 import sys
 import wave
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 import numpy as np
 import requests
 
@@ -284,6 +284,7 @@ def build_karaoke_map_for_scenes(
     scene_audio_paths: List[Path],
     category: str = "anime",
     enabled: bool = True,
+    scene_bounds: Optional[List[Tuple[float, float]]] = None,
 ) -> dict:
     scenes_out = []
     t_cursor = 0.0
@@ -292,12 +293,19 @@ def build_karaoke_map_for_scenes(
 
     for idx, (txt, ap) in enumerate(zip(scene_texts, scene_audio_paths), start=1):
         p = Path(str(ap))
-        dur = _probe_duration(p) if p.exists() else 0.0
-        if dur <= 0.1:
-            dur = max(1.8, len(str(txt or "")) / 13.0)
-
-        t0 = round(t_cursor, 3)
-        t1 = round(t_cursor + dur, 3)
+        if scene_bounds is not None and (idx - 1) < len(scene_bounds):
+            b0, b1 = scene_bounds[idx - 1]
+            t0 = round(max(0.0, float(b0)), 3)
+            t1 = round(max(t0 + 0.05, float(b1)), 3)
+            dur = round(t1 - t0, 3)
+            t_cursor = max(t_cursor, t1)
+        else:
+            dur = _probe_duration(p) if p.exists() else 0.0
+            if dur <= 0.1:
+                dur = max(1.8, len(str(txt or "")) / 13.0)
+            t0 = round(t_cursor, 3)
+            t1 = round(t_cursor + dur, 3)
+            t_cursor += dur
 
         y = _decode_mono_f32(p, sr=sr) if p.exists() else np.zeros(0, dtype=np.float32)
         speak_start = 0.03
@@ -309,21 +317,22 @@ def build_karaoke_map_for_scenes(
             thr = float(np.max(rms)) * 0.12
             active = np.where(rms >= thr)[0]
             if active.size >= 2:
-                speak_start = max(0.0, float(active[0]) * 0.02)
+                speak_start = max(0.0, min(dur - 0.25, float(active[0]) * 0.02))
                 speak_end = min(dur, float(active[-1] + 1) * 0.02)
                 if speak_end - speak_start < 0.25:
                     speak_start, speak_end = 0.03, max(0.3, dur - 0.05)
+        speak_end = min(dur, max(speak_start + 0.05, speak_end))
 
         chunks = split_thai_karaoke_chunks(txt, max_chars_per_chunk=11 if cat == "anime" else 14)
         words_out = []
         if chunks:
             w_lens = [max(2, len(c)) for c in chunks]
             tot_c = float(sum(w_lens))
-            span = max(0.2, speak_end - speak_start)
+            span = max(0.05, speak_end - speak_start)
             cur_w = t0 + speak_start
             for ch, wl in zip(chunks, w_lens):
                 w_dur = (wl / tot_c) * span
-                words_out.append({"w": ch, "s": round(cur_w, 3), "e": round(cur_w + w_dur, 3)})
+                words_out.append({"w": ch, "s": round(cur_w, 3), "e": round(min(t1, cur_w + w_dur), 3)})
                 cur_w += w_dur
 
         scenes_out.append({
@@ -333,7 +342,6 @@ def build_karaoke_map_for_scenes(
             "text": str(txt or "").strip(),
             "words": words_out,
         })
-        t_cursor += dur
 
     return {
         "version": "v9.2-step-c",
@@ -484,7 +492,7 @@ def generate_single_shot_episode_audio(
     (out_p / "single_shot_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
     show_subs = os.environ.get("SHOW_SUBTITLES", "true").strip().lower() not in ("false", "0", "no", "off")
-    kmap = build_karaoke_map_for_scenes(scene_texts, out_files, category=mode.lower(), enabled=show_subs)
+    kmap = build_karaoke_map_for_scenes(scene_texts, out_files, category=mode.lower(), enabled=show_subs, scene_bounds=bounds)
     (out_p / "karaoke_map.json").write_text(json.dumps(kmap, ensure_ascii=False), encoding="utf-8")
     print(f"🎤 [V9.2 Karaoke Map] สร้างซับคำต่อคำครบ {len(kmap['scenes'])} ซีน (รวม {kmap['total_duration']:.1f}s) เรียบร้อย!", flush=True)
     return True

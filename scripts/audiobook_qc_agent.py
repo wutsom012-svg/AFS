@@ -361,8 +361,8 @@ def _vision_inspect_grid(
             retry_hint = (
                 "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a pure warm luminous OPEN-AIR ancient Indian nature landscape prompt "
                 "(lush vibrant emerald-green leafy Bodhi tree canopy, single glowing golden full moon OR soft golden rays on serene teal-blue twilight sky, blooming sacred lotus pond, "
-                "low carved sandstone steps with tiny clay diya oil bowls on the ground, optional distant dark silhouetted hemispherical Sanchi stone dome framed by green leafy branches — "
-                "ZERO bare/dead/gnarled branches, ZERO East Asian roofs, ZERO tiered pagodas, ZERO hanging lanterns, ZERO people/monks, single celestial light source only) "
+                "low carved sandstone steps with tiny clay diya oil bowls on the ground, optional distant dark silhouetted hemispherical Sanchi stone dome framed by green leafy branches, "
+                "pure positive open-air serene imagery with a single celestial light source only) "
                 "with generous empty headroom so cropping and limb errors cannot recur.\n"
                 if rnd >= 2 else ""
             )
@@ -378,10 +378,9 @@ def _vision_inspect_grid(
                 f"{retry_hint}\n"
                 f"Thai narration per shot:\n{ctx_lines}\n\n"
                 f"Return ONLY a JSON array for shots that FAILED (return [] ONLY if ALL panels truly pass every rule!).\n"
-                f"IMPORTANT for fix_prompt: Describe a warm, luminous pure open-air ancient Indian nature landscape in English cinematic atmospheric sacred realism style "
+                f"IMPORTANT for fix_prompt: Describe ONLY positive visual details in English cinematic atmospheric sacred realism style "
                 "(lush vibrant emerald-green leafy Bodhi tree canopy, single glowing golden full moon OR soft golden rays on serene teal-blue twilight sky, blooming sacred lotus pond, "
-                "low carved sandstone steps with tiny terracotta clay diya oil bowls on the ground, optional distant silhouetted hemispherical Sanchi stone dome, floating fireflies — "
-                "ZERO bare/dead/gnarled branches, ZERO East Asian roofs, ZERO tiered pagodas, ZERO hanging lanterns, ZERO people/monks, single celestial light source only). "
+                "low carved sandstone steps with tiny terracotta clay diya oil bowls on the ground, optional distant silhouetted hemispherical Sanchi stone dome, floating fireflies, single celestial light source only). "
                 "Frame subjects cleanly inside the middle horizontal band with generous empty headroom.\n"
                 f"Each failed item must be:\n"
                 f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English warm luminous lush open-air ancient Indian nature cinematic realism scene prompt>"}}'
@@ -661,6 +660,13 @@ def qc_and_repair_shots_vision(
                 base_fix = it["fix_prompt"] or safe_fallback_p
                 eff_attire_guard = attire_guard
                 if prof not in ("HISTORY", "ENGLISH_DIALOGUE") and not is_luktham_nature and not is_book:
+                    base_fix = re.sub(
+                        r"\b(?:ZERO|NO|WITHOUT|AVOID|NEVER)\b[^,.;()\n]*",
+                        " ",
+                        base_fix,
+                        flags=re.IGNORECASE,
+                    )
+                    base_fix = re.sub(r"\s{2,}", " ", base_fix).strip(" ,.;")
                     base_fix = re.sub(
                         r"\b(?:hanging\s+|string\s+|paper\s+|red\s+|chinese\s+|temple\s+|festival\s+|glowing\s+)?(?:lanterns?|string\s+lights?|fairy\s+lights?)\b",
                         "small terracotta earthen oil bowls resting on low stone steps",

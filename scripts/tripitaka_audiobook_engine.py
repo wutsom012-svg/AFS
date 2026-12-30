@@ -1302,7 +1302,7 @@ try {
 __FONT_CSS__
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { width: ${W}px; height: ${H}px; background: transparent; overflow: hidden; display: flex; align-items: flex-end; justify-content: center; }
-.wrap { max-width: ${Math.floor(W * 0.88)}px; text-align: center; padding: 6px 18px 10px 18px; font-family: 'KanitLocal', 'Kanit', 'Noto Sans Thai', 'Garuda', sans-serif; font-size: __FS__px; font-weight: 700; line-height: 1.38; color: #fffdf7; paint-order: stroke fill; -webkit-text-stroke: __STROKE__px rgba(8,10,16,0.96); text-shadow: 0 3px 10px rgba(0,0,0,0.95), 0 6px 24px rgba(0,0,0,0.85); }
+.wrap { max-width: ${Math.floor(W * 0.88)}px; text-align: center; padding: 6px 18px 10px 18px; font-family: 'Loma', 'KanitLocal', 'Kanit', 'Noto Sans Thai', 'Garuda', sans-serif; font-size: __FS__px; font-weight: 700; line-height: 1.38; color: #fffdf7; paint-order: stroke fill; -webkit-text-stroke: __STROKE__px rgba(8,10,16,0.96); text-shadow: 0 3px 10px rgba(0,0,0,0.95), 0 6px 24px rgba(0,0,0,0.85); }
 .ln { display: block; white-space: nowrap; }
 </style></head><body><div class="wrap" id="box"></div></body></html>`;
   await page.setContent(baseHtml, { waitUntil: "domcontentloaded" });
@@ -3428,6 +3428,20 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
                         _qc_still_bad_indices.add(_sb_idx)
                     except Exception:
                         pass
+                if _qc_still_bad_indices and len(shot_jpgs) > 1:
+                    _clean_idxs = [
+                        _ci for _ci in range(1, len(shot_jpgs) + 1)
+                        if _ci not in _qc_still_bad_indices and shot_jpgs[_ci - 1].is_file() and shot_jpgs[_ci - 1].stat().st_size > 1000
+                    ]
+                    if _clean_idxs:
+                        for _sb_idx in sorted(_qc_still_bad_indices):
+                            if 1 <= _sb_idx <= len(shot_jpgs):
+                                _nearest = min(_clean_idxs, key=lambda _ci: abs(_ci - _sb_idx))
+                                try:
+                                    shutil.copy2(shot_jpgs[_nearest - 1], shot_jpgs[_sb_idx - 1])
+                                    print(f"🩹 [Vision QC Replace] Shot #{_sb_idx:02d} (still_bad) -> แทนที่ด้วยภาพสะอาด Shot #{_nearest:02d}", flush=True)
+                                except Exception as _rp_ex:
+                                    print(f"⚠️ [Vision QC Replace] Shot #{_sb_idx:02d} error: {_rp_ex}", flush=True)
                 (HF_PROJECT_DIR / "qc_report.json").write_text(
                     json.dumps({"pipeline_mode": pipeline_mode, "qc_profile": active_qc_profile, "audio_qc": _qc_audio, "vision_qc": _qc_vis}, ensure_ascii=False, indent=2),
                     encoding="utf-8",

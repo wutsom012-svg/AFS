@@ -138,6 +138,7 @@ class TestAutoSeoPack(unittest.TestCase):
 
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             self.assertEqual(meta["source"], f"gemini:{seo.SEO_GEMINI_MODEL}")
+            self.assertEqual(meta["delivery_group"], "longform")
             self.assertEqual(len(meta["youtube"]["titles"]), 3)
             for t in meta["youtube"]["titles"]:
                 self.assertLessEqual(len(t), 65)
@@ -146,13 +147,12 @@ class TestAutoSeoPack(unittest.TestCase):
             self.assertIn("Timestamps:", meta["youtube"]["description"])
             self.assertIn("SN 56.11", meta["youtube"]["description"])
             self.assertIn("คอมเมนต์", meta["youtube"]["pinned_comment"])
-            self.assertLessEqual(len(meta["tiktok"]["caption"].splitlines()), 2)
-            self.assertEqual(len(meta["tiktok"]["hashtags"]), 5)
+            self.assertNotIn("tiktok", meta)
             self.assertEqual(len(meta["facebook"]["hashtags"]), 5)
 
             cap_txt = cap_path.read_text(encoding="utf-8")
             self.assertIn("=== YOUTUBE ===", cap_txt)
-            self.assertIn("=== TIKTOK ===", cap_txt)
+            self.assertNotIn("=== TIKTOK ===", cap_txt)
             self.assertIn("=== FACEBOOK ===", cap_txt)
             self.assertIn("Pinned Comment:", cap_txt)
             self.assertIn("#อริยสัจสี่", cap_txt)
@@ -168,10 +168,6 @@ class TestAutoSeoPack(unittest.TestCase):
                 "hashtags": ["แท็ก1", "#แท็ก2", "#แท็ก1", "#แท็ก3", "#แท็ก4", "#แท็ก5", "#แท็ก6"],
                 "pinned_comment": "ชอบไหม?? ตอบเลย!!",
             },
-            "tiktok": {
-                "caption": "บรรทัด 1??\nบรรทัด 2!!\nบรรทัด 3 เกิน",
-                "hashtags": "#a #b",
-            },
             "facebook": {
                 "caption": "แชร์เลย!!",
                 "hashtags": ["one"],
@@ -184,6 +180,7 @@ class TestAutoSeoPack(unittest.TestCase):
             mode="03",
             reference="บันทึกประวัติศาสตร์",
         )
+        self.assertEqual(pack["delivery_group"], "longform")
         yt = pack["youtube"]
         self.assertEqual(len(yt["titles"]), 3)
         for t in yt["titles"]:
@@ -194,19 +191,44 @@ class TestAutoSeoPack(unittest.TestCase):
         self.assertTrue(yt["timestamps"][0].startswith("00:00"))
         self.assertEqual(len(yt["hashtags"]), 5)
         self.assertTrue(all(h.startswith("#") and " " not in h for h in yt["hashtags"]))
+        self.assertNotIn("#shorts", [h.lower() for h in yt["hashtags"]])
         self.assertNotIn("??", yt["pinned_comment"])
         self.assertNotIn("!!", yt["pinned_comment"])
-
-        tt = pack["tiktok"]
-        self.assertEqual(len(tt["caption"].splitlines()), 2)
-        self.assertNotIn("บรรทัด 3", tt["caption"])
-        self.assertNotIn("??", tt["caption"])
-        self.assertNotIn("!!", tt["caption"])
-        self.assertEqual(len(tt["hashtags"]), 5)
+        self.assertNotIn("tiktok", pack)
 
         fb = pack["facebook"]
         self.assertNotIn("!!", fb["caption"])
         self.assertEqual(len(fb["hashtags"]), 5)
+
+        short_raw = {
+            "youtube_shorts": {
+                "title": "คลิปสั้น?? 00:00 เปิดเรื่อง",
+                "caption": "บรรทัด 1??\n00:10 ช่วงกลาง\nบรรทัด 2!!\nบรรทัด 3 เกิน",
+                "hashtags": ["#a", "#b"],
+            },
+            "tiktok": {
+                "caption": "บรรทัด 1??\nบรรทัด 2!!\nบรรทัด 3 เกิน",
+                "hashtags": "#a #b",
+            },
+            "facebook_reels": {
+                "caption": "รีลส์สนุกๆ!!",
+                "hashtags": ["#reels"],
+            },
+        }
+        spack = seo.normalize_seo_pack(short_raw, episode="EP09", title="อนิเมะตอนใหม่", mode="09")
+        self.assertEqual(spack["delivery_group"], "shortform")
+        self.assertIn("#Shorts", spack["youtube_shorts"]["hashtags"])
+        self.assertNotIn("??", spack["youtube_shorts"]["title"])
+        self.assertNotIn("00:10", spack["youtube_shorts"]["caption"])
+        self.assertLessEqual(len(spack["tiktok"]["caption"].splitlines()), 2)
+        self.assertNotIn("บรรทัด 3", spack["tiktok"]["caption"])
+        self.assertEqual(len(spack["tiktok"]["hashtags"]), 5)
+        self.assertEqual(len(spack["facebook_reels"]["hashtags"]), 5)
+        scap = seo.format_caption_txt(spack)
+        self.assertIn("=== YOUTUBE SHORTS ===", scap)
+        self.assertIn("=== TIKTOK ===", scap)
+        self.assertIn("=== FACEBOOK REELS ===", scap)
+        self.assertNotIn("Timestamps:", scap)
 
     def test_fallback_when_no_free_keys(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -232,12 +254,13 @@ class TestAutoSeoPack(unittest.TestCase):
             meta = json.loads((out_dir / "EP03_meta.json").read_text(encoding="utf-8"))
             self.assertEqual(meta["source"], "fallback")
             self.assertEqual(meta["fallback_reason"], "no_keys")
+            self.assertEqual(meta["delivery_group"], "longform")
             self.assertEqual(len(meta["youtube"]["titles"]), 3)
             self.assertTrue(all(len(t) <= 65 for t in meta["youtube"]["titles"]))
             self.assertIn("พงศาวดารกรุงศรีอยุธยา", meta["youtube"]["description"])
             self.assertTrue(any(ln.startswith("01:10 ") for ln in meta["youtube"]["timestamps"]))
             self.assertEqual(len(meta["youtube"]["hashtags"]), 5)
-            self.assertEqual(len(meta["tiktok"]["hashtags"]), 5)
+            self.assertNotIn("tiktok", meta)
             self.assertEqual(len(meta["facebook"]["hashtags"]), 5)
 
     def test_fallback_on_api_errors_and_bad_json(self) -> None:
@@ -321,10 +344,6 @@ class TestAutoSeoPack(unittest.TestCase):
                 "hashtags": ["#ธรรมะ", "#พระไตรปิฎก", "#มีสติ", "#ดับทุกข์", "#พุทธศาสนา"],
                 "pinned_comment": "คุณคิดอย่างไรครับ",
             },
-            "tiktok": {
-                "caption": "ลองสังเกตใจตัวเองดู #ธรรมะ #พระพุทธเจ้า #ดับทุกข์ #มีสติ #เตือนใจ\n#คลิปสั้น",
-                "hashtags": ["#ธรรมะ", "#พระพุทธเจ้า", "#ดับทุกข์", "#มีสติ", "#เตือนใจ"],
-            },
             "facebook": {
                 "caption": "ความทุกข์มีเหตุปัจจัยเสมอ #ธรรมะ #เข้าใจชีวิต\nแชร์ให้คนที่คุณรักนะครับ #พัฒนาตนเอง",
                 "hashtags": ["#ธรรมะ", "#เข้าใจชีวิต", "#พัฒนาตนเอง", "#พระไตรปิฎก", "#ความสุข"],
@@ -338,11 +357,28 @@ class TestAutoSeoPack(unittest.TestCase):
             source="gemini:test",
             model="test-model",
         )
-        self.assertNotIn("#", pack["tiktok"]["caption"])
         self.assertNotIn("#", pack["facebook"]["caption"])
-        self.assertEqual(pack["tiktok"]["full_text"].count("#ธรรมะ"), 1)
         self.assertEqual(pack["facebook"]["full_text"].count("#ธรรมะ"), 1)
         self.assertEqual(pack["facebook"]["full_text"].count("#เข้าใจชีวิต"), 1)
+
+        sraw = {
+            "youtube_shorts": {
+                "title": "สรุปสั้น #ธรรมะ",
+                "caption": "ฟังจบได้คิด #Shorts #ธรรมะ",
+                "hashtags": ["#Shorts", "#ธรรมะ", "#คลิปสั้น", "#ข้อคิด", "#เตือนใจ"],
+            },
+            "tiktok": {
+                "caption": "ลองสังเกตใจตัวเองดู #ธรรมะ #พระพุทธเจ้า #ดับทุกข์ #มีสติ #เตือนใจ\n#คลิปสั้น",
+                "hashtags": ["#ธรรมะ", "#พระพุทธเจ้า", "#ดับทุกข์", "#มีสติ", "#เตือนใจ"],
+            },
+            "facebook_reels": {
+                "caption": "สั้นๆ เข้าใจง่าย #ธรรมะ",
+                "hashtags": ["#ธรรมะ", "#Reels", "#ข้อคิด", "#มีสติ", "#สั้นๆ"],
+            },
+        }
+        spack = seo.normalize_seo_pack(sraw, episode="EP05", title="สติ", mode="05")
+        self.assertNotIn("#", spack["tiktok"]["caption"])
+        self.assertEqual(spack["tiktok"]["full_text"].count("#ธรรมะ"), 1)
 
 
 if __name__ == "__main__":

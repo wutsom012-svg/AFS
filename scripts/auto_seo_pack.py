@@ -43,6 +43,8 @@ SEO_GEMINI_MODELS: Tuple[str, ...] = (
 )
 YOUTUBE_TITLE_MAX_LEN = 65
 HASHTAG_COUNT = 5
+LONGFORM_MODES = frozenset({"01", "02", "03", "92"})
+SHORTFORM_MODES = frozenset({"05", "07", "08", "09"})
 
 _DEFAULT_HASHTAGS: Tuple[str, ...] = (
     "#เรื่องเล่า",
@@ -59,9 +61,17 @@ _MODE_HASHTAGS: Dict[str, Tuple[str, ...]] = {
     "05": ("#จิตวิทยา", "#เรื่องรอบตัว", "#2Dแอนิเมชัน", "#ความรู้รอบตัว", "#Shorts"),
     "07": ("#นิทาน2D", "#Shadian", "#เล่าเรื่องสั้น", "#แอนิเมชัน", "#Shorts"),
     "08": ("#ASMR", "#เกมฟิสิกส์", "#Satisfying", "#คลิปเพลินๆ", "#Shorts"),
-    "09": ("#อนิเมะ", "#ตำนานลึกลับ", "#เรื่องลึกลับ", "#เล่าเรื่อง", "#Anime"),
+    "09": ("#อนิเมะ", "#ตำนานลึกลับ", "#เรื่องลึกลับ", "#เล่าเรื่อง", "#Shorts"),
     "92": ("#รวมคลิป", "#ฟังยาวๆ", "#สารคดี", "#เรื่องเล่า", "#ความรู้"),
 }
+
+
+def resolve_delivery_group(mode: str = "") -> str:
+    """Return ``'shortform'`` for modes 05/07/08/09 and ``'longform'`` for 01/02/03/92 (default longform)."""
+    raw = str(mode or "").strip()
+    if raw.isdigit() and len(raw) == 1:
+        raw = raw.zfill(2)
+    return "shortform" if raw in SHORTFORM_MODES else "longform"
 
 
 def _clean_thai_punctuation(text: Any) -> str:
@@ -71,6 +81,53 @@ def _clean_thai_punctuation(text: Any) -> str:
     s = re.sub(r"[!！]{2,}", "!", s)
     s = re.sub(r"[ \t]+", " ", s)
     return s.strip()
+
+
+def _sanitize_json_leak_text(text: Any) -> str:
+    """Strip accidental raw JSON wrappers, markdown fences, or quoted JSON keys from caption fields."""
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"```(?:json)?", "", s, flags=re.I).replace("```", "").strip()
+    if (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
+        try:
+            json.loads(s)
+            return ""
+        except Exception:
+            if re.match(
+                r'^\{\s*"(?:youtube|youtube_shorts|tiktok|facebook|facebook_reels|thumbnail_hook|caption|title|description)"\s*:',
+                s,
+                flags=re.I,
+            ):
+                return ""
+    lines: List[str] = []
+    for ln in s.splitlines():
+        st = ln.strip()
+        if not st or st in ("{", "}", "[", "]", "},", "],"):
+            continue
+        if re.match(r'^\{?\s*"(?:youtube|youtube_shorts|tiktok|facebook|facebook_reels|thumbnail_hook)"\s*:', st, flags=re.I):
+            continue
+        st = re.sub(r'^\{?\s*"(?:caption|title|description|pinned_comment)"\s*:\s*', "", st, flags=re.I)
+        st = st.strip().rstrip(",").strip()
+        if len(st) >= 2 and st[0] == '"' and st[-1] == '"':
+            st = st[1:-1].strip()
+        if st:
+            lines.append(_clean_thai_punctuation(st))
+    return "\n".join(lines).strip()
+
+
+def _strip_timestamps_lines(text: str) -> str:
+    """Remove any Timestamps headers or MM:SS chapter lines from Short-form copy."""
+    out: List[str] = []
+    for ln in str(text or "").splitlines():
+        st = ln.strip()
+        if re.match(r"^timestamps?\s*:?", st, flags=re.I):
+            continue
+        if re.match(r"^(?:\d{1,2}:)?\d{2}:\d{2}\b", st):
+            continue
+        if st:
+            out.append(st)
+    return "\n".join(out).strip()
 
 
 def _format_ts(seconds: float) -> str:
@@ -227,7 +284,14 @@ def _mode_hashtag_pool(mode: str) -> Tuple[str, ...]:
     return _MODE_HASHTAGS.get(raw, _DEFAULT_HASHTAGS)
 
 
-def _normalize_hashtags(raw_tags: Any, mode: str = "", count: int = HASHTAG_COUNT) -> List[str]:
+def _normalize_hashtags(
+    raw_tags: Any,
+    mode: str = "",
+    count: int = HASHTAG_COUNT,
+    *,
+    require_shorts: bool = False,
+    forbid_shorts: bool = False,
+) -> List[str]:
     if isinstance(raw_tags, str):
         tokens = re.findall(r"#[^\s#,;]+|[^\s#,;]+", raw_tags)
     elif isinstance(raw_tags, list):
@@ -237,32 +301,45 @@ def _normalize_hashtags(raw_tags: Any, mode: str = "", count: int = HASHTAG_COUN
 
     out: List[str] = []
     seen = set()
-    for tok in tokens:
+
+    def _add(tok: str) -> None:
         tag = re.sub(r"\s+", "", _clean_thai_punctuation(tok)).strip(",.;")
         tag = re.sub(r"^#+", "", tag)
         if not tag:
-            continue
-        formatted = f"#{tag}"
+            return
+        if forbid_shorts and tag.lower() == "shorts":
+            return
+        formatted = "#Shorts" if tag.lower() == "shorts" else f"#{tag}"
         low = formatted.lower()
         if low in seen:
-            continue
+            return
         seen.add(low)
         out.append(formatted)
-        if len(out) >= count:
-            return out
 
-    for fallback_tag in (*_mode_hashtag_pool(mode), *_DEFAULT_HASHTAGS):
-        low = fallback_tag.lower()
-        if low not in seen:
-            seen.add(low)
-            out.append(fallback_tag)
+    for tok in tokens:
+        _add(tok)
+        if len(out) >= count:
+            break
+
+    if len(out) < count:
+        for fallback_tag in (*_mode_hashtag_pool(mode), *_DEFAULT_HASHTAGS):
+            _add(fallback_tag)
             if len(out) >= count:
                 break
+
+    if require_shorts and "#shorts" not in seen:
+        if len(out) >= count:
+            out[-1] = "#Shorts"
+        else:
+            out.append("#Shorts")
+
     return out[:count]
 
 
 def _clamp_title(text: str, max_len: int = YOUTUBE_TITLE_MAX_LEN) -> str:
-    clean = _clean_thai_punctuation(text)
+    clean = _sanitize_json_leak_text(text)
+    clean = re.sub(r"#[^\s#]+", "", clean)
+    clean = re.sub(r"\s+", " ", clean).strip()
     if len(clean) <= max_len:
         return clean
     trimmed = clean[:max_len].rstrip()
@@ -307,9 +384,9 @@ def _normalize_yt_titles(raw_titles: Any, episode: str, title: str) -> List[str]
 
 def _normalize_two_lines(raw_intro: Any, episode: str, title: str) -> str:
     if isinstance(raw_intro, list):
-        lines = [_clean_thai_punctuation(x) for x in raw_intro if _clean_thai_punctuation(x)]
+        lines = [_sanitize_json_leak_text(x) for x in raw_intro if _sanitize_json_leak_text(x)]
     else:
-        lines = [_clean_thai_punctuation(x) for x in str(raw_intro or "").splitlines() if _clean_thai_punctuation(x)]
+        lines = [_sanitize_json_leak_text(x) for x in str(raw_intro or "").splitlines() if _sanitize_json_leak_text(x)]
 
     base_title = _clean_thai_punctuation(title or episode)
     ep_tag = _clean_thai_punctuation(episode)
@@ -353,6 +430,16 @@ def _clamp_max_lines(raw_text: Any, fallback_text: str, max_lines: int = 2) -> s
     return "\n".join(lines[: max(1, max_lines)])
 
 
+def _strip_inline_hashtags(raw_txt: Any) -> str:
+    lines: List[str] = []
+    for ln in _sanitize_json_leak_text(raw_txt).splitlines():
+        cleaned_ln = re.sub(r"#[^\s#]+", "", ln)
+        cleaned_ln = re.sub(r"[ \t]{2,}", " ", cleaned_ln).strip()
+        if cleaned_ln:
+            lines.append(cleaned_ln)
+    return "\n".join(lines).strip()
+
+
 def normalize_seo_pack(
     raw: Any,
     *,
@@ -364,65 +451,112 @@ def normalize_seo_pack(
     source: str = f"gemini:{SEO_GEMINI_MODEL}",
     model: str = SEO_GEMINI_MODEL,
 ) -> Dict[str, Any]:
-    """Validate and coerce raw SEO JSON into the strict 3-platform contract."""
+    """Validate and coerce raw SEO JSON into the strict group-specific platform contract."""
     data = raw if isinstance(raw, dict) else {}
-    yt_raw = data.get("youtube") if isinstance(data.get("youtube"), dict) else {}
-    tt_raw = data.get("tiktok") if isinstance(data.get("tiktok"), dict) else {}
-    fb_raw = data.get("facebook") if isinstance(data.get("facebook"), dict) else {}
-
+    group = resolve_delivery_group(mode)
     clean_title = _clean_thai_punctuation(title or episode)
     clean_ep = _clean_thai_punctuation(episode)
+    thumb_hook = _sanitize_json_leak_text(data.get("thumbnail_hook") or (data.get("youtube") or {}).get("thumbnail_hook") or "")
+
+    if group == "shortform":
+        ys_raw = data.get("youtube_shorts") if isinstance(data.get("youtube_shorts"), dict) else {}
+        if not ys_raw and isinstance(data.get("youtube"), dict):
+            ys_raw = data["youtube"]
+        tt_raw = data.get("tiktok") if isinstance(data.get("tiktok"), dict) else {}
+        fbr_raw = data.get("facebook_reels") if isinstance(data.get("facebook_reels"), dict) else {}
+        if not fbr_raw and isinstance(data.get("facebook"), dict):
+            fbr_raw = data["facebook"]
+
+        ys_title_cand = ys_raw.get("title") or ((ys_raw.get("titles") or [None])[0] if isinstance(ys_raw.get("titles"), list) else "")
+        ys_title = _clamp_title(str(ys_title_cand or clean_title), YOUTUBE_TITLE_MAX_LEN)
+        ys_cap_raw = _strip_timestamps_lines(_strip_inline_hashtags(ys_raw.get("caption") or ys_raw.get("description_intro") or ""))
+        ys_default = f"{clean_title}\nดูจบแล้วคิดยังไง พิมพ์คุยกันได้เลย"
+        ys_caption = _clamp_max_lines(ys_cap_raw, ys_default, max_lines=2)
+        ys_hashtags = _normalize_hashtags(ys_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT, require_shorts=True)
+        ys_full_text = f"{ys_title}\n{ys_caption}\n\n" + " ".join(ys_hashtags)
+
+        tt_default = (
+            f"{clean_title} ฟังแล้วสะดุดใจไหม\n"
+            "คุณคิดอย่างไรกับเรื่องนี้ พิมพ์บอกกันในคอมเมนต์"
+        )
+        tt_caption = _clamp_max_lines(_strip_timestamps_lines(_strip_inline_hashtags(tt_raw.get("caption"))), tt_default, max_lines=2)
+        tt_hashtags = _normalize_hashtags(tt_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT)
+        tt_full_text = f"{tt_caption}\n\n" + " ".join(tt_hashtags)
+
+        fbr_default = (
+            f"{clean_title}\n"
+            "ถ้าชอบคลิปสั้นแบบนี้ กดติดตามและแชร์ให้เพื่อนดูได้เลยครับ"
+        )
+        fbr_caption = _clamp_max_lines(_strip_timestamps_lines(_strip_inline_hashtags(fbr_raw.get("caption"))), fbr_default, max_lines=2)
+        fbr_hashtags = _normalize_hashtags(fbr_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT)
+        fbr_full_text = f"{fbr_caption}\n\n" + " ".join(fbr_hashtags)
+
+        return {
+            "episode": clean_ep,
+            "title": clean_title,
+            "mode": str(mode or "").strip(),
+            "delivery_group": "shortform",
+            "platforms": ["youtube_shorts", "tiktok", "facebook_reels"],
+            "source": source,
+            "model": model,
+            "thumbnail_hook": thumb_hook,
+            "youtube_shorts": {
+                "title": ys_title,
+                "caption": ys_caption,
+                "hashtags": ys_hashtags,
+                "full_text": ys_full_text,
+            },
+            "tiktok": {
+                "caption": tt_caption,
+                "hashtags": tt_hashtags,
+                "full_text": tt_full_text,
+            },
+            "facebook_reels": {
+                "caption": fbr_caption,
+                "hashtags": fbr_hashtags,
+                "full_text": fbr_full_text,
+            },
+        }
+
+    # Long-form profile (01, 02, 03, 92): ONLY YouTube Long-form + Facebook (NO TikTok, NO #Shorts)
+    yt_raw = data.get("youtube") if isinstance(data.get("youtube"), dict) else {}
+    fb_raw = data.get("facebook") if isinstance(data.get("facebook"), dict) else {}
 
     yt_titles = _normalize_yt_titles(yt_raw.get("titles"), clean_ep, clean_title)
     yt_intro = _normalize_two_lines(yt_raw.get("description_intro"), clean_ep, clean_title)
     yt_timestamps = _normalize_timestamps(yt_raw.get("timestamps"), srt_timestamps=srt_timestamps)
-    yt_ref = _clean_thai_punctuation(
+    yt_ref = _sanitize_json_leak_text(
         yt_raw.get("reference") or reference or f"บันทึกเนื้อหาตอน {clean_ep or clean_title}"
     )
-    yt_hashtags = _normalize_hashtags(yt_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT)
+    yt_hashtags = _normalize_hashtags(yt_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT, forbid_shorts=True)
     yt_description = (
         f"{yt_intro}\n\n"
         f"Timestamps:\n" + "\n".join(yt_timestamps) + "\n\n"
         f"แหล่งอ้างอิง:\n{yt_ref}\n\n"
         + " ".join(yt_hashtags)
     )
-    yt_pinned = _clean_thai_punctuation(
+    yt_pinned = _sanitize_json_leak_text(
         yt_raw.get("pinned_comment")
         or f"ฟังตอน {clean_title} จบแล้ว ชอบช่วงไหนที่สุด หรืออยากให้เจาะลึกตอนต่อไปเรื่องอะไร คอมเมนต์คุยกันได้เลยครับ"
     )
-
-    def _strip_inline_hashtags(raw_txt: Any) -> str:
-        lines: List[str] = []
-        for ln in str(raw_txt or "").splitlines():
-            cleaned_ln = re.sub(r"#[^\s#]+", "", ln)
-            cleaned_ln = re.sub(r"[ \t]{2,}", " ", cleaned_ln).strip()
-            if cleaned_ln:
-                lines.append(cleaned_ln)
-        return "\n".join(lines).strip()
-
-    tt_default = (
-        f"{clean_title} สรุปสั้นๆ ฟังแล้วสะดุดใจไหม\n"
-        "คุณคิดอย่างไรกับเรื่องนี้ พิมพ์บอกกันในคอมเมนต์"
-    )
-    tt_caption = _clamp_max_lines(_strip_inline_hashtags(tt_raw.get("caption")), tt_default, max_lines=2)
-    tt_hashtags = _normalize_hashtags(tt_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT)
-    tt_full_text = f"{tt_caption}\n\n" + " ".join(tt_hashtags)
 
     fb_default = (
         f"ชวนดูและอ่านสรุปตอน {clean_ep}: {clean_title}\n"
         "ถ้ามองว่าเรื่องนี้มีประโยชน์ กดแชร์เก็บไว้ดูหรือส่งต่อให้คนที่คุณห่วงใยได้เลยครับ"
     )
     fb_caption = _clamp_max_lines(_strip_inline_hashtags(fb_raw.get("caption")), fb_default, max_lines=4)
-    fb_hashtags = _normalize_hashtags(fb_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT)
+    fb_hashtags = _normalize_hashtags(fb_raw.get("hashtags"), mode=mode, count=HASHTAG_COUNT, forbid_shorts=True)
     fb_full_text = f"{fb_caption}\n\n" + " ".join(fb_hashtags)
 
     return {
         "episode": clean_ep,
         "title": clean_title,
         "mode": str(mode or "").strip(),
+        "delivery_group": "longform",
+        "platforms": ["youtube_long", "facebook"],
         "source": source,
         "model": model,
-        "thumbnail_hook": _clean_thai_punctuation(data.get("thumbnail_hook") or yt_raw.get("thumbnail_hook") or ""),
+        "thumbnail_hook": thumb_hook,
         "youtube": {
             "titles": yt_titles,
             "description_intro": yt_intro,
@@ -431,11 +565,6 @@ def normalize_seo_pack(
             "hashtags": yt_hashtags,
             "description": yt_description,
             "pinned_comment": yt_pinned,
-        },
-        "tiktok": {
-            "caption": tt_caption,
-            "hashtags": tt_hashtags,
-            "full_text": tt_full_text,
         },
         "facebook": {
             "caption": fb_caption,
@@ -454,7 +583,7 @@ def build_fallback_seo_pack(
     reference: str = "",
     reason: str = "",
 ) -> Dict[str, Any]:
-    """Build deterministic title-based 3-platform metadata when Gemini is unavailable or fails."""
+    """Build deterministic title-based group metadata when Gemini is unavailable or fails."""
     pack = normalize_seo_pack(
         {},
         episode=episode,
@@ -479,21 +608,55 @@ def build_seo_prompt(
     srt_timestamps: Sequence[str] = (),
     reference: str = "",
 ) -> str:
-    """Build a strict JSON prompt for `gemini-2.5-flash` to generate 3-platform Thai SEO copy."""
-    ts_block = "\n".join(srt_timestamps) if srt_timestamps else "(ไม่มี SRT — สร้าง Timestamps คร่าวๆ เริ่มที่ 00:00)"
+    """Build a strict JSON prompt tailored to the mode's delivery group (Long-form vs Short-form)."""
+    group = resolve_delivery_group(mode)
     ref_line = reference or "(สรุปจากเนื้อหาตอน)"
     snippet = str(content_text or "").strip()[:12000]
+
+    if group == "shortform":
+        return (
+            "คุณคือผู้เชี่ยวชาญด้าน YouTube Shorts / TikTok / Facebook Reels SEO ภาษาไทย\n"
+            "จงอ่านสคริปต์และข้อมูลคลิปสั้น 9:16 ต่อไปนี้ แล้วสร้างชุดแคปชันเป็น JSON เท่านั้น\n"
+            "กฎสำคัญ:\n"
+            "- ห้ามใส่เครื่องหมาย ? หรือ ! ซ้อนกัน (เช่น ?? หรือ !!)\n"
+            "- ใช้ภาษาพูดไทยธรรมชาติ อ่านง่าย ไม่คลิกเบตเกินจริง\n"
+            "- ห้ามมี Timestamps หรือรายการเวลา 00:00 เด็ดขาด\n"
+            "- youtube_shorts.title สั้นกระชับไม่เกิน 65 ตัวอักษร, youtube_shorts.caption ยาว 1-2 บรรทัด, hashtags 5 แท็กและต้องมี #Shorts\n"
+            "- tiktok.caption สั้น 1-2 บรรทัด ชวนคอมเมนต์ + 5 แฮชแท็ก\n"
+            "- facebook_reels.caption สั้น 1-2 บรรทัด ชวนแชร์ + 5 แฮชแท็ก\n\n"
+            f"โหมดช่อง: {mode or '-'}\n"
+            f"รหัสตอน: {episode}\n"
+            f"ชื่อตอน: {title}\n"
+            f"เนื้อหาสคริปต์:\n{snippet}\n\n"
+            "ตอบกลับเป็น JSON รูปแบบนี้เท่านั้น:\n"
+            "{\n"
+            '  "youtube_shorts": {\n'
+            '    "title": "ชื่อคลิปสั้นไม่เกิน 65 ตัวอักษร",\n'
+            '    "caption": "บรรทัดที่ 1\\nบรรทัดที่ 2",\n'
+            '    "hashtags": ["#Shorts", "#แท็ก2", "#แท็ก3", "#แท็ก4", "#แท็ก5"]\n'
+            "  },\n"
+            '  "tiktok": {\n'
+            '    "caption": "บรรทัดที่ 1\\nบรรทัดที่ 2",\n'
+            '    "hashtags": ["#แท็ก1", "#แท็ก2", "#แท็ก3", "#แท็ก4", "#แท็ก5"]\n'
+            "  },\n"
+            '  "facebook_reels": {\n'
+            '    "caption": "บรรทัดที่ 1\\nบรรทัดที่ 2",\n'
+            '    "hashtags": ["#แท็ก1", "#แท็ก2", "#แท็ก3", "#แท็ก4", "#แท็ก5"]\n'
+            "  }\n"
+            "}"
+        )
+
+    ts_block = "\n".join(srt_timestamps) if srt_timestamps else "(ไม่มี SRT — สร้าง Timestamps คร่าวๆ เริ่มที่ 00:00)"
     return (
-        "คุณคือผู้เชี่ยวชาญด้าน YouTube/TikTok/Facebook SEO ภาษาไทย\n"
-        "จงอ่านสคริปต์และข้อมูลตอนต่อไปนี้ แล้วสร้างชุดแคปชันและ SEO ครบ 3 แพลตฟอร์มเป็น JSON เท่านั้น\n"
+        "คุณคือผู้เชี่ยวชาญด้าน YouTube (Long-form) และ Facebook SEO ภาษาไทย\n"
+        "จงอ่านสคริปต์และข้อมูลตอนต่อไปนี้ แล้วสร้างชุดแคปชันและ SEO สำหรับ YouTube และ Facebook เป็น JSON เท่านั้น (ไม่ต้องสร้าง TikTok หรือ Shorts)\n"
         "กฎสำคัญ:\n"
         "- ห้ามใส่เครื่องหมาย ? หรือ ! ซ้อนกัน (เช่น ?? หรือ !!)\n"
         "- ใช้ภาษาพูดไทยธรรมชาติ อ่านง่าย น่าเชื่อถือ ไม่คลิกเบตเกินจริง\n"
         "- youtube.titles ต้องมี 3 ตัวเลือก และแต่ละชื่อต้องยาวไม่เกิน 65 ตัวอักษร\n"
         "- youtube.description_intro ต้องมี 2 บรรทัดกระชับ\n"
         "- youtube.timestamps ต้องเริ่มที่ 00:00\n"
-        "- hashtags ของทั้ง YouTube, TikTok, Facebook ต้องมีแพลตฟอร์มละ 5 แฮชแท็ก (ขึ้นต้นด้วย # ไม่มีเว้นวรรค)\n"
-        "- tiktok.caption สั้น 1-2 บรรทัด ชวนคอมเมนต์\n"
+        "- hashtags ของทั้ง YouTube และ Facebook ต้องมีแพลตฟอร์มละ 5 แฮชแท็ก (ขึ้นต้นด้วย # ไม่มีเว้นวรรค ห้ามใส่ #Shorts)\n"
         "- facebook.caption ชวนแชร์อย่างเป็นธรรมชาติ\n\n"
         f"โหมดช่อง: {mode or '-'}\n"
         f"รหัสตอน: {episode}\n"
@@ -512,10 +675,6 @@ def build_seo_prompt(
         '    "hashtags": ["#แท็ก1", "#แท็ก2", "#แท็ก3", "#แท็ก4", "#แท็ก5"],\n'
         '    "pinned_comment": "คอมเมนต์ปักหมุด"\n'
         "  },\n"
-        '  "tiktok": {\n'
-        '    "caption": "บรรทัดที่ 1\\nบรรทัดที่ 2",\n'
-        '    "hashtags": ["#แท็ก1", "#แท็ก2", "#แท็ก3", "#แท็ก4", "#แท็ก5"]\n'
-        "  },\n"
         '  "facebook": {\n'
         '    "caption": "แคปชันชวนแชร์",\n'
         '    "hashtags": ["#แท็ก1", "#แท็ก2", "#แท็ก3", "#แท็ก4", "#แท็ก5"]\n'
@@ -525,13 +684,33 @@ def build_seo_prompt(
 
 
 def format_caption_txt(meta: Dict[str, Any]) -> str:
-    """Render `_meta.json` into a copy-paste-ready 3-platform UTF-8 text pack."""
+    """Render `_meta.json` into a copy-paste-ready UTF-8 text pack matching its delivery group."""
+    group = str(meta.get("delivery_group") or resolve_delivery_group(str(meta.get("mode") or ""))).strip().lower()
+    if group == "shortform" or "youtube_shorts" in meta:
+        ys = meta.get("youtube_shorts") or {}
+        tt = meta.get("tiktok") or {}
+        fbr = meta.get("facebook_reels") or meta.get("facebook") or {}
+        lines: List[str] = [
+            f"EPISODE: {meta.get('episode', '')}",
+            f"TITLE: {meta.get('title', '')}",
+            f"SOURCE: {meta.get('source', '')}",
+            "",
+            "=== YOUTUBE SHORTS ===",
+            str(ys.get("full_text") or "").strip(),
+            "",
+            "=== TIKTOK ===",
+            str(tt.get("full_text") or "").strip(),
+            "",
+            "=== FACEBOOK REELS ===",
+            str(fbr.get("full_text") or "").strip(),
+            "",
+        ]
+        return "\n".join(lines)
+
     yt = meta.get("youtube") or {}
-    tt = meta.get("tiktok") or {}
     fb = meta.get("facebook") or {}
     titles = yt.get("titles") or []
-
-    lines: List[str] = [
+    lines = [
         f"EPISODE: {meta.get('episode', '')}",
         f"TITLE: {meta.get('title', '')}",
         f"SOURCE: {meta.get('source', '')}",
@@ -549,9 +728,6 @@ def format_caption_txt(meta: Dict[str, Any]) -> str:
             "",
             "Pinned Comment:",
             str(yt.get("pinned_comment") or "").strip(),
-            "",
-            "=== TIKTOK ===",
-            str(tt.get("full_text") or "").strip(),
             "",
             "=== FACEBOOK ===",
             str(fb.get("full_text") or "").strip(),
@@ -618,7 +794,8 @@ def generate_seo_pack(
             obj, ok = parse_json_lenient(raw_t, expect="any")
             if ok and isinstance(obj, list) and len(obj) == 1 and isinstance(obj[0], dict):
                 obj = obj[0]
-            if ok and isinstance(obj, dict) and any(k in obj for k in ("youtube", "tiktok", "facebook")):
+            expected_keys = ("youtube_shorts", "tiktok", "facebook_reels", "youtube", "facebook")
+            if ok and isinstance(obj, dict) and any(k in obj for k in expected_keys):
                 return True, obj, ""
             return False, None, "bad_json"
 

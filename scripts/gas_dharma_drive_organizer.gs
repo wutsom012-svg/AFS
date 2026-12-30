@@ -29,10 +29,59 @@ function doPost(e) {
     if (action === 'upload_episode_image') {
       return _jsonOut(handleUploadEpisodeImage_(data));
     }
+    if (action === 'list_videos') {
+      return _jsonOut(handleListVideos_(data));
+    }
+    if (action === 'get_video') {
+      return _jsonOut(handleGetVideo_(data));
+    }
     return _jsonOut({ ok: false, error: 'unknown_action: ' + action });
   } catch (err) {
     return _jsonOut({ ok: false, error: String(err) });
   }
+}
+
+/**
+ * Handler สำหรับ action === "list_videos" (ใช้โดย Mode 92 Auto Compilation)
+ */
+function handleListVideos_(data) {
+  var rootFolder = getRootFinishedFolder_();
+  var subfolder = String(data.subfolder || '').trim();
+  var folder = subfolder ? getOrCreateNestedFolder_(rootFolder, subfolder) : rootFolder;
+  var files = folder.getFiles();
+  var out = [];
+  while (files.hasNext()) {
+    var f = files.next();
+    var name = String(f.getName() || '');
+    if (!/\.mp4$/i.test(name)) continue;
+    if (/_SHORT\.mp4$|_tgcomp\.mp4$/i.test(name)) continue;
+    out.push({
+      id: f.getId(),
+      name: name,
+      size: f.getSize(),
+      updated_at: f.getLastUpdated() ? f.getLastUpdated().toISOString() : ''
+    });
+  }
+  out.sort(function(a, b) {
+    return String(a.updated_at).localeCompare(String(b.updated_at));
+  });
+  return { ok: true, subfolder: subfolder, files: out };
+}
+
+/**
+ * Handler สำหรับ action === "get_video" (ส่งเนื้อไฟล์ MP4 แบบ base64 ให้ Mode 92)
+ */
+function handleGetVideo_(data) {
+  var fileId = String(data.file_id || '').trim();
+  if (!fileId) return { ok: false, error: 'missing_file_id' };
+  var f = DriveApp.getFileById(fileId);
+  var bytes = f.getBlob().getBytes();
+  return {
+    ok: true,
+    file_id: f.getId(),
+    name: f.getName(),
+    base64: Utilities.base64Encode(bytes)
+  };
 }
 
 /**

@@ -182,6 +182,7 @@ def _generate_image_cf_pool(prompt: str, out_path) -> bool:
 
     accounts = _load_cf_accounts()
     clean_prompt = re.sub(r"[\u0E00-\u0E7F]+", " ", str(prompt or ""))
+    clean_prompt = re.sub(r"\b(banners?|flags?|signboards?|posters?|scrolls?)\b", "plain solid colored cloth drape without symbols", clean_prompt, flags=re.IGNORECASE)
     clean_prompt = re.sub(r"\s+", " ", clean_prompt).strip(" ,.")
     if clean_prompt and "no text" not in clean_prompt.lower():
         clean_prompt += ", no text, no watermark, no letters"
@@ -460,7 +461,7 @@ def build_v27_cf_html(ep_id: str, ep_label: str, ep_title: str, scenes: list, ti
   <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-    body {{ background: #05080f; display: flex; justify-content: center; align-items: center; min-height: 100vh; overflow: hidden; font-family: '{font_name}', 'Kanit', sans-serif; }}
+    body {{ background: #05080f; display: flex; justify-content: center; align-items: center; min-height: 100vh; overflow: hidden; font-family: 'Loma', '{font_name}', 'Kanit', sans-serif; }}
     #stage {{ position: relative; width: {stage_w}px; height: {stage_h}px; background: #05080f; overflow: hidden; color: #fff; }}
     .scene-clip {{ position: absolute; inset: 0; z-index: 5; }}
     .scene-inner {{ position: relative; width: 100%; height: 100%; overflow: hidden; visibility: hidden; background: #090d1a; }}
@@ -605,7 +606,11 @@ def main():
             for i, t in enumerate(timings, start=1)
         ]
         _k_show = _k_os.environ.get('SHOW_SUBTITLES', 'true').strip().lower() not in ('false', '0', 'no', 'off')
-        _k_map = _v92_build_kmap(_k_texts, _k_audios, category='anime', enabled=_k_show)
+        _k_bounds = [
+            (float(t.get('start', 0.0)), float(t.get('start', 0.0)) + max(0.05, float(t.get('duration', 0.1))))
+            for t in timings
+        ]
+        _k_map = _v92_build_kmap(_k_texts, _k_audios, category='anime', enabled=_k_show, scene_bounds=_k_bounds)
         (ep_dir / 'karaoke_map.json').write_text(_k_json.dumps(_k_map, ensure_ascii=False), encoding='utf-8')
     except Exception as _kse:
         print(f'⚠️ [V9.2 Karaoke map sync] skip: {str(_kse)[:90]}', flush=True)

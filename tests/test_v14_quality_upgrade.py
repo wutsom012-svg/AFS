@@ -660,7 +660,7 @@ class TestGeminiVisionQC(unittest.TestCase):
             vid.write_bytes(b"MP4")
             short.write_bytes(b"SHORT")
             Image.new("RGB", (1280, 720), (30, 40, 50)).save(thumb, format="JPEG")
-            srt.write_text("1\n00:00:00,000 --> 00:00:05,000\nทดสอบ\n", encoding="utf-8")
+            srt.write_text("1\n00:00:00,000 --> 00:00:30,000\nทดสอบ\n", encoding="utf-8")
 
             env = {
                 "GEMINI_API_KEYS": "AIzaFreeVisionKey1",

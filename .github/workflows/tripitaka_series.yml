@@ -211,7 +211,7 @@ jobs:
       - name: Install FFmpeg, Kanit Fonts & Python Deps
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fontconfig >/dev/null
+          sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fonts-tlwg-loma fontconfig >/dev/null
           mkdir -p ~/.local/share/fonts
           curl -sL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o ~/.local/share/fonts/Kanit-Bold.ttf || true
           curl -sL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-SemiBold.ttf" -o ~/.local/share/fonts/Kanit-SemiBold.ttf || true
@@ -249,6 +249,7 @@ jobs:
           GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
           PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
           ENABLE_PRODUCTION_SUITE: 'true'
+          STRICT_QC_GATE: 'true'
 
       - name: Upload Segment Cache Artifact (14d)
         if: always() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'

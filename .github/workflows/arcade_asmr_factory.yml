@@ -130,7 +130,7 @@ jobs:
     - name: Install FFmpeg, Fonts & Python Deps
       run: |
         sudo apt-get update -qq
-        sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-thai-tlwg fontconfig >/dev/null
+        sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-thai-tlwg fonts-tlwg-loma fontconfig >/dev/null
         mkdir -p _fonts
         curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
         fc-cache -f >/dev/null 2>&1 || true
@@ -139,10 +139,11 @@ jobs:
       env:
         MATCHUP: ${{ env.EFF_MATCHUP }}
       run: python scripts/generate_math_battle.py
-    - name: Post-Production Suite (Watermark 9:16, -14 LUFS, QC, Thumb, SEO)
+    - name: Post-Production Suite (Watermark 9:16, -14.5 LUFS, QC, SEO)
       env:
         MODE_CODE: '08'
         ENABLE_PRODUCTION_SUITE: 'true'
+        STRICT_QC_GATE: 'true'
         VIDEO_FILE: ${{ env.BATTLE_MP4 }}
         ASPECT_RATIO: '9:16'
         CLIP_TITLE: 'Math Battle 60fps'
@@ -278,11 +279,12 @@ jobs:
         DURATION_SEC: ${{ env.EFF_DURATION_SEC }}
         ASPECT_RATIO: ${{ env.EFF_ASPECT_RATIO }}
       run: python scripts/physics_hydrogen_render.py
-    - name: Post-Production Suite (Watermark 9:16, -14 LUFS, QC, Thumb, SEO)
+    - name: Post-Production Suite (Watermark 9:16, -14.5 LUFS, QC, SEO)
       if: env.SKIP_RUN != 'true'
       env:
         MODE_CODE: '08'
         ENABLE_PRODUCTION_SUITE: 'true'
+        STRICT_QC_GATE: 'true'
         VIDEO_FILE: ${{ env.PHYSICS_MP4 }}
         ASPECT_RATIO: ${{ env.EFF_ASPECT_RATIO || '9:16' }}
         CLIP_TITLE: ${{ env.PHYSICS_TITLE || env.EFF_GAME_STYLE || 'Physics Simulation' }}
@@ -365,7 +367,7 @@ jobs:
     - name: Install FFmpeg, Fonts & Python Deps
       run: |
         sudo apt-get update -qq
-        sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fontconfig >/dev/null
+        sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fonts-tlwg-loma fontconfig >/dev/null
         mkdir -p _fonts
         curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
         fc-cache -f >/dev/null 2>&1 || true
@@ -381,10 +383,11 @@ jobs:
         COZY_BGM: ${{ github.event.inputs.cozy_bgm || 'true' }}
         CLEANUP_AFTER: ${{ github.event.inputs.cleanup_after || 'false' }}
       run: python scripts/stitch_cooking_asmr.py
-    - name: Post-Production Suite (Watermark 9:16, -14 LUFS, QC, Thumb, SEO)
+    - name: Post-Production Suite (Watermark 9:16, -14.5 LUFS, QC, SEO)
       env:
         MODE_CODE: '08'
         ENABLE_PRODUCTION_SUITE: 'true'
+        STRICT_QC_GATE: 'true'
         VIDEO_FILE: ${{ env.COOKING_MP4 }}
         ASPECT_RATIO: ${{ env.COOKING_ASPECT || '9:16' }}
         CLIP_TITLE: ${{ github.event.inputs.menu_title || '3D Cozy Cooking ASMR' }}

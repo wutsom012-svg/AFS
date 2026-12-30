@@ -23,9 +23,10 @@
     st.id = "v92-karaoke-style";
     if (MODE === "anime") {
       st.textContent =
+        ".sub-clip,.sub-inner,.subtitle-box{display:none!important;visibility:hidden!important;opacity:0!important;}" +
         "#v92-karaoke-wrap{position:fixed;left:56px;right:164px;bottom:22%;transform:none;" +
         "width:auto;max-width:none;z-index:65;pointer-events:none;text-align:center;" +
-        "font-family:'Prompt','Kanit','Sarabun','Noto Sans Thai',sans-serif;}" +
+        "font-family:'Loma','Prompt','Kanit','Sarabun','Noto Sans Thai',sans-serif;}" +
         ".v92-k-pill{display:inline-block;max-width:100%;padding:12px 22px;border-radius:18px;" +
         "background:rgba(10,14,26,0.62);backdrop-filter:blur(4px);" +
         "box-shadow:0 8px 28px rgba(0,0,0,0.45);line-height:1.42;}" +
@@ -37,9 +38,10 @@
         "text-shadow:-3px -3px 0 #090d16,3px -3px 0 #090d16,-3px 3px 0 #090d16,3px 3px 0 #090d16,0 0 22px rgba(250,204,21,0.75);}";
     } else {
       st.textContent =
+        ".sub-clip,.sub-inner,.subtitle-box{display:none!important;visibility:hidden!important;opacity:0!important;}" +
         "#v92-karaoke-wrap{position:fixed;left:56px;right:164px;bottom:22%;transform:none;" +
         "width:auto;max-width:none;z-index:65;pointer-events:none;text-align:center;" +
-        "font-family:'Sarabun','Prompt','Noto Sans Thai',sans-serif;}" +
+        "font-family:'Loma','Sarabun','Prompt','Noto Sans Thai',sans-serif;}" +
         ".v92-k-pill{display:inline-block;max-width:100%;padding:14px 24px;border-radius:18px;" +
         "background:rgba(20,16,10,0.60);border:1px solid rgba(245,208,138,0.28);" +
         "box-shadow:0 8px 26px rgba(0,0,0,0.38);line-height:1.48;}" +

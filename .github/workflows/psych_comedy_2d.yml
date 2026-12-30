@@ -112,6 +112,8 @@ jobs:
 
       - name: Deliver MP4 to Google Drive & Telegram
         if: success() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW' && hashFiles('_hf_project/meta.json') != ''
+        env:
+          STRICT_QC_GATE: 'true'
         run: python scripts/deliver_dharma_clip.py
 
       - name: Upload Segment Cache Artifact (14d)

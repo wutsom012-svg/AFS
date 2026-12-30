@@ -287,26 +287,30 @@ class TestWorkflow95AndProductionDelivery(unittest.TestCase):
                 mock.patch("production_delivery.auto_highlight_cutter.cut_highlight_short", side_effect=fake_hl) as m_hl,
                 mock.patch("production_delivery.shared_media_core.ffprobe_video_meta", return_value=(1280, 720, 120)),
             ):
-                # Mode 03 (16:9): highlight cutter RUNS
+                # Mode 03 (16:9): thumbnail ON, _SHORT.mp4 OFF by default
                 b03 = pd.run_delivery_production_suite(mp4, mode="03", episode_id="HIST01", aspect_ratio="16:9", srt_path=srt, output_dir=td_p / "o03", covers_dir=empty_covers, already_has_bgm=True)
                 self.assertTrue(b03["enabled"])
-                self.assertTrue(b03["short_mp4_path"].endswith("HIST01_SHORT.mp4"))
+                self.assertEqual(b03["short_mp4_path"], "")
+                self.assertTrue(b03["thumb_path"].endswith("HIST01_thumb.jpg"))
                 self.assertEqual(m_master.call_args.kwargs["auto_pick_bgm"], False)
                 m_brand.assert_called_once()
                 m_qc.assert_called_once()
-                m_hl.assert_called_once()
+                m_hl.assert_not_called()
 
-                # Mode 02 (16:9): highlight cutter RUNS (dual-format output enabled)
-                m_hl.reset_mock()
+                # Mode 02 (16:9): _SHORT.mp4 OFF by default, opt-in ON works
                 b02 = pd.run_delivery_production_suite(mp4, mode="02", episode_id="UD1", aspect_ratio="16:9", srt_path=srt, output_dir=td_p / "o02", covers_dir=empty_covers)
-                self.assertTrue(b02["short_mp4_path"].endswith("UD1_SHORT.mp4"))
+                self.assertEqual(b02["short_mp4_path"], "")
+                with mock.patch.dict(os.environ, {"ENABLE_HIGHLIGHT_CUTTER": "true"}, clear=False):
+                    b02_opt = pd.run_delivery_production_suite(mp4, mode="02", episode_id="UD1O", aspect_ratio="16:9", srt_path=srt, output_dir=td_p / "o02o", covers_dir=empty_covers)
+                self.assertTrue(b02_opt["short_mp4_path"].endswith("UD1O_SHORT.mp4"))
                 m_hl.assert_called_once()
 
-                # Mode 09 (16:9): highlight cutter RUNS
+                # Mode 09 (Shortform profile): thumb OFF and _SHORT.mp4 OFF by default
                 m_hl.reset_mock()
                 b09_l = pd.run_delivery_production_suite(mp4, mode="09", episode_id="EP09L", aspect_ratio="16:9", srt_path=srt, output_dir=td_p / "o09l", covers_dir=empty_covers)
-                self.assertTrue(b09_l["short_mp4_path"].endswith("EP09L_SHORT.mp4"))
-                m_hl.assert_called_once()
+                self.assertEqual(b09_l["thumb_path"], "")
+                self.assertEqual(b09_l["short_mp4_path"], "")
+                m_hl.assert_not_called()
 
             # Mode 02 & 09 (9:16 short): highlight cutter SKIPPED
             with (

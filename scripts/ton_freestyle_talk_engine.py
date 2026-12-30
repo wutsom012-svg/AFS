@@ -491,6 +491,9 @@ def _split_sub_cues(text: str, start_s: float, dur_s: float) -> List[Dict[str, A
             buf += w
     if buf.strip():
         lines.append(buf.strip())
+    if len(lines) >= 2 and len(lines[-1]) <= 4 and len(lines[-2]) + len(lines[-1]) <= 26:
+        lines[-2] = lines[-2] + lines[-1]
+        lines.pop()
 
     pairs = ["<br/>".join(lines[i : i + 2]) for i in range(0, len(lines), 2)] or [clean]
     weights = [max(4, len(re.sub(r"<[^>]+>|\s+", "", p))) for p in pairs]
@@ -543,7 +546,7 @@ def build_freestyle_walk_html(
     html, body {
       width: 1080px; height: 1920px; overflow: hidden;
       background: __ROOT_BG__;
-      font-family: "IBM Plex Sans Thai", "Kanit", sans-serif;
+      font-family: "Loma", "IBM Plex Sans Thai", "Kanit", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     #stage { position: relative; width: 720px; height: 1280px; transform: scale(1.5); transform-origin: top left; overflow: hidden; background: __ROOT_BG__; }

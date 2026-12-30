@@ -114,12 +114,19 @@ class TestPipelineModesWiring(unittest.TestCase):
                 mock.patch("production_delivery.auto_highlight_cutter.cut_highlight_short", side_effect=fake_hl) as m_hl,
                 mock.patch("production_delivery.shared_media_core.ffprobe_video_meta", return_value=(1280, 720, 180)),
             ):
-                # Mode 01 (16:9): enabled by default, cuts _SHORT.mp4
+                # Mode 01 (16:9): enabled by default, skips _SHORT.mp4 by default under MODE_DELIVERY_PROFILES
                 b01 = pd.run_delivery_production_suite(mp4, mode="01", episode_id="BOOK01", aspect_ratio="16:9", srt_path=srt, output_dir=td_p / "o01")
                 self.assertTrue(b01["enabled"])
-                self.assertTrue(b01["short_mp4_path"].endswith("BOOK01_SHORT.mp4"))
-                m_hl.assert_called_once()
+                self.assertEqual(b01["short_mp4_path"], "")
+                self.assertTrue(b01["thumb_path"].endswith("BOOK01_thumb.jpg"))
+                m_hl.assert_not_called()
                 m_brand.assert_called_once()
+
+                # Opt-in ENABLE_HIGHLIGHT_CUTTER=true still cuts _SHORT.mp4 for Mode 01
+                with mock.patch.dict(os.environ, {"ENABLE_HIGHLIGHT_CUTTER": "true"}, clear=False):
+                    b01_opt = pd.run_delivery_production_suite(mp4, mode="01", episode_id="BOOK01O", aspect_ratio="16:9", srt_path=srt, output_dir=td_p / "o01o")
+                self.assertTrue(b01_opt["short_mp4_path"].endswith("BOOK01O_SHORT.mp4"))
+                m_hl.assert_called_once()
 
                 # Mode 92 (16:9): enabled by default, NO _SHORT.mp4
                 m_hl.reset_mock()

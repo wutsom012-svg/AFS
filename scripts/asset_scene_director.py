@@ -426,19 +426,48 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
 
     timings: List[Dict[str, Any]] = []
     audio_paths: List[Path] = []
+    manifest_p = audio_dir / "single_shot_manifest.json"
+    master_mp3_p = audio_dir / "episode_voice_master.mp3"
+    ss_manifest: Dict[str, Any] = {}
+    master_dur = 0.0
+    if ss_ok and manifest_p.is_file() and master_mp3_p.is_file():
+        try:
+            ss_manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+            master_dur = _probe_duration(master_mp3_p)
+        except Exception:
+            ss_manifest = {}
+            master_dur = 0.0
+
     t_cur = 0.0
     for i, txt in enumerate(texts, start=1):
-        ap = audio_dir / f"s{i:02d}.mp3"
+        fname = f"s{i:02d}.mp3"
+        ap = audio_dir / fname
         if not (ss_ok and ap.exists() and ap.stat().st_size > 2000):
             if not (ap.exists() and ap.stat().st_size > 2000):
                 _fallback_scene_tts_mp3(txt, ap, gender=gender)
-        has_audio = ap.exists() and ap.stat().st_size > 2000
-        dur = _probe_duration(ap) if has_audio else max(2.6, len(txt) / 12.5)
-        timings.append({"id": i, "start": round(t_cur, 3), "end": round(t_cur + dur, 3), "dur": round(dur, 3), "audio": f"audio/s{i:02d}.mp3"})
+        m_entry = ss_manifest.get(fname) if isinstance(ss_manifest, dict) else None
+        if isinstance(m_entry, dict) and "start" in m_entry and "end" in m_entry:
+            st_m = max(0.0, float(m_entry["start"]))
+            en_m = max(st_m + 0.05, float(m_entry["end"]))
+            if master_dur > 0.5:
+                st_m = min(st_m, max(0.0, master_dur - 0.05))
+                en_m = min(en_m, master_dur)
+            dur = max(0.05, en_m - st_m)
+            timings.append({"id": i, "start": round(st_m, 3), "end": round(en_m, 3), "dur": round(dur, 3), "audio": f"audio/{fname}"})
+            t_cur = max(t_cur, en_m)
+        else:
+            has_audio = ap.exists() and ap.stat().st_size > 2000
+            dur = _probe_duration(ap) if has_audio else max(2.6, len(txt) / 12.5)
+            timings.append({"id": i, "start": round(t_cur, 3), "end": round(t_cur + dur, 3), "dur": round(dur, 3), "audio": f"audio/{fname}"})
+            t_cur += dur
         audio_paths.append(ap)
-        t_cur += dur
 
-    total_dur = round(t_cur, 3)
+    if timings and master_dur > 0.5:
+        timings[-1]["end"] = round(master_dur, 3)
+        timings[-1]["dur"] = round(max(0.05, master_dur - timings[-1]["start"]), 3)
+        total_dur = round(master_dur, 3)
+    else:
+        total_dur = round(t_cur, 3)
 
     rendered_scenes_html = []
     scene_bg_paths: List[str] = []
@@ -505,14 +534,14 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 <style>
   * {{ box-sizing:border-box; margin:0; padding:0; }}
-  html, body {{ width:1080px; height:1920px; overflow:hidden; background:#090d16; }}
+  html, body {{ width:1080px; height:1920px; overflow:hidden; background:#090d16; font-family:'Loma','Kanit',sans-serif; }}
   .shadian-scene {{ position:fixed; inset:0; width:1080px; height:1920px; opacity:0; visibility:hidden; }}
   .shadian-scene.active {{ opacity:1; visibility:visible; }}
   .bg-layer {{ position:absolute; inset:-40px; background-size:cover; background-position:center; z-index:10; }}
   .mid-actors {{ position:absolute; inset:0; z-index:20; pointer-events:none; }}
   .fg-prop {{ position:absolute; left:50%; bottom:12%; transform:translateX(-50%); width:94%; max-height:42%; object-fit:contain; z-index:28; filter:drop-shadow(0 12px 24px rgba(0,0,0,0.45)); }}
   .fg-actors {{ position:absolute; inset:0; z-index:35; pointer-events:none; }}
-  .actor-sprite {{ position:absolute; bottom:16%; object-fit:contain; filter:drop-shadow(0 14px 20px rgba(0,0,0,0.42)); }}
+  .actor-sprite {{ position:absolute; bottom:26%; object-fit:contain; filter:drop-shadow(0 14px 20px rgba(0,0,0,0.42)); }}
   .slot-center_mid {{ left:50%; transform:translateX(-50%); height:54%; }}
   .slot-right_mid {{ right:6%; height:52%; }}
   .slot-left_mid {{ left:6%; height:52%; }}
@@ -574,7 +603,13 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     html_path.write_text(html_str, encoding="utf-8")
 
     show_subs = os.environ.get("SHOW_SUBTITLES", "true").strip().lower() not in ("false", "0", "no", "off")
-    kmap = build_karaoke_map_for_scenes(texts, audio_paths, category="anime", enabled=show_subs)
+    kmap = build_karaoke_map_for_scenes(
+        texts,
+        audio_paths,
+        category="anime",
+        enabled=show_subs,
+        scene_bounds=[(float(tm["start"]), float(tm["end"])) for tm in timings],
+    )
     (out_dir / "karaoke_map.json").write_text(json.dumps(kmap, ensure_ascii=False), encoding="utf-8")
 
     os.environ["COMIC_ACTION_FX"] = "true"

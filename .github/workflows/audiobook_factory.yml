@@ -226,7 +226,7 @@ jobs:
 
       - name: Install Dependencies (FFmpeg, Python, Playwright)
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-thai-tlwg fonts-tlwg-loma >/dev/null
           mkdir -p _fonts
           curl -fsSL "https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-Bold.ttf" -o _fonts/Kanit-Bold.ttf || true
           pip install -q pyyaml requests pillow numpy edge-tts gTTS pythainlp pypdf
@@ -317,6 +317,7 @@ jobs:
           GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
           PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
           ENABLE_PRODUCTION_SUITE: 'true'
+          STRICT_QC_GATE: 'true'
           TG_YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
           TG_YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}
           TG_TRIPITAKA_BOT_TOKEN: ${{ secrets.TG_TRIPITAKA_BOT_TOKEN }}

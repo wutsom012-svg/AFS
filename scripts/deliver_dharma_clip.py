@@ -72,6 +72,8 @@ def main() -> None:
                     raw_scene_images=meta.get("scene_images") or None,
                 )
         except Exception as _pd_ex:
+            if type(_pd_ex).__name__ == "QCGateBlockedError":
+                raise
             print(f"⚠️ [ProdSuite] ข้ามชั่วคราว (ไม่ทำให้ส่งคลิปเดิมพัง): {str(_pd_ex)[:140]}", flush=True)
             prod_bundle = {}
 

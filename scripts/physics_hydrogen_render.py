@@ -79,7 +79,7 @@ window.initGame = function(W, H, SEED, DURATION, HOOK_TITLE) {
   _W = W; _H = H; _cx = W / 2; _cy = H * 0.55;
   _scale = Math.min(W, H) / 720.0;
   _rngState = (SEED >>> 0) || 12345;
-  _hook = HOOK_TITLE || "ลูกบอลจะหนีครบ 8 วงทันไหม?!";
+  _hook = HOOK_TITLE || "ลูกบอลจะหนีครบ 8 วงทันไหม";
   const maxR = Math.min(W, H) * 0.42;
   const cols = ["#00f5ff", "#52b7ff", "#9b7dff", "#e056fd", "#ff4d94", "#ff884d", "#ffd32a", "#0be881"];
   _rings = [];
@@ -210,16 +210,17 @@ window.stepAndDraw = function(ctx, t, dt, frameIdx, sfx) {
   ctx.globalAlpha = 1;
   ctx.restore();
 
+  const maxTw = _W * 0.86;
   ctx.textAlign = "center";
-  ctx.font = `bold ${Math.round(38 * _scale)}px Waree, Loma, sans-serif`;
+  ctx.font = `bold ${Math.round(38 * _scale)}px Loma, Waree, sans-serif`;
   ctx.lineWidth = Math.round(6 * _scale); ctx.strokeStyle = "#000000"; ctx.fillStyle = "#fff59d";
-  ctx.strokeText(_hook, _W / 2, _H * 0.09);
-  ctx.fillText(_hook, _W / 2, _H * 0.09);
+  ctx.strokeText(_hook, _W / 2, _H * 0.09, maxTw);
+  ctx.fillText(_hook, _W / 2, _H * 0.09, maxTw);
 
-  ctx.font = `bold ${Math.round(28 * _scale)}px Waree, Loma, sans-serif`;
+  ctx.font = `bold ${Math.round(28 * _scale)}px Loma, Waree, sans-serif`;
   ctx.fillStyle = "#80ecff";
-  ctx.strokeText(`ทะลุแล้ว ${_broken} / 8 วง`, _W / 2, _H * 0.145);
-  ctx.fillText(`ทะลุแล้ว ${_broken} / 8 วง`, _W / 2, _H * 0.145);
+  ctx.strokeText(`ทะลุแล้ว ${_broken} / 8 วง`, _W / 2, _H * 0.145, maxTw);
+  ctx.fillText(`ทะลุแล้ว ${_broken} / 8 วง`, _W / 2, _H * 0.145, maxTw);
 };
 """
 
@@ -229,7 +230,7 @@ HTML_SHELL = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <style>
 html, body { margin: 0; padding: 0; background: #070913; overflow: hidden; }
-canvas { display: block; }
+canvas { display: block; width: __W__px; height: __H__px; }
 </style>
 </head>
 <body>
@@ -289,6 +290,14 @@ window.__FRAME__ = function(tNow, dt, frameIdx) {
 """
 
 
+def _sanitize_thai_punct(text: str) -> str:
+    s = str(text or "").strip()
+    s = re.sub(r"[!！]{2,}", "!", s)
+    s = re.sub(r"[?？]{2,}", "?", s)
+    s = re.sub(r"!\?|\?!", "", s)
+    return s.strip()
+
+
 def clean_json_text(raw: str) -> str:
     from gemini_client import clean_json_fence
 
@@ -298,7 +307,7 @@ def clean_json_text(raw: str) -> str:
 def call_hydrogen_json(prompt_text: str, keys: list[str]):
     from gemini_client import generate_content_with_rotation, parse_json_lenient
 
-    models_to_try = list(dict.fromkeys(["gemini-3.1-flash-lite", "gemini-2.5-flash", "gemini-flash-latest", MODEL_NAME]))
+    models_to_try = list(dict.fromkeys(["gemini-2.5-flash", "gemini-3.8-flash", MODEL_NAME, "gemini-3.1-flash-lite"]))
 
     def _validate_game(raw_t: str):
         obj, ok = parse_json_lenient(raw_t, expect="dict")
@@ -364,22 +373,28 @@ def build_generation_prompt(user_prompt: str, style_label: str) -> str:
    - sfx.bass(gain) — ซับเบสกระแทกตอนชนแรงหรือจุดพีค
    - sfx.shatter(gain) — เสียงแตก/ปลดล็อกด่าน/คูณจำนวน
    - sfx.tick(gain) — เสียงติ๊กเบาๆ (จำกัดไม่เกิน 2 เสียงต่อเฟรมเพื่อไม่ให้เสียงแตก)
-5. งานภาพระดับสตูดิโอนีออน (Visual Polish):
+5. งานภาพระดับสตูดิโอนีออน & สัดส่วนสมมาตร (Visual Polish & Symmetry):
+   - **ห้ามใช้ ctx.scale(sx, sy) ที่ sx != sy** ให้ใช้การสเกลวงกลม/รัศมีด้วย `Math.min(W, H)` เสมอ เพื่อไม่ให้วงกลมหรือลูกบอลเบี้ยวเป็นวงรี
+   - เว้นพื้นที่ปลอดภัยด้านล่าง 22% (y > H * 0.78) ให้โล่งสะอาด ไม่วางข้อความหรือ UI ซ้อนมุมขวาล่าง
    - พื้นหลังเข้มไล่เฉด (createRadialGradient) + เอฟเฟกต์เรืองแสง (ctx.shadowBlur, ctx.shadowColor) + หางแสงเคลื่อนที่ (motion trail) + อนุภาคประกายไฟ (particles) + สั่นจอเบาๆ (screen shake)
-   - วาดหัวข้อฮุกภาษาไทยด้านบนจอด้วยฟอนต์ "bold 36px Waree, Loma, sans-serif" (สีเหลืองอ่อน/ขาว ขอบดำหนา 6px จัดกลางจอ ไม่ออกนอกขอบซ้ายขวา) พร้อมตัวนับคะแนน/จำนวน/HP สดๆ
+   - วาดหัวข้อฮุกภาษาไทยด้านบนจอด้วยฟอนต์ "bold 36px Loma, Waree, sans-serif" พร้อมพารามิเตอร์ `maxWidth = W * 0.86` (สีเหลืองอ่อน/ขาว ขอบดำหนา 6px จัดกลางจอ ไม่ออกนอกขอบซ้ายขวา) พร้อมตัวนับคะแนน/จำนวน/HP สดๆ
+   - ห้ามใช้เครื่องหมาย `?` หรือ `!` ซ้อนกัน (`?!`, `!!`, `??`) ใน hook_title หรือ caption
    - ออกแบบจังหวะให้มีจุดพีคและบทสรุปชัดเจนก่อนจบเวลา {DURATION_SEC} วินาที
 
 ตอบกลับเป็น JSON ตามโครงสร้างนี้เท่านั้น:
 {{
   "game_title": "ชื่อเกมภาษาไทยสั้นๆ",
-  "hook_title": "ข้อความฮุกหัวคลิปภาษาไทยสั้นกระชับ (ไม่เกิน 28 ตัวอักษร เพื่อไม่ให้ล้นจอ)",
-  "caption": "แคปชันภาษาไทยชวนคอมเมนต์ + แฮชแท็ก #ฟิสิกส์ #เกมฟิสิกส์ #simulation #satisfying",
+  "hook_title": "ข้อความฮุกหัวคลิปภาษาไทยสั้นกระชับ (ไม่เกิน 28 ตัวอักษร เพื่อไม่ให้ล้นจอ ไม่มี ?! หรือ !!)",
+  "caption": "แคปชันภาษาไทยสั้น 1-2 บรรทัด + แฮชแท็ก #Shorts #ฟิสิกส์ #เกมฟิสิกส์ #satisfying",
   "js_code": "// Pure JavaScript defining window.initGame and window.stepAndDraw"
 }}"""
 
 
-def _check_physics_frames_active(sample_jpegs: list[bytes]) -> tuple[bool, str]:
-    """Verify sampled canvas frames have non-blank playfield content and visible motion."""
+def _check_physics_frames_active(
+    sample_jpegs: list[bytes],
+    expected_size: tuple[int, int] | None = None,
+) -> tuple[bool, str]:
+    """Verify sampled canvas frames match expected size (if given), have non-blank playfield content, and move."""
     if len(sample_jpegs) < 2:
         return False, "Not enough sampled frames for activity check"
     import io
@@ -391,6 +406,8 @@ def _check_physics_frames_active(sample_jpegs: list[bytes]) -> tuple[bool, str]:
         with Image.open(io.BytesIO(jb)) as im:
             rgb = im.convert("RGB")
             iw, ih = rgb.size
+            if expected_size is not None and (iw, ih) != tuple(expected_size):
+                return False, f"Canvas frame size mismatch: got {iw}x{ih}, expected {expected_size[0]}x{expected_size[1]}"
             crop = rgb.crop((0, int(ih * 0.18), iw, int(ih * 0.90)))
             st = ImageStat.Stat(crop)
             max_std = max(max_std, max(st.stddev))
@@ -538,10 +555,11 @@ def test_and_render(js_code: str, hook_title: str, seed_val: int, tmp_dir: Path,
 
     total_frames = DURATION_SEC * FPS
     dt = 1.0 / FPS
+    dar_str = "16/9" if W >= H else "9/16"
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-        page = browser.new_page(viewport={"width": W, "height": H})
+        page = browser.new_page(viewport={"width": W, "height": H}, device_scale_factor=1)
         page.goto(html_file.resolve().as_uri(), wait_until="load")
 
         boot = page.evaluate("([s, d, h]) => window.__BOOT__(s, d, h)", [seed_val, DURATION_SEC, hook_title])
@@ -567,7 +585,7 @@ def test_and_render(js_code: str, hook_title: str, seed_val: int, tmp_dir: Path,
             browser.close()
             return False, "Canvas appears blank (JPEG output too small)", []
 
-        active_ok, active_reason = _check_physics_frames_active(sample_jpegs)
+        active_ok, active_reason = _check_physics_frames_active(sample_jpegs, expected_size=(W, H))
         if not active_ok:
             browser.close()
             return False, active_reason, []
@@ -577,6 +595,7 @@ def test_and_render(js_code: str, hook_title: str, seed_val: int, tmp_dir: Path,
             "ffmpeg", "-y", "-v", "error",
             "-f", "image2pipe", "-vcodec", "mjpeg", "-r", str(FPS),
             "-i", "-",
+            "-vf", f"scale={W}:{H},setsar=1,setdar={dar_str}",
             "-c:v", "libx264", "-preset", "fast", "-crf", "19",
             "-pix_fmt", "yuv420p",
             str(raw_mp4),
@@ -614,18 +633,21 @@ def main():
     raw_mp4 = tmp_dir / "video_only.mp4"
     wav_file = tmp_dir / "audio.wav"
 
-    game_title = "เกมฟิสิกส์นีออน"
-    hook_title = "ลูกบอลจะหนีครบ 8 วงทันไหม?!"
-    caption = "🧪 เกมจำลองฟิสิกส์สุดเพลิน!\n#ฟิสิกส์ #เกมฟิสิกส์ #simulation #satisfying"
+    fb_title = "ลูกบอลนีออนหนีวงแหวน 8 ชั้น"
+    fb_hook = "ลูกบอลจะหนีครบ 8 วงทันไหม"
+    fb_caption = "ลูกบอลนีออนเด้งหนีวงแหวนหมุน 8 ชั้นจนแตกครบทุกวง\n#Shorts #ฟิสิกส์ #เกมฟิสิกส์ #satisfying"
+    game_title = fb_title
+    hook_title = fb_hook
+    caption = fb_caption
     js_code = FALLBACK_JS
 
     if keys:
         base_prompt = build_generation_prompt(PHYSICS_PROMPT, GAME_STYLE)
         gen = call_hydrogen_json(base_prompt, keys)
         if gen and gen.get("js_code"):
-            game_title = str(gen.get("game_title") or game_title).strip()
-            hook_title = str(gen.get("hook_title") or hook_title).strip()[:36]
-            caption = str(gen.get("caption") or caption).strip()
+            game_title = _sanitize_thai_punct(gen.get("game_title") or game_title) or fb_title
+            hook_title = _sanitize_thai_punct(gen.get("hook_title") or hook_title)[:36] or fb_hook
+            caption = _sanitize_thai_punct(gen.get("caption") or caption) or fb_caption
             js_code = str(gen["js_code"]).strip()
 
     ok, err, events = test_and_render(js_code, hook_title, seed_val, tmp_dir, raw_mp4)
@@ -640,11 +662,17 @@ def main():
         )
         fixed = call_hydrogen_json(repair_prompt, keys)
         if fixed and fixed.get("js_code"):
+            game_title = _sanitize_thai_punct(fixed.get("game_title") or game_title) or fb_title
+            hook_title = _sanitize_thai_punct(fixed.get("hook_title") or hook_title)[:36] or fb_hook
+            caption = _sanitize_thai_punct(fixed.get("caption") or caption) or fb_caption
             js_code = str(fixed["js_code"]).strip()
             ok, err, events = test_and_render(js_code, hook_title, seed_val, tmp_dir, raw_mp4)
 
     if not ok:
-        print(f"⚠️ สลับไปใช้ Neon Physics Fallback เพื่อให้คลิปส่งออกสำเร็จ (สาเหตุ: {err})", flush=True)
+        print(f"⚠️ สลับไปใช้ Neon Physics Fallback พร้อมรีเซ็ตชื่อ/ฮุกให้ตรงเกม (สาเหตุ: {err})", flush=True)
+        game_title = fb_title
+        hook_title = fb_hook
+        caption = fb_caption
         ok, err, events = test_and_render(FALLBACK_JS, hook_title, seed_val, tmp_dir, raw_mp4)
         assert ok, f"❌ Fallback render failed: {err}"
 
