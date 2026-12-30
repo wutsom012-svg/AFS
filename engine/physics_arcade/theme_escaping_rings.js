@@ -540,6 +540,7 @@
     return {
       step: function (ctx, dt) {
         stepPhysics(dt);
+        rt.updateWatermark(dt);
         drawFrame(ctx);
         var done = (phase !== "playing" && holdTimer >= HOLD_SEC) || tReal >= 40.0;
         return { t: tReal, done: done, phase: phase };
@@ -564,6 +565,7 @@
           floorViolations: rt.telemetry.floorViolations,
           maxSpeedObserved: Number(rt.telemetry.maxSpeedObserved.toFixed(2)),
           texts: rt.getTexts(),
+          watermark: rt.getWatermarkState(),
           climaxValid: (
             phase === "escaped" &&
             ringsCleared === RING_COUNT &&

@@ -473,6 +473,96 @@ class TestMode08PhysicsFixes(unittest.TestCase):
                     self.assertIn("SLOW-MO", texts)
                     self.assertIn(f"DID YOU GUESS {dbg['winningAttempt']}?", texts)
 
+                wm = dbg.get("watermark")
+                self.assertIsInstance(wm, dict, f"Missing watermark state in {mode}")
+                self.assertEqual(wm["text"], "@wureq")
+                self.assertGreaterEqual(wm["opacity"], 0.22)
+                self.assertLessEqual(wm["opacity"], 0.28)
+                self.assertGreaterEqual(wm["speed"], 85.0)
+                self.assertLessEqual(wm["speed"], 110.0)
+                self.assertGreaterEqual(wm["bounces"], 1, f"Expected watermark to bounce at least once in {mode}: {wm}")
+                self.assertGreaterEqual(wm["x"], wm["minX"])
+                self.assertLessEqual(wm["x"], wm["maxX"])
+                self.assertGreaterEqual(wm["y"], wm["minY"])
+                self.assertLessEqual(wm["y"], wm["maxY"])
+
+    def test_dvd_bouncing_watermark_physics_color_and_bounds(self) -> None:
+        if not shutil.which("node"):
+            self.skipTest("node required for DVD watermark simulation test")
+
+        eng_dir = ROOT / "engine" / "physics_arcade"
+        for theme_file in (
+            "theme_escaping_rings.js",
+            "theme_mega_rings.js",
+            "theme_exp_wall_race.js",
+            "theme_ramp_rank_drop.js",
+        ):
+            src = (eng_dir / theme_file).read_text(encoding="utf-8")
+            wm_idx = src.find("rt.drawWatermark(ctx);")
+            hud_idx = src.find("rt.drawGlowText(ctx,", wm_idx + 1)
+            self.assertGreater(wm_idx, 0, f"Missing rt.drawWatermark(ctx) in {theme_file}")
+            self.assertGreater(hud_idx, wm_idx, f"Watermark must be drawn before Top HUD in {theme_file}")
+
+        node_script = r"""
+const Core = require("./engine/physics_arcade/core.js");
+const rtA = Core.createRuntime({ mode: "escaping_rings_timer", width: 1080, height: 1920, fps: 60, seed: 42001, headless: true });
+const rtB = Core.createRuntime({ mode: "escaping_rings_timer", width: 1080, height: 1920, fps: 60, seed: 42001, headless: true });
+
+const initA = rtA.getWatermarkState();
+const initB = rtB.getWatermarkState();
+
+const sidesHit = {};
+const colorsSeen = {};
+colorsSeen[initA.color] = true;
+
+let prevBounces = 0;
+let lastColor = initA.color;
+let colorChangedOnBounce = true;
+const dt = 1 / 60;
+for (let i = 0; i < 60 * 60; i++) {
+  const sA = rtA.updateWatermark(dt);
+  rtB.updateWatermark(dt);
+  if (sA.bounces > prevBounces) {
+    sidesHit[sA.lastBounceSide] = true;
+    if (sA.color === lastColor && Core.WATERMARK_COLORS.length > 1) {
+      colorChangedOnBounce = false;
+    }
+    lastColor = sA.color;
+    colorsSeen[sA.color] = true;
+    prevBounces = sA.bounces;
+  }
+}
+
+const endA = rtA.getWatermarkState();
+const endB = rtB.getWatermarkState();
+console.log(JSON.stringify({
+  init: initA,
+  end: endA,
+  deterministic: initA.x === initB.x && initA.y === initB.y && endA.x === endB.x && endA.y === endB.y && endA.bounces === endB.bounces && endA.color === endB.color,
+  sidesHit: Object.keys(sidesHit).sort(),
+  colorsCount: Object.keys(colorsSeen).length,
+  colorChangedOnBounce,
+}));
+"""
+        proc = subprocess.run(
+            ["node", "-e", node_script],
+            cwd=str(ROOT),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        data = json.loads(proc.stdout.strip())
+        self.assertTrue(data["deterministic"], data)
+        self.assertNotEqual((data["init"]["x"], data["init"]["y"]), (data["end"]["x"], data["end"]["y"]))
+        self.assertGreaterEqual(data["init"]["opacity"], 0.22)
+        self.assertLessEqual(data["init"]["opacity"], 0.28)
+        self.assertGreaterEqual(data["init"]["speed"], 85.0)
+        self.assertLessEqual(data["init"]["speed"], 110.0)
+        self.assertEqual(data["sidesHit"], ["bottom", "left", "right", "top"], data)
+        self.assertGreaterEqual(data["colorsCount"], 2, data)
+        self.assertTrue(data["colorChangedOnBounce"], data)
+        self.assertGreaterEqual(data["end"]["bounces"], 4, data)
+
     def test_arcade_engine_playwright_renders_1080x1920_active_frames(self) -> None:
         if phr.sync_playwright is None:
             self.skipTest("playwright required for Canvas2D render test")
@@ -481,6 +571,8 @@ class TestMode08PhysicsFixes(unittest.TestCase):
 
         html_file = ROOT / "engine" / "physics_arcade" / "index.html"
         jpegs = []
+        wm_start = None
+        wm_end = None
         with phr.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
             page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)
@@ -490,12 +582,14 @@ class TestMode08PhysicsFixes(unittest.TestCase):
                 {"mode": "escaping_rings_timer", "seed": 42001, "width": 1080, "height": 1920, "fps": 30, "params": {}},
             )
             self.assertTrue(boot["ok"])
+            wm_start = page.evaluate("() => window.getWatermarkState()")
             for fr in range(65):
                 page.evaluate("(d) => window.stepFrame(d)", 1.0 / 30.0)
                 if fr in (0, 20, 40, 64):
                     url = page.evaluate("(q) => window.captureFrame(q)", 0.85)
                     self.assertTrue(url.startswith("data:image/jpeg;base64,"))
                     jpegs.append(base64.b64decode(url.split(",", 1)[1]))
+            wm_end = page.evaluate("() => window.getWatermarkState()")
             events = page.evaluate("() => window.getEvents()")
             dbg = page.evaluate("() => window.getDebugState()")
             browser.close()
@@ -504,6 +598,7 @@ class TestMode08PhysicsFixes(unittest.TestCase):
         self.assertTrue(ok, reason)
         self.assertGreater(len(events), 0)
         self.assertIn("@wureq", dbg["texts"])
+        self.assertNotEqual((wm_start["x"], wm_start["y"]), (wm_end["x"], wm_end["y"]))
 
     def test_audio_synth_48khz_instruments_polyphony_and_mastering(self) -> None:
         import wave

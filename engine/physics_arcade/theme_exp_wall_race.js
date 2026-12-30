@@ -523,6 +523,7 @@
     return {
       step: function (ctx, dt) {
         stepPhysics(dt);
+        rt.updateWatermark(dt);
         drawFrame(ctx);
         var done = (phase === "finished" && holdTimer >= HOLD_SEC) || tReal >= 40.0;
         return { t: tReal, done: done, phase: phase };
@@ -546,6 +547,7 @@
           floorViolations: rt.telemetry.floorViolations,
           maxSpeedObserved: Number(rt.telemetry.maxSpeedObserved.toFixed(2)),
           texts: rt.getTexts(),
+          watermark: rt.getWatermarkState(),
           climaxValid: (
             phase === "finished" &&
             winner === "3X" &&

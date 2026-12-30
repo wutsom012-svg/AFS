@@ -5,6 +5,15 @@
   var FONT_DISPLAY = '"Montserrat", "Inter", "Liberation Sans", "DejaVu Sans", sans-serif';
   var FONT_UI = '"Inter", "Montserrat", "Liberation Sans", "DejaVu Sans", sans-serif';
   var WATERMARK_TEXT = "@wureq";
+  var WATERMARK_OPACITY = 0.25;
+  var WATERMARK_COLORS = [
+    "#7dd3fc", // pastel sky cyan
+    "#f9a8d4", // pastel pink
+    "#6ee7b7", // pastel mint
+    "#fde047", // pastel butter yellow
+    "#c4b5fd", // pastel lavender
+    "#fdba74", // pastel peach
+  ];
 
   var MIDI_MELODIES = {
     interstellar_am: [
@@ -443,6 +452,114 @@
     };
   }
 
+  function createWatermarkState(width, height, seed) {
+    var w = Math.min(200, Math.max(150, Math.round(width * 0.185)));
+    var h = Math.min(60, Math.max(46, Math.round(w * 0.30)));
+    var padX = 16;
+    var padY = 16;
+    var minX = padX;
+    var maxX = Math.max(minX, width - padX - w);
+    var minY = padY;
+    var maxY = Math.max(minY, height - padY - h);
+
+    // Separate deterministic RNG so watermark never perturbs physics RNG streams
+    var wmRng = createRng(((seed >>> 0) ^ 0x51f15e3d) >>> 0);
+    var startX = lerp(minX + (maxX - minX) * 0.18, minX + (maxX - minX) * 0.82, wmRng());
+    var startY = lerp(minY + (maxY - minY) * 0.24, minY + (maxY - minY) * 0.72, wmRng());
+
+    // Gentle diagonal speed strictly within 85-110 px/s (default ~96 px/s)
+    var speed = 96;
+    var angleDeg = 34 + wmRng() * 14; // non-45 deg diagonal avoids trapped 2-point loops
+    var angle = angleDeg * (Math.PI / 180);
+    var signX = wmRng() < 0.5 ? 1 : -1;
+    var signY = wmRng() < 0.5 ? 1 : -1;
+    var colorIndex = Math.floor(wmRng() * WATERMARK_COLORS.length);
+
+    return {
+      text: WATERMARK_TEXT,
+      x: clamp(startX, minX, maxX),
+      y: clamp(startY, minY, maxY),
+      w: w,
+      h: h,
+      vx: Math.cos(angle) * speed * signX,
+      vy: Math.sin(angle) * speed * signY,
+      speed: speed,
+      opacity: WATERMARK_OPACITY,
+      colorIndex: colorIndex,
+      color: WATERMARK_COLORS[colorIndex],
+      bounces: 0,
+      lastBounceSide: null,
+      minX: minX,
+      maxX: maxX,
+      minY: minY,
+      maxY: maxY,
+    };
+  }
+
+  function stepWatermark(wm, dt) {
+    if (!wm || !(dt > 0)) return wm;
+    var d = Math.min(dt, 0.25);
+    wm.x += wm.vx * d;
+    wm.y += wm.vy * d;
+
+    var bounced = false;
+    if (wm.x <= wm.minX) {
+      wm.x = wm.minX + (wm.minX - wm.x);
+      wm.vx = Math.abs(wm.vx);
+      wm.lastBounceSide = "left";
+      bounced = true;
+    } else if (wm.x >= wm.maxX) {
+      wm.x = wm.maxX - (wm.x - wm.maxX);
+      wm.vx = -Math.abs(wm.vx);
+      wm.lastBounceSide = "right";
+      bounced = true;
+    }
+
+    if (wm.y <= wm.minY) {
+      wm.y = wm.minY + (wm.minY - wm.y);
+      wm.vy = Math.abs(wm.vy);
+      wm.lastBounceSide = "top";
+      bounced = true;
+    } else if (wm.y >= wm.maxY) {
+      wm.y = wm.maxY - (wm.y - wm.maxY);
+      wm.vy = -Math.abs(wm.vy);
+      wm.lastBounceSide = "bottom";
+      bounced = true;
+    }
+
+    wm.x = clamp(wm.x, wm.minX, wm.maxX);
+    wm.y = clamp(wm.y, wm.minY, wm.maxY);
+
+    if (bounced) {
+      wm.bounces += 1;
+      wm.colorIndex = (wm.colorIndex + 1) % WATERMARK_COLORS.length;
+      wm.color = WATERMARK_COLORS[wm.colorIndex];
+    }
+    return wm;
+  }
+
+  function snapshotWatermark(wm) {
+    return {
+      text: wm.text,
+      x: Number(wm.x.toFixed(2)),
+      y: Number(wm.y.toFixed(2)),
+      w: wm.w,
+      h: wm.h,
+      vx: Number(wm.vx.toFixed(2)),
+      vy: Number(wm.vy.toFixed(2)),
+      speed: Number(Math.hypot(wm.vx, wm.vy).toFixed(2)),
+      opacity: wm.opacity,
+      color: wm.color,
+      colorIndex: wm.colorIndex,
+      bounces: wm.bounces,
+      lastBounceSide: wm.lastBounceSide,
+      minX: wm.minX,
+      maxX: wm.maxX,
+      minY: wm.minY,
+      maxY: wm.maxY,
+    };
+  }
+
   function createRuntime(opts) {
     var mode = String((opts && opts.mode) || "arcade");
     var width = Number((opts && opts.width) || 1080);
@@ -475,6 +592,7 @@
     var fxRng = createRng((seed ^ 0x9e3779b9) >>> 0);
     var trail = createTrailBuffer(width, height, headless);
     var particles = createParticleSystem(fxRng);
+    var watermark = createWatermarkState(width, height, seed);
 
     return {
       mode: mode,
@@ -487,11 +605,19 @@
       fxRng: fxRng,
       trail: trail,
       particles: particles,
+      watermark: watermark,
       events: events,
       telemetry: telemetry,
       trackText: trackText,
       getTexts: function () {
         return textList.slice();
+      },
+      updateWatermark: function (dt) {
+        stepWatermark(watermark, dt);
+        return snapshotWatermark(watermark);
+      },
+      getWatermarkState: function () {
+        return snapshotWatermark(watermark);
       },
       emitEvent: function (ev) {
         events.push({
@@ -552,18 +678,38 @@
         }
         ctx.restore();
       },
-      drawWatermark: function (ctx) {
+      drawWatermark: function (ctx, optDt) {
         trackText(WATERMARK_TEXT);
+        if (optDt != null) {
+          stepWatermark(watermark, optDt);
+        }
         if (headless || !ctx) return;
+
+        var wm = watermark;
+        var col = wm.color || WATERMARK_COLORS[0];
+        var cx = wm.x + wm.w * 0.5;
+        var cy = wm.y + wm.h * 0.5;
+
         ctx.save();
-        ctx.font = "700 30px " + FONT_UI;
-        ctx.textAlign = "left";
+        ctx.globalAlpha = clamp(wm.opacity, 0.22, 0.28);
+
+        // Retro TV / DVD screensaver rounded badge
+        roundRectPath(ctx, wm.x, wm.y, wm.w, wm.h, wm.h * 0.42);
+        ctx.fillStyle = hexToRgba(col, 0.14);
+        ctx.fill();
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = col;
+        ctx.stroke();
+
+        // Crisp centered handle inside badge
+        ctx.font = "800 30px " + FONT_DISPLAY;
+        ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.shadowColor = "rgba(0,0,0,0.72)";
-        ctx.shadowBlur = 8;
-        ctx.shadowOffsetY = 2;
-        ctx.fillStyle = "rgba(255,255,255,0.58)";
-        ctx.fillText(WATERMARK_TEXT, 34, 46);
+        ctx.fillStyle = col;
+        ctx.fillText(WATERMARK_TEXT, cx, cy + 1);
+
         ctx.restore();
       },
     };
@@ -573,6 +719,8 @@
     FONT_DISPLAY: FONT_DISPLAY,
     FONT_UI: FONT_UI,
     WATERMARK_TEXT: WATERMARK_TEXT,
+    WATERMARK_OPACITY: WATERMARK_OPACITY,
+    WATERMARK_COLORS: WATERMARK_COLORS,
     MIDI_MELODIES: MIDI_MELODIES,
     MELODY_KEYS: MELODY_KEYS,
     createRng: createRng,
@@ -592,6 +740,8 @@
     createStarfield: createStarfield,
     drawStarfield: drawStarfield,
     createParticleSystem: createParticleSystem,
+    createWatermarkState: createWatermarkState,
+    stepWatermark: stepWatermark,
     createRuntime: createRuntime,
     themes: {},
     registerTheme: function (name, factory) {
