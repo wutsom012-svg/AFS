@@ -788,6 +788,7 @@ def check_srt_audio_sync(
     intro_duration: float = 0.0,
     outro_duration: float = 0.0,
     max_drift_sec: float = 0.200,
+    mode: str = "",
 ) -> Tuple[Dict[str, Any], List[str]]:
     """Check SRT cue overlaps and drift (<= 200ms) against actual speech end or main content end."""
     if not srt_path or not str(srt_path).strip() or not video_duration or video_duration <= 0:
@@ -801,6 +802,8 @@ def check_srt_audio_sync(
         return {}, []
     if not cues:
         return {}, []
+
+    mc = str(mode or "").strip().zfill(2) if str(mode or "").strip().isdigit() else str(mode or "").strip()
 
     issues: List[str] = []
     overlaps = 0
@@ -818,6 +821,30 @@ def check_srt_audio_sync(
     eff_outro = max(0.0, float(outro_duration or 0.0))
     content_end = max(0.0, float(video_duration) - eff_outro)
 
+    if eff_intro > 0.0 and first_start < max(0.0, eff_intro - 0.25):
+        issues.append(
+            f"ซับไตเติลเริ่มเร็วกว่าการ์ดอินโทร ({first_start:.3f}s < {eff_intro:.3f}s)"
+        )
+
+    # Music/Lyric MV mode (11): continuous instrumental outro naturally extends past final sung lyric;
+    # enforce cue non-overlap & upper bound against video duration instead of narration speech-end drift.
+    if mc == "11":
+        upper_tol = max(0.5, float(max_drift_sec))
+        overflow_ms = round((last_end - content_end) * 1000.0, 1) if last_end > content_end else 0.0
+        if last_end > content_end + upper_tol:
+            issues.append(
+                f"ซับเนื้อร้องเกินความยาวคลิปเพลง +{overflow_ms:.0f}ms (last_end={last_end:.3f}s > content_end={content_end:.3f}s)"
+            )
+        return {
+            "first_cue_start_sec": round(first_start, 3),
+            "last_cue_end_sec": round(last_end, 3),
+            "content_end_sec": round(content_end, 3),
+            "actual_speech_end_sec": None,
+            "drift_ms": overflow_ms,
+            "overlap_count": overlaps,
+            "lyric_music_mode": True,
+        }, issues
+
     actual_end = speech_end_sec
     if actual_end is None and video_path is not None and str(video_path).strip():
         actual_end = detect_actual_speech_end_sec(
@@ -825,11 +852,6 @@ def check_srt_audio_sync(
             intro_duration=eff_intro,
             outro_duration=eff_outro,
             total_duration=video_duration,
-        )
-
-    if eff_intro > 0.0 and first_start < max(0.0, eff_intro - 0.25):
-        issues.append(
-            f"ซับไตเติลเริ่มเร็วกว่าการ์ดอินโทร ({first_start:.3f}s < {eff_intro:.3f}s)"
         )
 
     if actual_end is not None and actual_end > 0.0:
@@ -961,7 +983,7 @@ def check_caption_and_meta(
     if not grp:
         if mc in {"01", "02", "03", "92", "04"}:
             grp = "longform"
-        elif mc in {"05", "07", "08", "09", "11"}:
+        elif mc in {"05", "06", "07", "08", "09", "10", "11"}:
             grp = "shortform"
 
     issues: List[str] = []
@@ -1653,7 +1675,7 @@ def run_qc_gate(
         metrics["voice_bgm_clarity"] = clarity_meta
         issues.extend(clarity_issues)
 
-    # 6) SRT-to-audio sync drift (<= 200ms vs actual speech end)
+    # 6) SRT-to-audio sync drift (<= 200ms vs actual speech end; lyric bounds check for Mode 11)
     if srt_path and str(srt_path).strip() and dur and dur > 0:
         sync_meta, sync_issues = check_srt_audio_sync(
             srt_path,
@@ -1662,6 +1684,7 @@ def run_qc_gate(
             intro_duration=intro_duration,
             outro_duration=outro_duration,
             max_drift_sec=float(max_drift_ms) / 1000.0,
+            mode=mode,
         )
         metrics["sync_drift_ms"] = sync_meta.get("drift_ms")
         metrics["sync_overlap_count"] = sync_meta.get("overlap_count")

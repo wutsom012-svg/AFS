@@ -381,6 +381,62 @@ class TestMode11ThaiMV(unittest.TestCase):
         # Confirm Mode 10 (dharma_studio.yml) was not overwritten
         self.assertTrue((ROOT / ".github" / "workflows" / "dharma_studio.yml").is_file())
 
+    def test_mode11_qc_gate_lyric_outro_sync_and_bounds(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            # 1) Normal Thai MV with 3s instrumental outro after final sung lyric (32s vs 35s) -> PASS
+            srt_ok = td_p / "mv_ok.srt"
+            srt_ok.write_text(
+                "1\n00:00:01,000 --> 00:00:15,000\nใต้แสงจันทร์คืนนี้\n\n"
+                "2\n00:00:16,000 --> 00:00:32,000\nมีเพียงเราสองคนข้างกัน\n",
+                encoding="utf-8",
+            )
+            meta_ok, issues_ok = qg.check_srt_audio_sync(
+                srt_ok,
+                video_duration=35.0,
+                speech_end_sec=35.0,
+                mode="11",
+            )
+            self.assertEqual(issues_ok, [], f"Mode 11 should allow instrumental outro: {issues_ok}")
+            self.assertTrue(meta_ok.get("lyric_music_mode"))
+            self.assertEqual(meta_ok.get("drift_ms"), 0.0)
+
+            # 2) Same SRT in speech mode ("09") MUST still fail speech-end ±200ms drift check
+            _, issues_speech = qg.check_srt_audio_sync(
+                srt_ok,
+                video_duration=35.0,
+                speech_end_sec=35.0,
+                mode="09",
+            )
+            self.assertTrue(any("±200ms" in x for x in issues_speech), f"Speech mode must keep strict sync: {issues_speech}")
+
+            # 3) Mode 11 lyric extending past video end MUST fail
+            srt_over = td_p / "mv_over.srt"
+            srt_over.write_text(
+                "1\n00:00:01,000 --> 00:00:36,200\nเนื้อร้องเกินความยาวคลิป\n",
+                encoding="utf-8",
+            )
+            _, issues_over = qg.check_srt_audio_sync(
+                srt_over,
+                video_duration=35.0,
+                mode="11",
+            )
+            self.assertTrue(any("เกินความยาวคลิปเพลง" in x for x in issues_over), f"Expected overflow error: {issues_over}")
+
+            # 4) Mode 11 overlapping cues MUST still fail
+            srt_overlap = td_p / "mv_overlap.srt"
+            srt_overlap.write_text(
+                "1\n00:00:01,000 --> 00:00:10,000\nท่อนแรก\n\n"
+                "2\n00:00:09,000 --> 00:00:15,000\nท่อนสองทับซ้อน\n",
+                encoding="utf-8",
+            )
+            _, issues_ov = qg.check_srt_audio_sync(
+                srt_overlap,
+                video_duration=35.0,
+                mode="11",
+            )
+            self.assertTrue(any("ทับซ้อนเวลา" in x for x in issues_ov), f"Expected overlap error: {issues_ov}")
+
 
 if __name__ == "__main__":
     unittest.main()
