@@ -193,11 +193,17 @@ def _measure_loudnorm_stats(
     target_lufs: float = TARGET_LUFS,
     true_peak_db: float = TARGET_TRUE_PEAK_DB,
     lra: float = TARGET_LRA,
+    pre_filter: str = "",
     timeout: int = 120,
 ) -> Optional[Dict[str, float]]:
     """Run FFmpeg loudnorm pass 1 to measure program loudness stats for non-pumping linear gain."""
+    base_af = (
+        pre_filter
+        if pre_filter
+        else "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo"
+    )
     probe_af = (
-        "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
+        f"{base_af},"
         f"{build_loudnorm_filter(target_lufs=target_lufs, true_peak_db=true_peak_db, lra=lra)}:print_format=json"
     )
     try:
@@ -390,12 +396,32 @@ def normalize_and_duck_audio(
         ducking_enabled = True
     else:
         if compress_transients:
-            af = (
+            pre_af = (
                 f"aformat=sample_fmts=fltp:sample_rates={int(sample_rate)}:channel_layouts=stereo,"
-                "acompressor=threshold=-16dB:ratio=3:attack=5:release=60,"
-                f"loudnorm=I={_fmt_num(target_lufs)}:TP={_fmt_num(true_peak_db)}:LRA={_fmt_num(lra)}:linear=false,"
-                "alimiter=limit=0.841:level=disabled:attack=5:release=50"
+                "acompressor=threshold=-24dB:ratio=5:attack=2:release=100:makeup=6dB"
             )
+            measured_stats = _measure_loudnorm_stats(
+                in_p,
+                target_lufs=target_lufs,
+                true_peak_db=true_peak_db,
+                lra=lra,
+                pre_filter=pre_af,
+                timeout=min(timeout, 120),
+            )
+            lim_lin = min(0.841, 10 ** (float(true_peak_db) / 20.0))
+            if measured_stats is not None:
+                delta_db = max(-18.0, min(24.0, float(target_lufs) - float(measured_stats["input_i"])))
+                af = (
+                    f"{pre_af},"
+                    f"volume={delta_db:+.2f}dB,"
+                    f"alimiter=limit={lim_lin:.3f}:level=disabled:attack=3:release=50"
+                )
+            else:
+                af = (
+                    f"{pre_af},"
+                    f"loudnorm=I={_fmt_num(target_lufs)}:TP={_fmt_num(true_peak_db)}:LRA={_fmt_num(lra)}:linear=false,"
+                    f"alimiter=limit={lim_lin:.3f}:level=disabled:attack=3:release=50"
+                )
         else:
             if two_pass_linear:
                 measured_stats = _measure_loudnorm_stats(

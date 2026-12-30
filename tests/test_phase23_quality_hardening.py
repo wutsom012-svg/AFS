@@ -247,19 +247,45 @@ class TestPhase3ModeFixes(unittest.TestCase):
             out = Path(td) / "out.mp4"
             inp.write_bytes(b"MP4")
             seen_afs = []
+            json_stderr = (
+                '{\n'
+                '  "input_i": "-24.10",\n'
+                '  "input_tp": "-10.60",\n'
+                '  "input_lra": "5.50",\n'
+                '  "input_thresh": "-34.00",\n'
+                '  "target_offset": "1.23"\n'
+                '}\n'
+            )
 
-            def fake_run(cmd, **_kw):
+            def fake_run_2pass(cmd, **_kw):
                 af = cmd[cmd.index("-af") + 1] if "-af" in cmd else ""
                 seen_afs.append(af)
+                if cmd[-1] == "-":
+                    return mock.MagicMock(returncode=0, stdout="", stderr=json_stderr)
                 Path(cmd[-1]).write_bytes(b"OUT")
                 return _mock_proc(0)
 
-            with mock.patch("audio_mastering.subprocess.run", side_effect=fake_run):
+            with mock.patch("audio_mastering.subprocess.run", side_effect=fake_run_2pass):
                 am.normalize_and_duck_audio(inp, out, auto_pick_bgm=False, compress_transients=True, target_lufs=-14.5, true_peak_db=-1.5)
-            self.assertEqual(len(seen_afs), 1)
-            self.assertTrue(seen_afs[0].startswith("aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"))
-            self.assertIn("acompressor=", seen_afs[0])
-            self.assertIn("linear=false", seen_afs[0])
+            self.assertEqual(len(seen_afs), 2)
+            self.assertTrue(seen_afs[0].startswith("aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,acompressor=threshold=-24dB:ratio=5:attack=2:release=100:makeup=6dB,loudnorm="))
+            self.assertIn("volume=+9.60dB", seen_afs[1])
+            self.assertIn("alimiter=limit=0.841", seen_afs[1])
+
+            seen_fb = []
+
+            def fake_run_fallback(cmd, **_kw):
+                af = cmd[cmd.index("-af") + 1] if "-af" in cmd else ""
+                seen_fb.append(af)
+                if cmd[-1] != "-":
+                    Path(cmd[-1]).write_bytes(b"OUT")
+                return mock.MagicMock(returncode=0, stdout="", stderr="")
+
+            with mock.patch("audio_mastering.subprocess.run", side_effect=fake_run_fallback):
+                am.normalize_and_duck_audio(inp, out, auto_pick_bgm=False, compress_transients=True, target_lufs=-14.5, true_peak_db=-1.5)
+            self.assertEqual(len(seen_fb), 2)
+            self.assertIn("linear=false", seen_fb[1])
+            self.assertIn("alimiter=limit=0.841", seen_fb[1])
 
 
 if __name__ == "__main__":
