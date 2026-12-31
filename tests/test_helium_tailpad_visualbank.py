@@ -284,6 +284,10 @@ class TestMode07TailPadding(unittest.TestCase):
             html_txt = html_p.read_text(encoding="utf-8")
             self.assertIn("Math.max(cue.end, totalDur) + 0.05", html_txt)
             self.assertIn('data-duration="6.78"', html_txt)
+            # SRT last cue must anchor to speech_end (6.18s) so STRICT_QC_GATE SRT drift stays within +-200ms
+            srt_p = Path(meta["srt_path"])
+            self.assertTrue(srt_p.is_file())
+            self.assertIn("--> 00:00:06,180", srt_p.read_text(encoding="utf-8"))
 
 
 class TestVisualBank02BackgroundsIngestion(unittest.TestCase):

@@ -1467,7 +1467,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
                     "scene_image_path": bg_p,
                     "image_prompt": str(sc.get("bg_prompt") or ""),
                     "start_sec": float(tm["start"]),
-                    "end_sec": max(float(tm["start"]) + 0.05, float(tm["end"])),
+                    "end_sec": max(float(tm["start"]) + 0.05, float(tm.get("speech_end") or tm["end"])),
                 }
             )
         srt_file = out_dir / f"{safe_ep}.srt"
