@@ -85,6 +85,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fontconfig fonts-thai-tlwg fonts-tlwg-loma fonts-tlwg-garuda fonts-tlwg-waree fonts-dejavu-core >/dev/null
           sudo mkdir -p /usr/local/share/fonts/cutout-drama
+          sudo curl -fsSL "https://github.com/google/fonts/raw/main/ofl/prompt/Prompt-ExtraBold.ttf" -o /usr/local/share/fonts/cutout-drama/Prompt-ExtraBold.ttf || true
           sudo curl -fsSL "https://github.com/google/fonts/raw/main/ofl/prompt/Prompt-Bold.ttf" -o /usr/local/share/fonts/cutout-drama/Prompt-Bold.ttf || true
           sudo curl -fsSL "https://github.com/google/fonts/raw/main/ofl/prompt/Prompt-SemiBold.ttf" -o /usr/local/share/fonts/cutout-drama/Prompt-SemiBold.ttf || true
           sudo curl -fsSL "https://github.com/google/fonts/raw/main/ofl/notosansthai/NotoSansThai%5Bwdth%2Cwght%5D.ttf" -o /usr/local/share/fonts/cutout-drama/NotoSansThai.ttf || true

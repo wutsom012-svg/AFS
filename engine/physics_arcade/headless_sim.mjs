@@ -52,9 +52,9 @@ function buildParamCandidates(mode, attemptIdx) {
   }
   if (mode === "exp_wall_race") {
     const variants = [
-      { hpScale: 1.0, leftDpsFactor: 1.0, rightDpsFactor: 1.0, holdSec: 3.2 },
-      { hpScale: 1.0, leftDpsFactor: 1.03, rightDpsFactor: 1.02, holdSec: 3.2 },
-      { hpScale: 1.0, leftDpsFactor: 0.97, rightDpsFactor: 0.98, holdSec: 3.2 },
+      { hpScale: 1.0, leftPowerScale: 1.0, rightPowerScale: 1.0, holdSec: 3.2 },
+      { hpScale: 1.0, leftPowerScale: 1.04, rightPowerScale: 1.0, holdSec: 3.2 },
+      { hpScale: 1.0, leftPowerScale: 0.96, rightPowerScale: 1.0, holdSec: 3.2 },
     ];
     return variants[attemptIdx % variants.length];
   }

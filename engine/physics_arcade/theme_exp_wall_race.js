@@ -22,36 +22,50 @@
     var wallSpacing = 128;
     var wallH = 54;
 
-    // Exponentially escalating wall HP curve calibrated so:
-    // - Gold (2.5M constant) dominates early Walls 1..20, then slows sharply on Walls 24..30
-    // - Cyan (1 -> x3 each wall) starts slow on Walls 1..14, then skyrockets past Gold at Wall 29 or 30!
-    // Calibrated HP curve using exact geometric power so per-wall clear rate stays thrilling in 22-34s
+    // Shared exponential wall HP curve calibrated for 100% pure collision-driven damage:
+    // - damagePerHit = teamPower / visibleBallCount (ZERO continuous time-based HP drain)
+    // - Walls 1..14 grow gently with 3^k so Right (1 -> x3 each wall) visibly chunks every wall
+    //   on real bounces while Left (2.5M constant) rockets ahead through early walls.
+    // - Walls 15..30 scale into the multi-million range so Left slows down while Right's x3 power
+    //   explodes past 2.5M and overtakes Gold dramatically at Wall 29 or 30!
     var hpScale = Number(p.hpScale || 1.0);
     var wallMaxHp = [];
     for (var wi = 0; wi < WALL_COUNT; wi++) {
-      var wNum = wi + 1;
-      // Exponential HP curve (in logical damage units)
-      var base = 120 * Math.pow(2.58, wi) * hpScale;
-      wallMaxHp.push(Math.max(10, Math.round(base)));
+      var base;
+      if (wi <= 13) {
+        // Walls 1..14: 4 -> ~3.85M
+        base = 3.6 * Math.pow(2.90, wi) * hpScale;
+      } else {
+        // Walls 15..30: ~3.2M -> ~27M (Gold cruises to Wall 28-29, slows on boss walls 28-30 as 3X overtakes at Wall 29-30)
+        var tailIdx = wi - 14; // 0..15
+        base = (3150000 * Math.pow(1.072, tailIdx) + (wi >= 27 ? 3600000 * Math.pow(wi - 26, 1.75) : 0)) * hpScale;
+      }
+      wallMaxHp.push(Math.max(4, Math.round(base)));
     }
 
-    // Logical ball power vs visual balls (smooth physics bouncing inside each chamber)
+    var GRAVITY = 1520;
+    var leftPowerScale = Number(p.leftPowerScale || p.leftDpsFactor || 1.0);
+    var rightPowerScale = Number(p.rightPowerScale || p.rightDpsFactor || 1.0);
+
+    // Logical ball power vs visual balls (smooth gravity-driven physics bouncing inside each chamber)
     function makeSide(isRight) {
       var balls = [];
-      var initVis = isRight ? 1 : 72;
+      var initVis = isRight ? 1 : 60;
       var x0 = isRight ? rightX0 : leftX0;
       var x1 = isRight ? rightX1 : leftX1;
       for (var i = 0; i < initVis; i++) {
-        var bx = x0 + 26 + rt.physRng() * (chamberW - 52);
-        var by = chamberTop + 55 + rt.physRng() * 140;
-        var ang = Math.PI * 0.28 + rt.physRng() * Math.PI * 0.44;
-        var sp = 560 + rt.physRng() * 210;
+        var bx = isRight
+          ? ((x0 + x1) * 0.5 + (rt.physRng() - 0.5) * 90)
+          : (x0 + 26 + rt.physRng() * (chamberW - 52));
+        var by = chamberTop + 55 + rt.physRng() * 145;
+        var spX = (rt.physRng() * 2 - 1) * (isRight ? 210 : 320);
+        var spY = 120 + rt.physRng() * 180;
         balls.push({
           x: bx,
           y: by,
-          vx: Math.cos(ang) * sp * (rt.physRng() < 0.5 ? -1 : 1),
-          vy: Math.sin(ang) * sp,
-          r: isRight ? 11 : 6.2,
+          vx: spX,
+          vy: spY,
+          r: isRight ? 11.5 : 6.4,
         });
       }
       var walls = [];
@@ -63,6 +77,7 @@
           yWorld: chamberTop + 310 + k * wallSpacing,
           alive: true,
           flash: 0,
+          recoilY: 0,
         });
       }
       return {
@@ -78,6 +93,7 @@
         balls: balls,
         camY: 0,
         finishTime: null,
+        lastHitAudioT: -1,
       };
     }
 
@@ -85,37 +101,34 @@
     var right = makeSide(true);
     var stars = Core.createStarfield(rt.fxRng, 90, W, H, ["#fef08a", "#67e8f9", "#ffffff"]);
 
-    // Smooth visual swarm scaling for Right (capped at 220 crisp additive balls)
+    // Exact visual ball count for Walls 1..5 (1, 3, 9, 27, 81), then smooth cap at 180 crisp additive balls
     function targetRightVisualBalls(cleared) {
-      return Math.min(220, Math.round(Math.pow(1.42, cleared)));
+      if (cleared <= 4) {
+        return Math.round(Math.pow(3, cleared));
+      }
+      return Math.min(180, 81 + (cleared - 4) * 14);
     }
 
     function syncRightBalls() {
       var target = targetRightVisualBalls(right.wallsCleared);
-      var newR = target > 80 ? 5.6 : (target > 24 ? 7.2 : 9.8);
+      var newR = target > 80 ? 5.6 : (target > 24 ? 7.2 : (target > 8 ? 8.8 : 10.6));
       for (var bi = 0; bi < right.balls.length; bi++) {
         right.balls[bi].r = newR;
       }
       var activeWall = right.wallsCleared < WALL_COUNT ? right.walls[right.wallsCleared] : null;
-      var spawnBaseY = activeWall ? (activeWall.yWorld - 130) : (chamberTop + 120);
+      var spawnBaseY = activeWall ? (activeWall.yWorld - 115) : (chamberTop + 120);
       while (right.balls.length < target) {
-        var ang = Math.PI * 0.25 + rt.physRng() * Math.PI * 0.5;
-        var sp = 580 + rt.physRng() * 260;
+        var spX = (rt.physRng() * 2 - 1) * 320;
+        var spY = 60 + rt.physRng() * 210;
         right.balls.push({
           x: right.x0 + 28 + rt.physRng() * (chamberW - 56),
-          y: spawnBaseY + (rt.physRng() - 0.5) * 90,
-          vx: Math.cos(ang) * sp * (rt.physRng() < 0.5 ? -1 : 1),
-          vy: Math.abs(Math.sin(ang) * sp) * -0.5 + 220,
+          y: spawnBaseY + (rt.physRng() - 0.5) * 84,
+          vx: spX,
+          vy: spY,
           r: newR,
         });
       }
     }
-
-    // Calibrated damage per real wall impact so physics collisions drive exact HP drain
-    // Left has strong flat power (fast on Walls 1-19, bogged down after Wall 21)
-    // Right grows x3 every wall (slow on Walls 1-14, explosive finish overtaking at Wall 29-30!)
-    var leftDpsFactor = Number(p.leftDpsFactor || 1.0);
-    var rightDpsFactor = Number(p.rightDpsFactor || 1.0);
 
     var tReal = 0;
     var phase = "racing"; // racing | finished
@@ -125,21 +138,56 @@
     var overtakeWall = null;
     var rightWasBehind = false;
     var totalImpacts = 0;
-    var lastWoodTime = -1;
+    var passiveDrainEvents = 0;
     var lastConfettiT = -1;
     var endChordStep = 0;
 
-    function damageForSide(side, dt) {
-      var k = side.wallsCleared;
-      if (k >= WALL_COUNT) return 0;
-      if (!side.isRight) {
-        // Left: constant 2.5M balls dominates walls 1-24 (~0.74s/wall), slows sharply on walls 25-30 -> W28=23.5s, W29=26.2s, W30=30.3s
-        var expectedLeftDur = k < 25 ? 0.78 : (0.78 + 0.30 * Math.pow(k - 24, 1.52));
-        return (wallMaxHp[k] / expectedLeftDur) * dt * leftDpsFactor;
-      } else {
-        // Right: starts with 1 ball -> x3 each wall! Slow early (~2.2s/wall), explodes to overtake at Wall 29-30 -> W28=24.6s, W29=24.85s, W30=25.1s
-        var expectedRightDur = Math.max(0.22, 2.28 * Math.pow(0.916, k));
-        return (wallMaxHp[k] / expectedRightDur) * dt * rightDpsFactor;
+    function breakActiveWall(side, curW, wallTopWorld) {
+      curW.hp = 0;
+      curW.alive = false;
+      curW.recoilY = 0;
+      side.wallsCleared++;
+      if (side.isRight) {
+        side.logicalCount *= 3;
+        syncRightBalls();
+      }
+      // Visual wall shatter bursts
+      rt.particles.burstSparks(side.cx, wallTopWorld - side.camY + wallH * 0.5, side.accent, 22, 160, 620, 0.52);
+      rt.particles.addShake(side.isRight ? 7.5 : 4.0);
+      rt.emitEvent({
+        t: tReal,
+        type: "wall_break",
+        instrument: "woodblock_rimshot",
+        freq: side.isRight ? (680 + side.wallsCleared * 34) : (420 + side.wallsCleared * 15),
+        dur: 0.22,
+        gain: side.isRight ? 0.28 : 0.20,
+        pan: side.isRight ? 0.74 : 0.26,
+        meta: { side: side.isRight ? "right" : "left", wall: side.wallsCleared },
+      });
+
+      // Track when Right overtakes Left
+      if (right.wallsCleared < left.wallsCleared) {
+        rightWasBehind = true;
+      } else if (rightWasBehind && overtakeWall == null && right.wallsCleared > left.wallsCleared) {
+        overtakeWall = right.wallsCleared;
+      }
+
+      if (side.wallsCleared >= WALL_COUNT && phase === "racing") {
+        side.finishTime = tReal;
+        winner = side.isRight ? "3X" : "GOLD";
+        climaxTime = tReal;
+        phase = "finished";
+        lastConfettiT = 0;
+        rt.particles.burstConfetti(side.cx, chamberTop + 260, [side.color, side.accent, "#ffffff", "#fde047"], 150, Math.PI * 1.9);
+        rt.emitEvent({
+          t: tReal,
+          type: "celebratory_chord",
+          instrument: "piano_glock",
+          midi: 76,
+          dur: 1.2,
+          gain: 0.34,
+          pan: side.isRight ? 0.65 : 0.35,
+        });
       }
     }
 
@@ -147,17 +195,27 @@
       if (side.wallsCleared >= WALL_COUNT) return;
       var curW = side.walls[side.wallsCleared];
       var camTarget = Math.max(0, curW.yWorld - (chamberTop + 310));
-      side.camY = Core.lerp(side.camY, camTarget, Math.min(1, dt * 9));
+      side.camY = Core.lerp(side.camY, camTarget, Math.min(1, dt * 11));
+
+      if (curW.flash > 0) curW.flash = Math.max(0, curW.flash - dt * 7.5);
+      if (curW.recoilY > 0) {
+        curW.recoilY *= Math.pow(0.0004, dt);
+        if (curW.recoilY < 0.05) curW.recoilY = 0;
+      }
 
       var wallTopWorld = curW.yWorld;
       var ceilingWorld = side.camY + chamberTop + 14;
+      var visibleBallCount = Math.max(1, side.balls.length);
+      var teamPower = side.logicalCount * (side.isRight ? rightPowerScale : leftPowerScale);
+      var damagePerHit = teamPower / visibleBallCount;
       var hitThisStep = 0;
-      var hitX = side.cx;
-      var hitY = wallTopWorld - side.camY;
+      var wallBroken = false;
+      var hpBefore = curW.hp;
 
       for (var i = 0; i < side.balls.length; i++) {
         var b = side.balls[i];
-        b.vy += 640 * dt;
+        // Pure gravity downward onto wallTopWorld
+        b.vy += GRAVITY * dt;
         b.x += b.vx * dt;
         b.y += b.vy * dt;
 
@@ -173,18 +231,69 @@
         // Dynamic ceiling inside camera view
         if (b.y - b.r < ceilingWorld) {
           b.y = ceilingWorld + b.r;
-          b.vy = Math.abs(b.vy) * 0.92 + 60;
+          b.vy = Math.max(110, Math.abs(b.vy) * 0.85);
         }
 
-        // Bounce off active HP wall
-        if (b.y + b.r >= wallTopWorld) {
+        // Physical ball-to-wall collision ONLY: HP decreases strictly on exact impact
+        if (!wallBroken && b.y + b.r >= wallTopWorld) {
           b.y = wallTopWorld - b.r - 0.5;
-          b.vy = -Math.max(380, Math.abs(b.vy) * 0.94);
-          b.vx += (rt.physRng() - 0.5) * 90;
+          var minBounce = visibleBallCount <= 9 ? 310 : 280;
+          var maxBounce = visibleBallCount <= 9 ? 385 : 540;
+          var bounceJitter = visibleBallCount <= 9 ? (0.94 + rt.physRng() * 0.12) : (0.76 + rt.physRng() * 0.48);
+          var bounceVy = Core.clamp(Math.abs(b.vy) * 0.88 * bounceJitter, minBounce, maxBounce);
+          b.vy = -bounceVy;
+          b.vx = Core.clamp(b.vx + (rt.physRng() - 0.5) * 140, -480, 480);
+
           hitThisStep++;
-          hitX = b.x;
-          hitY = wallTopWorld - side.camY;
           totalImpacts++;
+
+          // Exact collision HP chunk, border flash, 2-3px recoil nudge, and contact sparks
+          curW.hp = Math.max(0, curW.hp - damagePerHit);
+          curW.flash = 1.0;
+          curW.recoilY = Core.clamp(Math.max(curW.recoilY, 2.2) + 0.5, 2.0, 3.0);
+
+          var contactY = wallTopWorld - side.camY + curW.recoilY;
+          if (!rt.headless && rt.particles.sparks.length < 380) {
+            rt.particles.burstSparks(
+              b.x,
+              contactY,
+              side.color,
+              visibleBallCount <= 9 ? 8 : 4,
+              110,
+              360,
+              0.28
+            );
+          }
+
+          // Sync harmonic hit audio directly to this exact collision frame
+          var minGap = visibleBallCount <= 9
+            ? 0.04
+            : Core.lerp(0.088, 0.036, side.wallsCleared / WALL_COUNT);
+          if (tReal - side.lastHitAudioT >= minGap) {
+            side.lastHitAudioT = tReal;
+            var woodFreq = side.isRight
+              ? 490 + side.wallsCleared * 28
+              : 330 + side.wallsCleared * 11;
+            rt.emitEvent({
+              t: tReal,
+              type: "woodblock",
+              instrument: "woodblock_rimshot",
+              freq: woodFreq,
+              dur: 0.085,
+              gain: side.isRight ? 0.21 : 0.14,
+              pan: side.isRight ? 0.72 : 0.28,
+              meta: {
+                side: side.isRight ? "right" : "left",
+                wall: side.wallsCleared + 1,
+                impactX: Math.round(b.x),
+              },
+            });
+          }
+
+          if (curW.hp <= 0) {
+            wallBroken = true;
+            breakActiveWall(side, curW, wallTopWorld);
+          }
         }
 
         var sp = Math.sqrt(b.vx * b.vx + b.vy * b.vy) || 1;
@@ -195,83 +304,9 @@
         rt.telemetry.maxSpeedObserved = Math.max(rt.telemetry.maxSpeedObserved, Math.min(sp, 1100));
       }
 
-      if (curW.flash > 0) curW.flash = Math.max(0, curW.flash - dt * 6);
-
-      // Visual sparks & accelerating woodblock/rimshot percussion on real ball impacts
-      if (hitThisStep > 0) {
-        curW.flash = 1.0;
-        if (!rt.headless && rt.particles.sparks.length < 360) {
-          rt.particles.burstSparks(hitX, hitY, side.color, side.isRight ? 5 : 3, 90, 320, 0.25);
-        }
-        var minGap = Core.lerp(0.115, 0.042, right.wallsCleared / WALL_COUNT);
-        if (tReal - lastWoodTime >= minGap) {
-          lastWoodTime = tReal;
-          var woodFreq = side.isRight
-            ? 520 + right.wallsCleared * 28
-            : 340 + left.wallsCleared * 11;
-          rt.emitEvent({
-            t: tReal,
-            type: "woodblock",
-            instrument: "woodblock_rimshot",
-            freq: woodFreq,
-            dur: 0.09,
-            gain: side.isRight ? 0.20 : 0.14,
-            pan: side.isRight ? 0.72 : 0.28,
-            meta: { side: side.isRight ? "right" : "left", wall: side.wallsCleared + 1 },
-          });
-        }
-      }
-
-      var baseDmg = damageForSide(side, dt);
-      var hitBoost = hitThisStep > 0 ? 1.06 : 0.98;
-      curW.hp -= baseDmg * hitBoost;
-
-      if (curW.hp <= 0) {
-        curW.hp = 0;
-        curW.alive = false;
-        side.wallsCleared++;
-        if (side.isRight) {
-          side.logicalCount *= 3;
-          syncRightBalls();
-        }
-        // Visual wall shatter bursts
-        rt.particles.burstSparks(side.cx, wallTopWorld - side.camY + wallH * 0.5, side.accent, 22, 160, 620, 0.52);
-        rt.particles.addShake(side.isRight ? 7.5 : 4.0);
-        rt.emitEvent({
-          t: tReal,
-          type: "wall_break",
-          instrument: "woodblock_rimshot",
-          freq: side.isRight ? (680 + side.wallsCleared * 34) : (420 + side.wallsCleared * 15),
-          dur: 0.22,
-          gain: side.isRight ? 0.28 : 0.20,
-          pan: side.isRight ? 0.74 : 0.26,
-          meta: { side: side.isRight ? "right" : "left", wall: side.wallsCleared },
-        });
-
-        // Track when Right overtakes Left
-        if (right.wallsCleared < left.wallsCleared) {
-          rightWasBehind = true;
-        } else if (rightWasBehind && overtakeWall == null && right.wallsCleared > left.wallsCleared) {
-          overtakeWall = right.wallsCleared;
-        }
-
-        if (side.wallsCleared >= WALL_COUNT && phase === "racing") {
-          side.finishTime = tReal;
-          winner = side.isRight ? "3X" : "GOLD";
-          climaxTime = tReal;
-          phase = "finished";
-          lastConfettiT = 0;
-          rt.particles.burstConfetti(side.cx, chamberTop + 260, [side.color, side.accent, "#ffffff", "#fde047"], 150, Math.PI * 1.9);
-          rt.emitEvent({
-            t: tReal,
-            type: "celebratory_chord",
-            instrument: "piano_glock",
-            midi: 76,
-            dur: 1.2,
-            gain: 0.34,
-            pan: side.isRight ? 0.65 : 0.35,
-          });
-        }
+      // Guard telemetry: verify zero HP change ever occurs without a physical impact
+      if (hitThisStep === 0 && curW.hp !== hpBefore) {
+        passiveDrainEvents++;
       }
     }
 
@@ -335,7 +370,7 @@
       for (var wi = 0; wi < WALL_COUNT; wi++) {
         var wl = side.walls[wi];
         if (!wl.alive) continue;
-        var wy = wl.yWorld - side.camY;
+        var wy = wl.yWorld - side.camY + (wl.recoilY || 0);
         if (wy + wallH < chamberTop - 20 || wy > chamberBot + 20) continue;
         var ratio = Core.clamp(wl.hp / wl.maxHp, 0, 1);
         var isFront = wi === side.wallsCleared;
@@ -346,12 +381,12 @@
         Core.roundRectPath(ctx, wx, wy, ww, wallH, 12);
         if (isFront) {
           ctx.shadowColor = wl.flash > 0.2 ? "#ffffff" : side.color;
-          ctx.shadowBlur = 18;
+          ctx.shadowBlur = wl.flash > 0.2 ? 26 : 18;
         }
-        ctx.fillStyle = "rgba(10, 14, 24, 0.90)";
+        ctx.fillStyle = wl.flash > 0.35 ? "rgba(30, 38, 54, 0.94)" : "rgba(10, 14, 24, 0.90)";
         ctx.fill();
-        ctx.strokeStyle = wl.flash > 0.3 ? "#ffffff" : side.color;
-        ctx.lineWidth = isFront ? 3.5 : 2;
+        ctx.strokeStyle = wl.flash > 0.25 ? "#ffffff" : side.color;
+        ctx.lineWidth = isFront ? (wl.flash > 0.25 ? 4.5 : 3.5) : 2;
         ctx.stroke();
 
         // HP bar fill
@@ -542,6 +577,8 @@
           overtakeWall: overtakeWall,
           rightWasBehind: rightWasBehind,
           totalImpacts: totalImpacts,
+          passiveDrainEvents: passiveDrainEvents,
+          collisionDriven: true,
           hudViolations: rt.telemetry.hudViolations,
           wallViolations: rt.telemetry.wallViolations,
           floorViolations: rt.telemetry.floorViolations,
@@ -551,6 +588,7 @@
           climaxValid: (
             phase === "finished" &&
             winner === "3X" &&
+            passiveDrainEvents === 0 &&
             rightWasBehind &&
             overtakeWall != null &&
             overtakeWall >= 29 &&

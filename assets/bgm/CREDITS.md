@@ -25,3 +25,10 @@
 | `dharma/bgm_dharma_02_Infinite_Peace.mp3` | `FreePD.com (archive.org/details/freepd) — Kevin MacLeod` | `CC0-1.0 (Public Domain)` | `misc/Infinite Peace.mp3` |
 | `dharma/bgm_dharma_03_Calm_Sketch_for_Piano.mp3` | `FreePD.com (archive.org/details/freepd) — Kevin MacLeod` | `CC0-1.0 (Public Domain)` | `Page2/Calm Sketch for Piano.mp3` |
 | `dharma/bgm_dharma_04_Piano_Magic_Motive.mp3` | `FreePD.com (archive.org/details/freepd) — Kevin MacLeod` | `CC0-1.0 (Public Domain)` | `romantic/Piano Magic Motive.mp3` |
+| `drama/bgm_drama_01_Emotional_Piano.mp3` | `FreePD.com (archive.org/details/freepd)` | `CC0-1.0 (Public Domain)` | `Page2/Emotional Piano.mp3` |
+| `drama/bgm_drama_02_The_Drama.mp3` | `FreePD.com (archive.org/details/freepd)` | `CC0-1.0 (Public Domain)` | `scoring/The Drama.mp3` |
+| `drama/bgm_drama_03_Driving_Concern.mp3` | `FreePD.com (archive.org/details/freepd)` | `CC0-1.0 (Public Domain)` | `scoring/Driving Concern.mp3` |
+| `comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3` | `FreePD.com (archive.org/details/freepd)` | `CC0-1.0 (Public Domain)` | `upbeat/Happy Whistling Ukulele.mp3` |
+| `comedy/bgm_comedy_02_Funshine.mp3` | `FreePD.com (archive.org/details/freepd)` | `CC0-1.0 (Public Domain)` | `upbeat/Funshine.mp3` |
+| `comedy/bgm_comedy_03_Baltic_Levity.mp3` | `FreePD.com (archive.org/details/freepd)` | `CC0-1.0 (Public Domain)` | `comedy/Baltic Levity.mp3` |
+

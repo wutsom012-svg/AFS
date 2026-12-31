@@ -10,7 +10,14 @@
     src: local('Prompt Bold'), local('Prompt SemiBold'), local('Prompt'),
          local('Kanit SemiBold'), local('Kanit'),
          local('Noto Sans Thai'), local('Loma'), local('Garuda'), local('Waree');
-    font-weight: 400 800;
+    font-weight: 400 700;
+  }
+  @font-face {
+    font-family: 'CutoutThaiHeavy';
+    src: local('Prompt ExtraBold'), local('Prompt Bold'),
+         local('Kanit ExtraBold'), local('Kanit Bold'),
+         local('Noto Sans Thai Bold'), local('Loma Bold'), local('Garuda Bold'), local('Waree Bold');
+    font-weight: 700 900;
   }
 
   * {
@@ -427,47 +434,72 @@
     letter-spacing: 0.25px;
   }
 
-  /* Thumbnail Mode Overlay */
+  /* High-CTR @lhoplay-Style Thumbnail Mode Overlay */
   #thumb-overlay {
     position: absolute;
     inset: 0;
     z-index: 90;
     display: none;
-    background: linear-gradient(90deg, rgba(20,14,10,0.84) 0%, rgba(20,14,10,0.52) 48%, rgba(20,14,10,0.12) 100%);
+    background:
+      radial-gradient(ellipse 52% 78% at 74% 52%, rgba(255, 214, 112, 0.22) 0%, rgba(255, 165, 50, 0.06) 46%, rgba(12, 8, 6, 0.0) 74%),
+      linear-gradient(95deg, rgba(8, 7, 12, 0.90) 0%, rgba(10, 8, 14, 0.74) 44%, rgba(12, 9, 14, 0.14) 66%, rgba(10, 8, 12, 0.30) 100%);
+  }
+  #thumb-badge {
+    position: absolute;
+    left: 54px;
+    top: 46px;
+    font-family: 'CutoutThaiHeavy', 'Noto Sans Thai', 'Loma', 'Garuda', sans-serif;
+    background: linear-gradient(180deg, #ff2e4c 0%, #c40e2a 100%);
+    color: #ffffff;
+    font-size: 56px;
+    font-weight: 900;
+    line-height: 1.05;
+    padding: 14px 44px 16px 44px;
+    border-radius: 22px;
+    border: 6px solid #ffffff;
+    letter-spacing: 0.6px;
+    box-shadow:
+      0 10px 0 rgba(10, 8, 10, 0.92),
+      0 18px 34px rgba(0, 0, 0, 0.75);
+    text-shadow: 0 4px 8px rgba(0, 0, 0, 0.55);
   }
   #thumb-copy {
     position: absolute;
-    left: 96px;
-    top: 170px;
-    width: 980px;
+    left: 58px;
+    top: 280px;
+    width: 940px;
     display: flex;
     flex-direction: column;
-    gap: 24px;
-  }
-  #thumb-badge {
-    align-self: flex-start;
-    background: #d14b3a;
-    color: #fffaf0;
-    font-size: 34px;
-    font-weight: 800;
-    padding: 10px 28px;
-    border-radius: 999px;
-    border: 4px solid #faf7f0;
-    box-shadow: 0 10px 24px rgba(0,0,0,0.35);
+    gap: 28px;
   }
   #thumb-title {
-    color: #fffaf0;
-    font-size: 86px;
-    font-weight: 800;
-    line-height: 1.15;
-    text-shadow: 0 6px 22px rgba(0,0,0,0.72);
+    font-family: 'CutoutThaiHeavy', 'Noto Sans Thai', 'Loma', 'Garuda', sans-serif;
+    color: #ffe600;
+    font-size: 162px;
+    font-weight: 900;
+    line-height: 1.06;
+    letter-spacing: -1.5px;
+    paint-order: stroke fill;
+    -webkit-text-stroke: 26px #09090b;
+    filter: drop-shadow(0 15px 0 #09090b) drop-shadow(0 26px 38px rgba(0, 0, 0, 0.92));
+    word-break: keep-all;
   }
   #thumb-sub {
-    color: #f7dfc0;
-    font-size: 38px;
-    font-weight: 700;
-    line-height: 1.3;
-    text-shadow: 0 4px 14px rgba(0,0,0,0.65);
+    align-self: flex-start;
+    font-family: 'CutoutThaiHeavy', 'Noto Sans Thai', 'Loma', 'Garuda', sans-serif;
+    color: #ffffff;
+    background: linear-gradient(180deg, #ff3b30 0%, #b91c1c 100%);
+    font-size: 70px;
+    font-weight: 900;
+    line-height: 1.12;
+    padding: 16px 38px 18px 38px;
+    border-radius: 20px;
+    border: 6px solid #09090b;
+    paint-order: stroke fill;
+    -webkit-text-stroke: 12px #09090b;
+    box-shadow:
+      0 12px 0 #09090b,
+      0 22px 36px rgba(0, 0, 0, 0.80);
   }
 </style>
 </head>
@@ -562,8 +594,8 @@
 
   <!-- Thumbnail Mode Overlay -->
   <div id="thumb-overlay">
+    <div id="thumb-badge"></div>
     <div id="thumb-copy">
-      <div id="thumb-badge"></div>
       <div id="thumb-title"></div>
       <div id="thumb-sub"></div>
     </div>
@@ -1052,32 +1084,55 @@
       dom.chapterPill.style.display = 'none';
       dom.subWrap.style.opacity = '0';
       dom.watermark.textContent = meta.watermark || STATE.watermark;
+      dom.watermark.style.zIndex = '98';
+      dom.watermark.style.top = '32px';
+      dom.watermark.style.right = '36px';
 
+      // Blurred classroom backdrop under theatrical spotlight contrast
       setImgSrc(dom.bgImg, STATE.bgMap[meta.bg || 'classroom_day'] || Object.values(STATE.bgMap)[0]);
-      dom.bgImg.style.transform = 'scale(1.06)';
-      dom.bgImg.style.filter = 'blur(2px) brightness(0.88)';
+      dom.bgImg.style.transform = 'scale(1.08)';
+      dom.bgImg.style.filter = 'blur(7px) brightness(0.46) contrast(1.16) saturate(1.14)';
+      dom.bgDimmer.style.background = 'rgba(12, 8, 12, 0.34)';
 
-      // Hero Pete on right-center + Countdown Calendar prop
-      const heroEl = dom.heroChars[0];
-      setImgSrc(heroEl, resolveChar('pete', 'determined'));
-      heroEl.style.left = '1210px';
-      heroEl.style.height = '960px';
-      heroEl.style.bottom = '-65px';
-      heroEl.style.opacity = '1';
-      heroEl.style.transform = 'scale(1.04)';
+      // Warm theatrical spotlight focused smoothly onto the hero duo (zero hard beam edge over faces)
+      dom.coneSpot.style.opacity = '0.92';
+      dom.coneSpot.style.transform = 'translate3d(280px, 0px, 0) scale(1.18)';
+      dom.coneBeam.style.opacity = '0';
 
-      const propEl = dom.heroProps[0];
-      setImgSrc(propEl, STATE.propMap.countdown_calendar || Object.values(STATE.propMap)[0]);
-      propEl.style.left = '1510px';
-      propEl.style.top = '110px';
-      propEl.style.height = '340px';
-      propEl.style.opacity = '1';
-      propEl.style.transform = 'rotate(8deg)';
+      const prim = meta.hero_primary || { id: 'pete', emotion: 'determined' };
+      const sec = meta.hero_secondary || { id: 'may', emotion: 'happy' };
 
+      // Secondary hero close-up (May on right-back, large half-body framing, unobstructed face)
+      const mayEl = dom.heroChars[0];
+      setImgSrc(mayEl, resolveChar(sec.id || 'may', sec.emotion || 'happy'));
+      mayEl.style.left = '1360px';
+      mayEl.style.height = '1520px';
+      mayEl.style.bottom = '-620px';
+      mayEl.style.zIndex = '31';
+      mayEl.style.opacity = '1';
+      mayEl.style.filter = 'brightness(1.04) drop-shadow(0 0 30px rgba(255, 224, 130, 0.45)) drop-shadow(0 24px 36px rgba(0, 0, 0, 0.72))';
+      mayEl.style.transform = 'rotate(-2.5deg)';
+
+      // Primary hero close-up (Pete front right-center, dominant half-body framing)
+      const peteEl = dom.heroChars[1];
+      setImgSrc(peteEl, resolveChar(prim.id || 'pete', prim.emotion || 'determined'));
+      peteEl.style.left = '935px';
+      peteEl.style.height = '1660px';
+      peteEl.style.bottom = '-685px';
+      peteEl.style.zIndex = '32';
+      peteEl.style.opacity = '1';
+      peteEl.style.filter = 'brightness(1.07) drop-shadow(0 0 34px rgba(255, 232, 150, 0.50)) drop-shadow(0 28px 42px rgba(0, 0, 0, 0.82))';
+      peteEl.style.transform = 'rotate(2deg)';
+
+      // High-CTR @lhoplay typography + crisp top-corner เต็มเรื่อง badge
+      const headline = String(meta.title || '30 วันก่อนสอบ').trim();
+      const kicker = String(meta.subtitle || 'ย้อนเวลาพลิกชีวิต!').trim();
       dom.thumbOverlay.style.display = 'block';
-      dom.thumbBadge.textContent = meta.badge || 'ละครเสียง 2.5D • 30 วันก่อนสอบ';
-      dom.thumbTitle.textContent = meta.title || 'ย้อนเวลา 30 วัน พิชิต TGAT/TPAT';
-      dom.thumbSub.textContent = meta.subtitle || 'เมื่อชีวิตให้โอกาสแก้ตัวอีกครั้งก่อนเข้าห้องสอบ TCAS';
+      dom.thumbBadge.textContent = meta.badge || 'เต็มเรื่อง';
+      dom.thumbTitle.textContent = headline;
+      dom.thumbTitle.style.fontSize = headline.length > 14 ? '130px' : (headline.length > 10 ? '148px' : '168px');
+      dom.thumbSub.textContent = kicker;
+      dom.thumbSub.style.display = kicker ? 'inline-block' : 'none';
       return true;
     },
   };

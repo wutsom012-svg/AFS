@@ -37,22 +37,30 @@ VOICE_CAST: Dict[str, Dict[str, str]] = {
 
 BGM_MOOD_POOL: Dict[str, List[str]] = {
     "warm_nostalgic": [
+        "assets/bgm/drama/bgm_drama_01_Emotional_Piano.mp3",
         "assets/bgm/dharma/bgm_dharma_03_Calm_Sketch_for_Piano.mp3",
         "assets/bgm/dharma/bgm_dharma_01_River_Meditation.mp3",
     ],
     "emotional_piano": [
+        "assets/bgm/drama/bgm_drama_01_Emotional_Piano.mp3",
+        "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
         "assets/bgm/dharma/bgm_dharma_04_Piano_Magic_Motive.mp3",
         "assets/bgm/dharma/bgm_dharma_02_Infinite_Peace.mp3",
     ],
     "study_focus": [
+        "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
+        "assets/bgm/drama/bgm_drama_01_Emotional_Piano.mp3",
         "assets/bgm/dharma/bgm_dharma_02_Infinite_Peace.mp3",
         "assets/bgm/dharma/bgm_dharma_03_Calm_Sketch_for_Piano.mp3",
     ],
     "tense_clock": [
+        "assets/bgm/drama/bgm_drama_03_Driving_Concern.mp3",
+        "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
+        "assets/bgm/dharma/bgm_dharma_04_Piano_Magic_Motive.mp3",
         "assets/bgm/anime/bgm_anime_03_Beginning_of_Conflict.mp3",
-        "assets/bgm/anime/bgm_anime_04_Dark_Hallway.mp3",
     ],
     "triumph": [
+        "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
         "assets/bgm/anime/bgm_anime_01_Strength_of_the_Titans.mp3",
         "assets/bgm/dharma/bgm_dharma_04_Piano_Magic_Motive.mp3",
     ],
@@ -65,7 +73,14 @@ def resolve_bgm_path(mood: str) -> Optional[Path]:
         p = REPO_ROOT / rel
         if p.exists() and p.stat().st_size > 10_000:
             return p
-    # Fallback to any mp3 inside assets/bgm
+    # Prefer any track in assets/bgm/drama/ first, then clean fallback to assets/bgm/dharma/
+    for folder in ("drama", "dharma"):
+        sub = REPO_ROOT / "assets" / "bgm" / folder
+        if sub.is_dir():
+            for p in sorted(sub.glob("*.mp3")):
+                if p.stat().st_size > 10_000:
+                    return p
+    # Final fallback to any mp3 inside assets/bgm
     for p in sorted((REPO_ROOT / "assets" / "bgm").rglob("*.mp3")):
         if p.stat().st_size > 10_000:
             return p

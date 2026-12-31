@@ -243,6 +243,51 @@ def render_chapter_mp4(
     return out_mp4
 
 
+def derive_thumbnail_headline(title: str) -> Tuple[str, str]:
+    """
+    Extract a punchy 2-4 word mobile-readable Thai primary headline and short accent kicker
+    from a Mode 12 story title for the @lhoplay high-CTR thumbnail layout.
+    """
+    raw = str(title or "").strip()
+    if not raw:
+        return ("30 วันก่อนสอบ", "ย้อนเวลาพลิกชีวิต")
+
+    # Fast high-CTR match for countdown / exam comeback topics (e.g. "ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level")
+    import re as _re
+
+    m_days = _re.search(r"(\d+\s*วัน)", raw)
+    if m_days:
+        days_tok = _re.sub(r"\s+", " ", m_days.group(1)).strip()
+        if any(k in raw for k in ("สอบ", "TGAT", "TPAT", "A-Level", "TCAS", "พิชิต")):
+            kicker = "ย้อนเวลาพลิกชีวิต!" if "ย้อนเวลา" in raw else "ศึกชี้ชะตา ม.6!"
+            return (f"{days_tok}ก่อนสอบ", kicker)
+        return (f"{days_tok}เปลี่ยนชีวิต", "ห้ามพลาดตอนจบ!")
+
+    # General fallback: split into clean short Thai phrases (2-4 punchy words)
+    cleaned = _re.sub(r"[|•\-–—:&/]+", " ", raw)
+    tokens = [tok.strip() for tok in cleaned.split() if tok.strip()]
+    if not tokens:
+        return ("30 วันก่อนสอบ", "ย้อนเวลาพลิกชีวิต")
+
+    primary_parts: List[str] = []
+    for tok in tokens:
+        candidate = " ".join(primary_parts + [tok])
+        if primary_parts and (len(candidate) > 16 or len(primary_parts) >= 3):
+            break
+        primary_parts.append(tok)
+    primary = " ".join(primary_parts) or tokens[0][:16]
+
+    rest = tokens[len(primary_parts) :]
+    kicker_parts: List[str] = []
+    for tok in rest:
+        cand = " ".join(kicker_parts + [tok])
+        if kicker_parts and (len(cand) > 18 or len(kicker_parts) >= 3):
+            break
+        kicker_parts.append(tok)
+    kicker = " ".join(kicker_parts) if kicker_parts else "เรื่องราวสุดเข้มข้น"
+    return (primary, kicker)
+
+
 def render_thumbnail_jpg(
     page,
     title: str,
@@ -250,19 +295,25 @@ def render_thumbnail_jpg(
     asset_root: Path,
     out_jpg: Path,
     watermark_handle: str = "@mititamnan",
-    badge: str = "ละคร 2.5D • ย้อนเวลา 30 วัน",
-    subtitle: str = "ศึกชี้ชะตา TGAT/TPAT & A-Level",
+    badge: str = "เต็มเรื่อง",
+    subtitle: str = "",
     bg: str = "classroom_day",
+    headline: str = "",
 ) -> Path:
-    """Render a crisp 16:9 paper-cutout storybook thumbnail (_thumb.jpg)."""
+    """Render a high-CTR @lhoplay-style 16:9 thumbnail (_thumb.jpg) with pete + may close-up cutouts."""
     out_jpg.parent.mkdir(parents=True, exist_ok=True)
     asset_base_uri = asset_root.resolve().as_uri()
     page.goto(TEMPLATE_PATH.resolve().as_uri(), wait_until="load")
 
+    auto_headline, auto_kicker = derive_thumbnail_headline(title)
+    eff_headline = str(headline or "").strip() or auto_headline
+    eff_kicker = str(subtitle or "").strip() or auto_kicker
+    eff_badge = str(badge or "").strip() or "เต็มเรื่อง"
+
     preload = [
         f"{asset_base_uri}/backgrounds/{bg}.png",
         f"{asset_base_uri}/characters/pete/determined.png",
-        f"{asset_base_uri}/props/countdown_calendar.png",
+        f"{asset_base_uri}/characters/may/happy.png",
     ]
     _preload_urls_on_page(page, preload)
     page.evaluate(
@@ -277,11 +328,13 @@ def render_thumbnail_jpg(
     page.evaluate(
         "(meta) => window.__CUTOUT_STAGE__.renderThumbnail(meta)",
         {
-            "title": title,
-            "badge": badge,
-            "subtitle": subtitle,
+            "title": eff_headline,
+            "badge": eff_badge,
+            "subtitle": eff_kicker,
             "bg": bg,
             "watermark": watermark_handle,
+            "hero_primary": {"id": "pete", "emotion": "determined"},
+            "hero_secondary": {"id": "may", "emotion": "happy"},
         },
     )
     page.screenshot(path=str(out_jpg), type="jpeg", quality=93)

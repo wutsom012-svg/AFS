@@ -315,10 +315,16 @@ def resolve_local_bgm(
 
     root = Path(bgm_root) if bgm_root is not None else DEFAULT_BGM_ROOT
     cat_low = str(category or "").strip().lower()
-    sub = "dharma" if any(hint in cat_low for hint in _DHARMA_CATEGORY_HINTS) else "anime"
+    if any(h in cat_low for h in ("comedy", "psych", "shadian", "05", "07")):
+        search_dirs = (root / "comedy", root / "dharma", root)
+    elif any(h in cat_low for h in ("drama", "cutout", "12")):
+        search_dirs = (root / "drama", root / "dharma", root)
+    else:
+        sub = "dharma" if any(hint in cat_low for hint in _DHARMA_CATEGORY_HINTS) else "anime"
+        search_dirs = (root / sub, root)
 
     pool: List[Path] = []
-    for search_dir in (root / sub, root):
+    for search_dir in search_dirs:
         if not search_dir.is_dir():
             continue
         for p in sorted(search_dir.iterdir()):

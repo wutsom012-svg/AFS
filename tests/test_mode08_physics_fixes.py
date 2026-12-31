@@ -460,6 +460,8 @@ class TestMode08PhysicsFixes(unittest.TestCase):
                     self.assertIn("ALL 320 CLEARED", texts)
                 elif mode == "exp_wall_race":
                     self.assertEqual(dbg["winner"], "3X", dbg)
+                    self.assertEqual(dbg["passiveDrainEvents"], 0, dbg)
+                    self.assertTrue(dbg["collisionDriven"], dbg)
                     self.assertGreaterEqual(dbg["overtakeWall"], 29, dbg)
                     self.assertLessEqual(dbg["overtakeWall"], 30, dbg)
                     self.assertEqual(dbg["rightWalls"], 30, dbg)
@@ -476,8 +478,9 @@ class TestMode08PhysicsFixes(unittest.TestCase):
                 wm = dbg.get("watermark")
                 self.assertIsInstance(wm, dict, f"Missing watermark state in {mode}")
                 self.assertEqual(wm["text"], "@wureqphysics")
-                self.assertGreaterEqual(wm["opacity"], 0.22)
-                self.assertLessEqual(wm["opacity"], 0.28)
+                self.assertEqual(wm["w"], 300)
+                self.assertGreaterEqual(wm["opacity"], 0.38)
+                self.assertLessEqual(wm["opacity"], 0.46)
                 self.assertGreaterEqual(wm["speed"], 85.0)
                 self.assertLessEqual(wm["speed"], 110.0)
                 self.assertGreaterEqual(wm["bounces"], 1, f"Expected watermark to bounce at least once in {mode}: {wm}")
@@ -502,6 +505,11 @@ class TestMode08PhysicsFixes(unittest.TestCase):
             hud_idx = src.find("rt.drawGlowText(ctx,", wm_idx + 1)
             self.assertGreater(wm_idx, 0, f"Missing rt.drawWatermark(ctx) in {theme_file}")
             self.assertGreater(hud_idx, wm_idx, f"Watermark must be drawn before Top HUD in {theme_file}")
+
+        wall_src = (eng_dir / "theme_exp_wall_race.js").read_text(encoding="utf-8")
+        self.assertNotIn("damageForSide", wall_src)
+        self.assertIn("damagePerHit = teamPower / visibleBallCount", wall_src)
+        self.assertIn("recoilY", wall_src)
 
         node_script = r"""
 const Core = require("./engine/physics_arcade/core.js");
@@ -554,8 +562,9 @@ console.log(JSON.stringify({
         data = json.loads(proc.stdout.strip())
         self.assertTrue(data["deterministic"], data)
         self.assertNotEqual((data["init"]["x"], data["init"]["y"]), (data["end"]["x"], data["end"]["y"]))
-        self.assertGreaterEqual(data["init"]["opacity"], 0.22)
-        self.assertLessEqual(data["init"]["opacity"], 0.28)
+        self.assertEqual(data["init"]["w"], 300)
+        self.assertGreaterEqual(data["init"]["opacity"], 0.38)
+        self.assertLessEqual(data["init"]["opacity"], 0.46)
         self.assertGreaterEqual(data["init"]["speed"], 85.0)
         self.assertLessEqual(data["init"]["speed"], 110.0)
         self.assertEqual(data["sidesHit"], ["bottom", "left", "right", "top"], data)

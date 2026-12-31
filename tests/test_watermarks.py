@@ -77,7 +77,8 @@ class TestCentralWatermarks(unittest.TestCase):
         self.assertEqual(cfg["08"]["logo"], "08.png")
         self.assertEqual(cfg["08"]["style"], "dvd_bounce")
         self.assertEqual(cfg["08"]["speed_px_s"], 96)
-        self.assertEqual(cfg["08"]["scale_width"], 170)
+        self.assertEqual(cfg["08"]["scale_width"], 300)
+        self.assertAlmostEqual(cfg["08"]["opacity"], 0.42, places=2)
         self.assertEqual(cfg["09"]["handle"], "@mititamnan")
         self.assertEqual(cfg["09"]["logo"], "09.png")
         self.assertEqual(cfg["10"]["handle"], "@suttadailyth")
@@ -230,7 +231,8 @@ class TestCentralWatermarks(unittest.TestCase):
             fb_payload = phr.load_mode08_watermark_payload(watermarks_dir=wm_dir)
             self.assertFalse(fb_payload["has_logo"])
             self.assertEqual(fb_payload["handle"], "@wureqphysics")
-            self.assertEqual(fb_payload["opacity"], 0.25)
+            self.assertAlmostEqual(fb_payload["opacity"], 0.42, places=2)
+            self.assertEqual(fb_payload["scale_width"], 300)
             self.assertEqual(fb_payload["speed_px_s"], 96.0)
 
             # Drop 08.png -> payload includes auto-trimmed PNG data URI
@@ -265,7 +267,8 @@ class TestCentralWatermarks(unittest.TestCase):
                 self.assertTrue(st0["hasLogo"])
                 self.assertTrue(st0["logoLoaded"])
                 self.assertEqual(st0["kind"], "png")
-                self.assertAlmostEqual(st0["opacity"], 0.25, places=2)
+                self.assertEqual(st0["w"], 300)
+                self.assertAlmostEqual(st0["opacity"], 0.42, places=2)
                 self.assertAlmostEqual(st0["speed"], 96.0, places=0)
                 for _ in range(90):
                     page.evaluate("(d) => window.stepFrame(d)", 1.0 / 30.0)

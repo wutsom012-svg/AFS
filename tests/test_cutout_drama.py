@@ -243,6 +243,51 @@ class TestCutoutDramaMode12(unittest.TestCase):
             token, chat_id, thread_id = resolve_telegram_route("12")
             self.assertEqual((token, chat_id, thread_id), ("tok12", "-1001234", 12))
 
+    def test_lhoplay_thumbnail_headline_and_template_contract(self) -> None:
+        from engine.cutout_drama.scene_renderer import TEMPLATE_PATH, derive_thumbnail_headline
+
+        hl, kicker = derive_thumbnail_headline(DEFAULT_TOPIC)
+        self.assertEqual(hl, "30 วันก่อนสอบ")
+        self.assertTrue(kicker)
+
+        hl2, kicker2 = derive_thumbnail_headline("ความลับห้องสอบ ม.6 ที่ไม่มีใครกล้าบอก")
+        self.assertLessEqual(len(hl2), 20)
+        self.assertTrue(kicker2)
+
+        tpl = TEMPLATE_PATH.read_text(encoding="utf-8")
+        self.assertIn("เต็มเรื่อง", tpl)
+        self.assertIn("hero_secondary", tpl)
+        self.assertIn("CutoutThaiHeavy", tpl)
+
+    def test_drama_and_comedy_bgm_library_and_drama_first_fallback(self) -> None:
+        from engine.cutout_drama import audio_mixer as am12
+
+        drama_dir = REPO_ROOT / "assets" / "bgm" / "drama"
+        comedy_dir = REPO_ROOT / "assets" / "bgm" / "comedy"
+        drama_mp3s = sorted(drama_dir.glob("*.mp3"))
+        comedy_mp3s = sorted(comedy_dir.glob("*.mp3"))
+        self.assertGreaterEqual(len(drama_mp3s), 2, "Expected >=2 tracks in assets/bgm/drama/")
+        self.assertGreaterEqual(len(comedy_mp3s), 2, "Expected >=2 tracks in assets/bgm/comedy/")
+        for p in drama_mp3s + comedy_mp3s:
+            self.assertGreater(p.stat().st_size, 50_000, f"Track too small: {p}")
+            self.assertLessEqual(p.stat().st_size, 2 * 1024 * 1024, f"Track not compact: {p}")
+
+        for mood in ("warm_nostalgic", "emotional_piano", "study_focus", "tense_clock"):
+            picked = am12.resolve_bgm_path(mood)
+            self.assertIsNotNone(picked)
+            self.assertEqual(picked.parent.name, "drama", f"Expected drama BGM for {mood}, got {picked}")
+
+        # Verify clean fallback to assets/bgm/dharma/ when drama/ is absent
+        with tempfile.TemporaryDirectory() as td:
+            fake_root = Path(td)
+            dh = fake_root / "assets" / "bgm" / "dharma"
+            dh.mkdir(parents=True)
+            fallback_track = dh / "bgm_dharma_03_Calm_Sketch_for_Piano.mp3"
+            fallback_track.write_bytes(b"ID3" + b"\x00" * 20_000)
+            with mock.patch.object(am12, "REPO_ROOT", fake_root):
+                picked_fb = am12.resolve_bgm_path("warm_nostalgic")
+                self.assertEqual(picked_fb, fallback_track)
+
 
 if __name__ == "__main__":
     unittest.main()

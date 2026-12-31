@@ -5,7 +5,7 @@
   var FONT_DISPLAY = '"Montserrat", "Inter", "Liberation Sans", "DejaVu Sans", sans-serif';
   var FONT_UI = '"Inter", "Montserrat", "Liberation Sans", "DejaVu Sans", sans-serif';
   var WATERMARK_TEXT = "@wureqphysics";
-  var WATERMARK_OPACITY = 0.25;
+  var WATERMARK_OPACITY = 0.42;
   var WATERMARK_COLORS = [
     "#7dd3fc", // pastel sky cyan
     "#f9a8d4", // pastel pink
@@ -458,15 +458,15 @@
     var hasLogo = Boolean(opt.logo_data_uri || opt.logoDataUri || opt.has_logo || opt.hasLogo);
     var scaleW = Number(opt.scale_width || opt.scaleWidth || 0);
     var w = hasLogo
-      ? clamp(Math.round(scaleW || 170), 64, 260)
-      : Math.min(260, Math.max(180, Math.round(width * 0.22)));
+      ? clamp(Math.round(scaleW || 300), 64, 420)
+      : clamp(Math.round(scaleW || 300), 180, 420);
     var h;
     if (hasLogo) {
       var lw = Number(opt.logo_width || opt.logoWidth || 0);
       var lh = Number(opt.logo_height || opt.logoHeight || 0);
-      h = lw > 0 && lh > 0 ? clamp(Math.round(w * (lh / lw)), 32, 260) : Math.round(w * 0.45);
+      h = lw > 0 && lh > 0 ? clamp(Math.round(w * (lh / lw)), 32, 320) : Math.round(w * 0.24);
     } else {
-      h = Math.min(60, Math.max(46, Math.round(w * 0.30)));
+      h = Math.min(76, Math.max(54, Math.round(w * 0.24)));
     }
     var padX = 16;
     var padY = 16;
@@ -482,7 +482,7 @@
 
     // Gentle diagonal speed strictly within 85-110 px/s (default ~96 px/s)
     var speed = clamp(Number(opt.speed_px_s || opt.speed || 96), 85, 110);
-    var opacity = clamp(Number(opt.opacity != null ? opt.opacity : WATERMARK_OPACITY), 0.10, 0.45);
+    var opacity = clamp(Number(opt.opacity != null ? opt.opacity : WATERMARK_OPACITY), 0.10, 0.60);
     var angleDeg = 34 + wmRng() * 14; // non-45 deg diagonal avoids trapped 2-point loops
     var angle = angleDeg * (Math.PI / 180);
     var signX = wmRng() < 0.5 ? 1 : -1;
@@ -666,8 +666,8 @@
         watermark.hasLogo = true;
         watermark.tintedCache = {};
         if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-          var targetW = watermark.w || 170;
-          watermark.h = clamp(Math.round(targetW * (img.naturalHeight / img.naturalWidth)), 32, 260);
+          var targetW = watermark.w || 300;
+          watermark.h = clamp(Math.round(targetW * (img.naturalHeight / img.naturalWidth)), 32, 320);
           watermark.maxX = Math.max(watermark.minX, width - 16 - watermark.w);
           watermark.maxY = Math.max(watermark.minY, height - 16 - watermark.h);
           watermark.x = clamp(watermark.x, watermark.minX, watermark.maxX);
@@ -754,7 +754,7 @@
         if (wm.logoImage && wm.logoImage.complete && wm.logoImage.naturalWidth > 0) {
           var tinted = getTintedLogoCanvas(wm, col);
           ctx.save();
-          ctx.globalAlpha = clamp(wm.opacity, 0.15, 0.40);
+          ctx.globalAlpha = clamp(wm.opacity, 0.15, 0.60);
           ctx.shadowColor = col;
           ctx.shadowBlur = 14;
           ctx.drawImage(tinted || wm.logoImage, wm.x, wm.y, wm.w, wm.h);
@@ -767,7 +767,7 @@
         var cy = wm.y + wm.h * 0.5;
 
         ctx.save();
-        ctx.globalAlpha = clamp(wm.opacity, 0.22, 0.28);
+        ctx.globalAlpha = clamp(wm.opacity, 0.22, 0.60);
 
         roundRectPath(ctx, wm.x, wm.y, wm.w, wm.h, wm.h * 0.42);
         ctx.fillStyle = hexToRgba(col, 0.14);
@@ -778,11 +778,11 @@
         ctx.strokeStyle = col;
         ctx.stroke();
 
-        ctx.font = "800 26px " + FONT_DISPLAY;
+        ctx.font = "800 32px " + FONT_DISPLAY;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = col;
-        ctx.fillText(wm.text || WATERMARK_TEXT, cx, cy + 1, Math.max(80, wm.w - 20));
+        ctx.fillText(wm.text || WATERMARK_TEXT, cx, cy + 1, Math.max(80, wm.w - 24));
 
         ctx.restore();
       },
