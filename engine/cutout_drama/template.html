@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
-<title>Mode 12 — 2.5D Paper-Cutout Longform Drama Stage</title>
+<title>Mode 12 — Living 2.5D Paper-Cutout Cinema Stage (@lhoplay Style)</title>
 <style>
   @font-face {
     font-family: 'CutoutThai';
@@ -30,7 +30,7 @@
     width: 1920px;
     height: 1080px;
     overflow: hidden;
-    background: #17120e;
+    background: #14100d;
     font-family: 'CutoutThai', 'Prompt', 'Kanit', 'Noto Sans Thai', 'Loma', 'Waree', sans-serif;
     -webkit-font-smoothing: antialiased;
     text-rendering: geometricPrecision;
@@ -41,10 +41,19 @@
     width: 1920px;
     height: 1080px;
     overflow: hidden;
-    background: #1b140f;
+    background: #18120e;
   }
 
-  /* 4-Layer 2.5D Parallax Stack */
+  /* Cinematic 2.5D Camera Rig (wraps world layers; HUD & subtitles stay rock-steady outside) */
+  #camera-rig {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    transform-origin: 50% 42%;
+    will-change: transform;
+  }
+
   .layer {
     position: absolute;
     inset: 0;
@@ -52,65 +61,166 @@
     will-change: transform, opacity, filter;
   }
 
-  /* Layer 0: Far Blurred Background (0.3x parallax) */
+  /* Layer 0: Far Background + Living Atmosphere (0.30x parallax) */
   #layer-bg {
     z-index: 10;
   }
   #bg-img {
     position: absolute;
-    left: -140px;
-    top: -80px;
-    width: 2200px;
-    height: 1240px;
+    left: -180px;
+    top: -100px;
+    width: 2280px;
+    height: 1280px;
     object-fit: cover;
-    transform-origin: 50% 50%;
+    transform-origin: 50% 46%;
     will-change: transform, filter;
   }
   #bg-dimmer {
     position: absolute;
     inset: 0;
-    background: rgba(18, 12, 8, 0.0);
-    transition: none;
+    background: rgba(16, 11, 8, 0.06);
   }
 
-  /* Layer 1: Midground Classroom / Blurred Cast (0.65x parallax) */
+  /* Animated Day Sunbeam Light Shafts */
+  #bg-sunbeams {
+    position: absolute;
+    inset: -120px;
+    opacity: 0;
+    mix-blend-mode: screen;
+    background:
+      linear-gradient(122deg, rgba(255, 244, 206, 0.0) 14%, rgba(255, 238, 185, 0.24) 24%, rgba(255, 244, 206, 0.0) 34%),
+      linear-gradient(122deg, rgba(255, 240, 196, 0.0) 44%, rgba(255, 232, 170, 0.20) 53%, rgba(255, 240, 196, 0.0) 63%),
+      linear-gradient(122deg, rgba(255, 236, 188, 0.0) 70%, rgba(255, 224, 152, 0.16) 79%, rgba(255, 236, 188, 0.0) 88%);
+    filter: blur(10px);
+    transform-origin: 50% 0%;
+  }
+
+  /* Animated Night/Sunset Warm Desk Lamp Glow */
+  #bg-lamp-glow {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    mix-blend-mode: screen;
+    background:
+      radial-gradient(ellipse 42% 52% at 76% 32%, rgba(255, 196, 112, 0.42) 0%, rgba(255, 156, 68, 0.16) 44%, rgba(255, 120, 40, 0) 76%),
+      radial-gradient(ellipse 36% 40% at 24% 66%, rgba(120, 165, 255, 0.14) 0%, rgba(70, 110, 210, 0) 70%);
+  }
+
+  /* Layer 1: Midground Blurred Cast (0.62x parallax) */
   #layer-mid {
     z-index: 20;
   }
   .mid-char {
     position: absolute;
-    bottom: -55px;
+    bottom: -45px;
     height: 760px;
     width: auto;
-    filter: blur(3.5px) brightness(0.68) saturate(0.85);
-    opacity: 0;
-    transform-origin: 50% 100%;
-  }
-  #mid-desk-bar {
-    position: absolute;
-    left: -120px;
-    right: -120px;
-    bottom: -24px;
-    height: 195px;
-    background: linear-gradient(180deg, #b8834f 0%, #8e5f34 26%, #6a4423 100%);
-    border-top: 6px solid #4a2d17;
-    box-shadow: 0 -16px 40px rgba(20, 12, 6, 0.35);
+    filter: blur(3.5px) brightness(0.68) saturate(0.86);
     opacity: 0;
     transform-origin: 50% 100%;
   }
 
-  /* Layer 2: Hero White-Border Cutouts + Props (1.0x parallax) */
+  /* Layer 2: Hero Paper-Cutouts (1.0x parallax — sits BEHIND foreground desk layer!) */
   #layer-hero {
     z-index: 30;
   }
   .hero-char {
     position: absolute;
-    bottom: -48px;
-    height: 850px;
+    bottom: -36px;
+    height: 860px;
     width: auto;
     opacity: 0;
-    transform-origin: 50% 92%;
-    filter: drop-shadow(0 18px 26px rgba(22, 14, 8, 0.34));
+    transform-origin: 50% 88%;
+    filter: drop-shadow(0 18px 26px rgba(18, 12, 8, 0.36));
+  }
+
+  /* Layer 2.5: Foreground Depth Layer — Desk / Table / Balcony Railing (z-index 34, 1.22x parallax)
+     Renders IN FRONT OF hero characters so cast sits/stands naturally INSIDE the room! */
+  #layer-fg-desk {
+    z-index: 34;
+    opacity: 0;
+  }
+  #fg-desk-surface {
+    position: absolute;
+    left: -180px;
+    right: -180px;
+    bottom: -32px;
+    height: 225px;
+    background:
+      repeating-linear-gradient(
+        90deg,
+        rgba(255, 232, 200, 0.04) 0px,
+        rgba(255, 232, 200, 0.04) 3px,
+        transparent 3px,
+        transparent 34px
+      ),
+      linear-gradient(180deg, #d7a570 0%, #c18a54 11%, #a46e3c 32%, #7d4e27 72%, #593518 100%);
+    border-top: 8px solid #f0cfa0;
+    box-shadow:
+      0 -4px 0 #4d2e16,
+      0 -24px 48px rgba(16, 10, 6, 0.42),
+      inset 0 12px 20px rgba(255, 236, 204, 0.22);
+    transform-origin: 50% 100%;
+  }
+  #fg-desk-surface.style-night {
+    background:
+      repeating-linear-gradient(90deg, rgba(255, 210, 155, 0.03) 0px, rgba(255, 210, 155, 0.03) 4px, transparent 4px, transparent 38px),
+      linear-gradient(180deg, #6b5241 0%, #4e392d 18%, #36261e 55%, #231813 100%);
+    border-top: 8px solid #96775e;
+    box-shadow:
+      0 -4px 0 #1f140f,
+      0 -28px 54px rgba(8, 6, 12, 0.56),
+      inset 0 14px 24px rgba(255, 198, 124, 0.16);
+  }
+  #fg-desk-surface.style-library {
+    background:
+      linear-gradient(180deg, #c69663 0%, #9b6b3e 18%, #734b28 62%, #503119 100%);
+    border-top: 8px solid #e6c192;
+  }
+  #fg-desk-surface.style-dining {
+    background:
+      linear-gradient(180deg, #e7d7bf 0%, #d2bda0 14%, #b49a79 58%, #8f7455 100%);
+    border-top: 8px solid #fff6e8;
+  }
+  #fg-desk-surface.style-railing {
+    height: 185px;
+    background:
+      repeating-linear-gradient(
+        90deg,
+        rgba(64, 52, 48, 0.92) 0px,
+        rgba(64, 52, 48, 0.92) 14px,
+        rgba(255, 186, 122, 0.06) 14px,
+        rgba(255, 186, 122, 0.06) 118px
+      ),
+      linear-gradient(180deg, #7c5f50 0%, #5c453a 16%, transparent 17%, transparent 100%);
+    border-top: 12px solid #d49c74;
+    box-shadow: 0 -10px 28px rgba(32, 16, 10, 0.35);
+  }
+  #fg-desk-accent-left, #fg-desk-accent-right {
+    position: absolute;
+    bottom: 138px;
+    height: 22px;
+    border-radius: 6px;
+    box-shadow: 0 8px 14px rgba(18, 10, 5, 0.35);
+  }
+  #fg-desk-accent-left {
+    left: 110px;
+    width: 240px;
+    background: linear-gradient(180deg, #f8f2e4 0%, #dfd3bc 100%);
+    border: 2px solid #4d3320;
+    transform: rotate(-2.5deg);
+  }
+  #fg-desk-accent-right {
+    right: 120px;
+    width: 195px;
+    background: linear-gradient(180deg, #567396 0%, #394e69 100%);
+    border: 2px solid #263447;
+    transform: rotate(2.2deg);
+  }
+
+  /* Layer 2.6: Desktop & Hero Props (z-index 35 — sits cleanly ON TOP of the foreground desk!) */
+  #layer-props {
+    z-index: 35;
   }
   .hero-prop {
     position: absolute;
@@ -120,7 +230,21 @@
     filter: drop-shadow(0 20px 30px rgba(20, 12, 6, 0.42));
   }
 
-  /* Paper Slam Montage Cards */
+  /* Animated SVG Red-X Draw-On Overlay for Countdown Calendar */
+  #calendar-x-svg {
+    position: absolute;
+    left: 250px;
+    top: 185px;
+    width: 650px;
+    height: 650px;
+    z-index: 37;
+    opacity: 0;
+    overflow: visible;
+    pointer-events: none;
+    filter: drop-shadow(0 6px 10px rgba(120, 18, 18, 0.45));
+  }
+
+  /* Paper Slam Montage Cards (with realistic dynamic air-to-desk shadow) */
   #paper-slam-container {
     position: absolute;
     inset: 0;
@@ -138,7 +262,6 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
-    filter: drop-shadow(0 20px 28px rgba(18, 11, 6, 0.45));
   }
   .slam-overlay {
     position: absolute;
@@ -177,15 +300,15 @@
   /* Prop Closeup Caption Card */
   #prop-closeup-card {
     position: absolute;
-    right: 170px;
-    top: 300px;
-    width: 560px;
-    background: rgba(250, 244, 230, 0.96);
+    right: 150px;
+    top: 280px;
+    width: 580px;
+    background: rgba(252, 246, 234, 0.97);
     border: 6px solid #faf7f0;
     outline: 3px solid #382419;
-    border-radius: 22px;
+    border-radius: 24px;
     padding: 34px 38px;
-    box-shadow: 0 22px 48px rgba(15, 10, 6, 0.42);
+    box-shadow: 0 24px 52px rgba(15, 10, 6, 0.48);
     opacity: 0;
     z-index: 38;
   }
@@ -213,12 +336,11 @@
     line-height: 1.38;
   }
 
-  /* Layer 3: Foreground Cone Spotlight, Kraft Hanging Tag, Eyelids, Paper Grain (1.2x parallax) */
+  /* Layer 3: Foreground Lighting, Spotlight, Hanging Tag, Dust, Bokeh, Anime Focus Lines (1.28x parallax) */
   #layer-fg {
     z-index: 40;
   }
 
-  /* Cone Spotlight (spotlight_monologue) */
   #cone-spotlight {
     position: absolute;
     inset: 0;
@@ -243,7 +365,16 @@
     filter: blur(8px);
   }
 
-  /* Kraft-Paper Hanging Profile Card (top-right, cleanly separated below watermark) */
+  /* Subtle Anime Focus Lines for Breakthrough / Triumph / High-Impact Beats */
+  #anime-focus-lines {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    z-index: 41;
+    pointer-events: none;
+  }
+
+  /* Kraft-Paper Hanging Profile Card */
   #hanging-tag-wrap {
     position: absolute;
     right: 126px;
@@ -340,25 +471,45 @@
     box-shadow: 0 -28px 56px rgba(0, 0, 0, 0.85);
   }
 
-  /* Warm Dust Motes (foreground 1.2x parallax depth) */
+  /* Warm Dust Motes (day) & Floating Bokeh Orbs (night/sunset) */
   #fg-dust {
     position: absolute;
     inset: 0;
     z-index: 42;
-    opacity: 0.55;
+    opacity: 0.62;
   }
   .mote {
     position: absolute;
     border-radius: 50%;
-    background: radial-gradient(circle, rgba(255, 244, 212, 0.9) 0%, rgba(255, 230, 172, 0) 70%);
+    background: radial-gradient(circle, rgba(255, 246, 218, 0.94) 0%, rgba(255, 230, 172, 0) 70%);
+  }
+  #fg-bokeh {
+    position: absolute;
+    inset: 0;
+    z-index: 43;
+    opacity: 0;
+    mix-blend-mode: screen;
+  }
+  .bokeh-orb {
+    position: absolute;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 210, 132, 0.42) 0%, rgba(255, 176, 86, 0.14) 55%, rgba(255, 150, 60, 0) 75%);
+    filter: blur(2px);
   }
 
-  /* Subtle Warm Paper-Grain & Cinema Vignette */
+  /* Dynamic Mood Color Grade + Paper Grain + Vignette (outside camera-rig for full-frame coverage) */
+  #mood-grade {
+    position: absolute;
+    inset: 0;
+    z-index: 58;
+    opacity: 0;
+    pointer-events: none;
+  }
   #paper-grain {
     position: absolute;
     inset: 0;
     z-index: 60;
-    opacity: 0.14;
+    opacity: 0.13;
     mix-blend-mode: multiply;
     pointer-events: none;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='0.75'/%3E%3C/svg%3E");
@@ -388,13 +539,13 @@
     backdrop-filter: blur(4px);
   }
 
-  /* Subtle Top-Right Watermark (@mititamnan default, configurable) */
+  /* Subtle Top-Right Watermark */
   #watermark {
     position: absolute;
     right: 28px;
     top: 22px;
     z-index: 72;
-    color: rgba(250, 245, 235, 0.58);
+    color: rgba(250, 245, 235, 0.62);
     font-size: 22px;
     font-weight: 700;
     letter-spacing: 0.4px;
@@ -404,12 +555,12 @@
     text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
   }
 
-  /* Clean 1-Line Cinema Thai Subtitle (centered near bottom, zero karaoke clutter) */
+  /* Clean 1-Line Cinema Thai Subtitle */
   #subtitle-wrap {
     position: absolute;
     left: 70px;
     right: 70px;
-    bottom: 42px;
+    bottom: 38px;
     z-index: 80;
     display: flex;
     justify-content: center;
@@ -420,9 +571,9 @@
     max-width: 1740px;
     padding: 13px 34px 15px 34px;
     border-radius: 16px;
-    background: rgba(20, 15, 11, 0.76);
-    border: 1.5px solid rgba(255, 246, 228, 0.16);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.44);
+    background: rgba(18, 13, 10, 0.80);
+    border: 1.5px solid rgba(255, 246, 228, 0.18);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
     color: #fffaf0;
     font-size: 38px;
     font-weight: 700;
@@ -441,7 +592,7 @@
     z-index: 90;
     display: none;
     background:
-      radial-gradient(ellipse 52% 78% at 74% 52%, rgba(255, 214, 112, 0.22) 0%, rgba(255, 165, 50, 0.06) 46%, rgba(12, 8, 6, 0.0) 74%),
+      radial-gradient(ellipse 52% 78% at 74% 52%, rgba(255, 214, 112, 0.24) 0%, rgba(255, 165, 50, 0.06) 46%, rgba(12, 8, 6, 0.0) 74%),
       linear-gradient(95deg, rgba(8, 7, 12, 0.90) 0%, rgba(10, 8, 14, 0.74) 44%, rgba(12, 9, 14, 0.14) 66%, rgba(10, 8, 12, 0.30) 100%);
   }
   #thumb-badge {
@@ -505,89 +656,112 @@
 </head>
 <body>
 <div id="stage">
-  <!-- Layer 0: Far BG (0.3x parallax) -->
-  <div id="layer-bg" class="layer">
-    <img id="bg-img" alt="" />
-    <div id="bg-dimmer"></div>
-  </div>
-
-  <!-- Layer 1: Midground Classroom / Blurred Cast (0.65x parallax) -->
-  <div id="layer-mid" class="layer">
-    <img id="mid-char-left" class="mid-char" alt="" />
-    <img id="mid-char-right" class="mid-char" alt="" />
-    <div id="mid-desk-bar"></div>
-  </div>
-
-  <!-- Layer 2: Hero White-Border Cutouts + Props (1.0x parallax) -->
-  <div id="layer-hero" class="layer">
-    <img id="hero-char-0" class="hero-char" alt="" />
-    <img id="hero-char-1" class="hero-char" alt="" />
-    <img id="hero-char-2" class="hero-char" alt="" />
-    <img id="hero-char-3" class="hero-char" alt="" />
-    <img id="hero-prop-0" class="hero-prop" alt="" />
-    <img id="hero-prop-1" class="hero-prop" alt="" />
-  </div>
-
-  <!-- Paper Slam Montage Container -->
-  <div id="paper-slam-container">
-    <div class="slam-card" id="slam-card-0">
-      <img class="sheet-img" alt="" />
-      <div class="slam-overlay">
-        <div class="slam-badge"></div>
-        <div class="slam-score"></div>
-      </div>
+  <div id="camera-rig">
+    <!-- Layer 0: Far BG + Living Sunbeams / Lamp Glow (0.30x parallax) -->
+    <div id="layer-bg" class="layer">
+      <img id="bg-img" alt="" />
+      <div id="bg-sunbeams"></div>
+      <div id="bg-lamp-glow"></div>
+      <div id="bg-dimmer"></div>
     </div>
-    <div class="slam-card" id="slam-card-1">
-      <img class="sheet-img" alt="" />
-      <div class="slam-overlay">
-        <div class="slam-badge"></div>
-        <div class="slam-score"></div>
-      </div>
+
+    <!-- Layer 1: Midground Blurred Cast (0.62x parallax) -->
+    <div id="layer-mid" class="layer">
+      <img id="mid-char-left" class="mid-char" alt="" />
+      <img id="mid-char-right" class="mid-char" alt="" />
     </div>
-    <div class="slam-card" id="slam-card-2">
-      <img class="sheet-img" alt="" />
-      <div class="slam-overlay">
-        <div class="slam-badge"></div>
-        <div class="slam-score"></div>
-      </div>
+
+    <!-- Layer 2: Hero Paper-Cutouts (1.0x parallax — behind foreground desk!) -->
+    <div id="layer-hero" class="layer">
+      <img id="hero-char-0" class="hero-char" alt="" />
+      <img id="hero-char-1" class="hero-char" alt="" />
+      <img id="hero-char-2" class="hero-char" alt="" />
+      <img id="hero-char-3" class="hero-char" alt="" />
     </div>
-  </div>
 
-  <!-- Prop Closeup Caption Card -->
-  <div id="prop-closeup-card">
-    <div id="prop-closeup-tag"></div>
-    <div id="prop-closeup-headline"></div>
-    <div id="prop-closeup-subline"></div>
-  </div>
+    <!-- Layer 2.5: Foreground Depth Desk / Table / Railing (z-index 34, 1.22x parallax) -->
+    <div id="layer-fg-desk" class="layer">
+      <div id="fg-desk-surface"></div>
+      <div id="fg-desk-accent-left"></div>
+      <div id="fg-desk-accent-right"></div>
+    </div>
 
-  <!-- Layer 3: Foreground FX (1.2x parallax) -->
-  <div id="layer-fg" class="layer">
-    <div id="cone-spotlight"></div>
-    <div id="cone-beam"></div>
+    <!-- Layer 2.6: Props resting ON foreground desk / closeup hero props (z-index 35) -->
+    <div id="layer-props" class="layer">
+      <img id="hero-prop-0" class="hero-prop" alt="" />
+      <img id="hero-prop-1" class="hero-prop" alt="" />
+    </div>
 
-    <div id="hanging-tag-wrap">
-      <div id="hanging-tag-string"></div>
-      <img id="hanging-tag-img" alt="" />
-      <div id="hanging-tag-text">
-        <div id="tag-badge"></div>
-        <div id="tag-title"></div>
-        <div id="tag-subtitle"></div>
-        <div id="tag-footer"></div>
+    <!-- Animated SVG Red-X Draw-On Overlay for Countdown Calendar (row 1 col 4 active day cell) -->
+    <svg id="calendar-x-svg" viewBox="0 0 200 200">
+      <path id="cal-x-1" d="M 105 76 Q 117 87 129 98" fill="none" stroke="#d92626" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="48" stroke-dashoffset="48" />
+      <path id="cal-x-2" d="M 129 76 Q 117 87 105 98" fill="none" stroke="#d92626" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="48" stroke-dashoffset="48" />
+    </svg>
+
+    <!-- Paper Slam Montage Container -->
+    <div id="paper-slam-container">
+      <div class="slam-card" id="slam-card-0">
+        <img class="sheet-img" alt="" />
+        <div class="slam-overlay">
+          <div class="slam-badge"></div>
+          <div class="slam-score"></div>
+        </div>
+      </div>
+      <div class="slam-card" id="slam-card-1">
+        <img class="sheet-img" alt="" />
+        <div class="slam-overlay">
+          <div class="slam-badge"></div>
+          <div class="slam-score"></div>
+        </div>
+      </div>
+      <div class="slam-card" id="slam-card-2">
+        <img class="sheet-img" alt="" />
+        <div class="slam-overlay">
+          <div class="slam-badge"></div>
+          <div class="slam-score"></div>
+        </div>
       </div>
     </div>
 
-    <div id="fg-dust"></div>
-    <div id="eyelid-top"></div>
-    <div id="eyelid-bottom"></div>
+    <!-- Prop Closeup Caption Card -->
+    <div id="prop-closeup-card">
+      <div id="prop-closeup-tag"></div>
+      <div id="prop-closeup-headline"></div>
+      <div id="prop-closeup-subline"></div>
+    </div>
+
+    <!-- Layer 3: Foreground Spotlight, Focus Lines, Hanging Tag, Dust, Bokeh, Eyelids -->
+    <div id="layer-fg" class="layer">
+      <div id="cone-spotlight"></div>
+      <div id="cone-beam"></div>
+      <svg id="anime-focus-lines" viewBox="0 0 1920 1080" preserveAspectRatio="none"></svg>
+
+      <div id="hanging-tag-wrap">
+        <div id="hanging-tag-string"></div>
+        <img id="hanging-tag-img" alt="" />
+        <div id="hanging-tag-text">
+          <div id="tag-badge"></div>
+          <div id="tag-title"></div>
+          <div id="tag-subtitle"></div>
+          <div id="tag-footer"></div>
+        </div>
+      </div>
+
+      <div id="fg-dust"></div>
+      <div id="fg-bokeh"></div>
+      <div id="eyelid-top"></div>
+      <div id="eyelid-bottom"></div>
+    </div>
   </div>
 
-  <!-- Cinema Polish Overlays -->
+  <!-- Full-Frame Cinema Polish & Steady HUD (outside #camera-rig) -->
+  <div id="mood-grade"></div>
   <div id="paper-grain"></div>
   <div id="vignette"></div>
   <div id="chapter-pill"></div>
   <div id="watermark">@mititamnan</div>
 
-  <!-- Clean 1-line Cinema Thai Subtitle -->
+  <!-- Clean 1-Line Cinema Thai Subtitle -->
   <div id="subtitle-wrap">
     <div id="subtitle-pill"></div>
   </div>
@@ -604,7 +778,7 @@
 
 <script>
 (() => {
-  // Deterministic GSAP-style easing library (zero CDN dependency, frame-exact at 24fps)
+  // Deterministic frame-exact easing helpers (zero CDN dependency, smooth at 24fps)
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
   const lerp = (a, b, t) => a + (b - a) * t;
   const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
@@ -625,31 +799,78 @@
     charMap: {},
   };
 
-  // Create deterministic warm foreground dust motes
+  // Build deterministic floating sunbeam dust motes (day)
   const dustEl = document.getElementById('fg-dust');
   const motes = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 22; i++) {
     const el = document.createElement('div');
     el.className = 'mote';
-    const sz = 10 + ((i * 7) % 18);
-    const bx = 90 + ((i * 137) % 1740);
-    const by = 80 + ((i * 97) % 860);
+    const sz = 8 + ((i * 7) % 16);
+    const bx = 70 + ((i * 131) % 1780);
+    const by = 60 + ((i * 97) % 880);
     el.style.width = `${sz}px`;
     el.style.height = `${sz}px`;
     el.style.left = `${bx}px`;
     el.style.top = `${by}px`;
     dustEl.appendChild(el);
-    motes.push({ el, bx, by, speed: 0.4 + (i % 5) * 0.14, phase: i * 1.1 });
+    motes.push({ el, bx, by, speed: 0.42 + (i % 5) * 0.14, phase: i * 1.13 });
+  }
+
+  // Build deterministic soft warm bokeh orbs (night / sunset)
+  const bokehEl = document.getElementById('fg-bokeh');
+  const bokehOrbs = [];
+  for (let i = 0; i < 14; i++) {
+    const el = document.createElement('div');
+    el.className = 'bokeh-orb';
+    const sz = 42 + ((i * 23) % 74);
+    const bx = 60 + ((i * 173) % 1800);
+    const by = 70 + ((i * 119) % 760);
+    el.style.width = `${sz}px`;
+    el.style.height = `${sz}px`;
+    el.style.left = `${bx}px`;
+    el.style.top = `${by}px`;
+    bokehEl.appendChild(el);
+    bokehOrbs.push({ el, speed: 0.28 + (i % 4) * 0.09, phase: i * 1.41 });
+  }
+
+  // Build subtle SVG anime focus lines around outer frame edges
+  const focusSvg = document.getElementById('anime-focus-lines');
+  const cx = 960;
+  const cy = 500;
+  for (let i = 0; i < 36; i++) {
+    const ang = (i / 36) * Math.PI * 2;
+    const innerR = 640 + (i % 3) * 55;
+    const outerR = 1280;
+    const spread = 0.011 + (i % 2) * 0.006;
+    const x1 = cx + Math.cos(ang) * innerR;
+    const y1 = cy + Math.sin(ang) * innerR;
+    const x2 = cx + Math.cos(ang - spread) * outerR;
+    const y2 = cy + Math.sin(ang - spread) * outerR;
+    const x3 = cx + Math.cos(ang + spread) * outerR;
+    const y3 = cy + Math.sin(ang + spread) * outerR;
+    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    poly.setAttribute('points', `${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)} ${x3.toFixed(1)},${y3.toFixed(1)}`);
+    poly.setAttribute('fill', i % 2 === 0 ? 'rgba(255,244,200,0.48)' : 'rgba(255,220,130,0.30)');
+    focusSvg.appendChild(poly);
   }
 
   const dom = {
+    camRig: document.getElementById('camera-rig'),
     bgImg: document.getElementById('bg-img'),
+    bgSunbeams: document.getElementById('bg-sunbeams'),
+    bgLampGlow: document.getElementById('bg-lamp-glow'),
     bgDimmer: document.getElementById('bg-dimmer'),
     midLeft: document.getElementById('mid-char-left'),
     midRight: document.getElementById('mid-char-right'),
-    midDesk: document.getElementById('mid-desk-bar'),
+    fgDeskLayer: document.getElementById('layer-fg-desk'),
+    fgDeskSurface: document.getElementById('fg-desk-surface'),
+    fgDeskAccL: document.getElementById('fg-desk-accent-left'),
+    fgDeskAccR: document.getElementById('fg-desk-accent-right'),
     heroChars: [0, 1, 2, 3].map((i) => document.getElementById(`hero-char-${i}`)),
     heroProps: [0, 1].map((i) => document.getElementById(`hero-prop-${i}`)),
+    calXSvg: document.getElementById('calendar-x-svg'),
+    calX1: document.getElementById('cal-x-1'),
+    calX2: document.getElementById('cal-x-2'),
     slamContainer: document.getElementById('paper-slam-container'),
     slamCards: [0, 1, 2].map((i) => document.getElementById(`slam-card-${i}`)),
     propCard: document.getElementById('prop-closeup-card'),
@@ -658,6 +879,7 @@
     propSubline: document.getElementById('prop-closeup-subline'),
     coneSpot: document.getElementById('cone-spotlight'),
     coneBeam: document.getElementById('cone-beam'),
+    focusLines: focusSvg,
     tagWrap: document.getElementById('hanging-tag-wrap'),
     tagImg: document.getElementById('hanging-tag-img'),
     tagBadge: document.getElementById('tag-badge'),
@@ -666,6 +888,10 @@
     tagFooter: document.getElementById('tag-footer'),
     eyelidTop: document.getElementById('eyelid-top'),
     eyelidBottom: document.getElementById('eyelid-bottom'),
+    fgDust: dustEl,
+    fgBokeh: bokehEl,
+    moodGrade: document.getElementById('mood-grade'),
+    vignette: document.getElementById('vignette'),
     chapterPill: document.getElementById('chapter-pill'),
     watermark: document.getElementById('watermark'),
     subWrap: document.getElementById('subtitle-wrap'),
@@ -690,165 +916,306 @@
   }
 
   function resetAllLayers() {
-    dom.bgDimmer.style.background = 'rgba(18, 12, 8, 0.08)';
+    dom.camRig.style.transform = 'translate3d(0px, 0px, 0) scale(1)';
+    dom.camRig.style.transformOrigin = '50% 42%';
+    dom.bgDimmer.style.background = 'rgba(16, 11, 8, 0.06)';
+    dom.bgSunbeams.style.opacity = '0';
+    dom.bgLampGlow.style.opacity = '0';
     dom.midLeft.style.opacity = '0';
     dom.midRight.style.opacity = '0';
-    dom.midDesk.style.opacity = '0';
+    dom.fgDeskLayer.style.opacity = '0';
+    dom.fgDeskLayer.style.transform = 'translate3d(0px, 0px, 0)';
+    dom.fgDeskSurface.className = '';
+    dom.fgDeskAccL.style.display = 'block';
+    dom.fgDeskAccR.style.display = 'block';
     dom.heroChars.forEach((c) => {
       c.style.opacity = '0';
-      c.style.filter = 'drop-shadow(0 18px 26px rgba(22, 14, 8, 0.34))';
+      c.style.bottom = '-36px';
+      c.style.zIndex = '30';
+      c.style.filter = 'drop-shadow(0 18px 26px rgba(18, 12, 8, 0.36))';
     });
     dom.heroProps.forEach((p) => {
       p.style.opacity = '0';
+      p.style.top = '';
+      p.style.bottom = '';
     });
+    dom.calXSvg.style.opacity = '0';
+    dom.calX1.setAttribute('stroke-dashoffset', '48');
+    dom.calX2.setAttribute('stroke-dashoffset', '48');
     dom.slamContainer.style.display = 'none';
     dom.slamCards.forEach((c) => { c.style.opacity = '0'; });
     dom.propCard.style.opacity = '0';
     dom.coneSpot.style.opacity = '0';
+    dom.coneSpot.style.transform = 'none';
+    dom.coneSpot.style.background = '';
     dom.coneBeam.style.opacity = '0';
+    dom.focusLines.style.opacity = '0';
     dom.tagWrap.style.opacity = '0';
     dom.eyelidTop.style.display = 'none';
     dom.eyelidBottom.style.display = 'none';
+    dom.fgBokeh.style.opacity = '0';
+    dom.moodGrade.style.opacity = '0';
+    dom.moodGrade.style.background = 'none';
+    dom.vignette.style.background = 'radial-gradient(ellipse 84% 82% at 50% 48%, rgba(0,0,0,0) 58%, rgba(20,13,8,0.42) 100%)';
     dom.thumbOverlay.style.display = 'none';
+    dom.chapterPill.style.display = 'block';
   }
 
-  function animateMotes(tSec, camX) {
+  function applyForegroundDesk(bgId, visible, camX, heightPx) {
+    if (!visible) {
+      dom.fgDeskLayer.style.opacity = '0';
+      return;
+    }
+    dom.fgDeskSurface.className = '';
+    if (bgId === 'bedroom_desk_night') {
+      dom.fgDeskSurface.classList.add('style-night');
+    } else if (bgId === 'library_tutor') {
+      dom.fgDeskSurface.classList.add('style-library');
+    } else if (bgId === 'home_dining') {
+      dom.fgDeskSurface.classList.add('style-dining');
+    } else if (bgId === 'school_corridor_sunset') {
+      dom.fgDeskSurface.classList.add('style-railing');
+      dom.fgDeskAccL.style.display = 'none';
+      dom.fgDeskAccR.style.display = 'none';
+    }
+    if (heightPx) {
+      dom.fgDeskSurface.style.height = `${heightPx}px`;
+    } else {
+      dom.fgDeskSurface.style.height = bgId === 'school_corridor_sunset' ? '185px' : '215px';
+    }
+    dom.fgDeskLayer.style.opacity = '0.98';
+    dom.fgDeskLayer.style.transform = `translate3d(${(-camX * 1.22).toFixed(2)}px, 0px, 0)`;
+  }
+
+  function applyLivingAtmosphereAndMood(shot, tGlobal, camX) {
+    const bgId = shot.bg || 'classroom_day';
+    const bgm = (shot.bgm || 'warm_nostalgic').toLowerCase();
+    const chars = shot.characters || [];
+    const emotions = chars.map((c) => (c.emotion || 'neutral').toLowerCase());
+
+    const isNight = bgId === 'bedroom_desk_night';
+    const isSunset = bgId === 'school_corridor_sunset';
+    const isDay = !isNight && !isSunset;
+
+    // 1) Living day sunbeams vs night/sunset lamp glow + bokeh
+    if (isDay) {
+      const beamPulse = 0.56 + 0.18 * Math.sin(tGlobal * 0.9);
+      dom.bgSunbeams.style.opacity = beamPulse.toFixed(3);
+      dom.bgSunbeams.style.transform = `translate3d(${(-camX * 0.45 + Math.sin(tGlobal * 0.45) * 18).toFixed(2)}px, 0px, 0)`;
+      dom.fgDust.style.opacity = '0.72';
+      dom.fgBokeh.style.opacity = '0';
+    } else {
+      const lampPulse = (isNight ? 0.85 : 0.65) + 0.12 * Math.sin(tGlobal * 1.6);
+      dom.bgLampGlow.style.opacity = lampPulse.toFixed(3);
+      dom.fgDust.style.opacity = '0.28';
+      dom.fgBokeh.style.opacity = isNight ? '0.78' : '0.62';
+      for (const b of bokehOrbs) {
+        const dx = Math.sin(tGlobal * b.speed + b.phase) * 32 - camX * 1.15;
+        const dy = Math.cos(tGlobal * b.speed * 0.75 + b.phase) * 22;
+        const op = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(tGlobal * 0.9 + b.phase));
+        b.el.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
+        b.el.style.opacity = op.toFixed(3);
+      }
+    }
+
+    // Animate sunbeam dust motes
     for (const m of motes) {
-      const dx = Math.sin(tSec * m.speed + m.phase) * 26 - camX * 1.2;
-      const dy = Math.cos(tSec * (m.speed * 0.8) + m.phase) * 18 - (tSec * 9 % 60);
-      const op = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(tSec * 1.3 + m.phase));
+      const dx = Math.sin(tGlobal * m.speed + m.phase) * 28 - camX * 1.28;
+      const dy = Math.cos(tGlobal * (m.speed * 0.8) + m.phase) * 20 - ((tGlobal * 11) % 72);
+      const op = 0.25 + 0.52 * (0.5 + 0.5 * Math.sin(tGlobal * 1.4 + m.phase));
       m.el.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
       m.el.style.opacity = op.toFixed(3);
     }
+
+    // 2) Mood lighting grade & breakthrough anime focus lines
+    const isTense = bgm === 'tense_clock' || emotions.some((e) => e === 'shock' || e === 'worried' || e === 'tired');
+    const isBreakthrough = bgm === 'triumph' || emotions.some((e) => e === 'proud' || e === 'laugh') || (shot.template === 'spotlight_monologue' && emotions.includes('determined'));
+
+    if (isTense) {
+      dom.moodGrade.style.opacity = '1';
+      dom.moodGrade.style.background = 'linear-gradient(180deg, rgba(16, 26, 48, 0.24) 0%, rgba(12, 16, 30, 0.16) 60%, rgba(8, 10, 20, 0.30) 100%)';
+      dom.vignette.style.background = 'radial-gradient(ellipse 76% 74% at 50% 46%, rgba(0,0,0,0) 48%, rgba(8,10,20,0.62) 100%)';
+    } else if (isBreakthrough) {
+      dom.moodGrade.style.opacity = '1';
+      dom.moodGrade.style.background = 'radial-gradient(ellipse 70% 68% at 50% 44%, rgba(255, 224, 130, 0.18) 0%, rgba(255, 178, 72, 0.06) 56%, rgba(30, 16, 6, 0.22) 100%)';
+      const flOp = 0.26 + 0.10 * Math.sin(tGlobal * 5.0);
+      dom.focusLines.style.opacity = flOp.toFixed(3);
+      dom.focusLines.style.transform = `scale(${(1.0 + 0.02 * Math.sin(tGlobal * 6.0)).toFixed(4)}) rotate(${(Math.sin(tGlobal * 2.2) * 1.4).toFixed(2)}deg)`;
+    } else if (isSunset || bgm === 'warm_nostalgic' || bgm === 'emotional_piano') {
+      dom.moodGrade.style.opacity = '1';
+      dom.moodGrade.style.background = 'radial-gradient(ellipse 82% 80% at 50% 46%, rgba(255, 214, 146, 0.10) 0%, rgba(40, 22, 10, 0.12) 100%)';
+    }
   }
 
-  function renderShot(shot, tGlobal) {
+  // Paper-puppet walking tilt/waddle on character entrance & exit
+  function computePuppetWalk(localT, dur, fromSide, enableWalk) {
+    if (!enableWalk) return { dx: 0, dy: 0, rot: 0, op: 1 };
+    const enterDur = 0.72;
+    const exitDur = 0.36;
+    let dx = 0;
+    let dy = 0;
+    let rot = 0;
+    let op = 1;
+    if (localT < enterDur) {
+      const p = clamp01(localT / enterDur);
+      const e = easeOutCubic(p);
+      dx = lerp(fromSide * 165, 0, e);
+      // Rhythmic paper-cutout waddle hop + tilt while walking in
+      const steps = Math.sin(p * Math.PI * 3.0);
+      dy = -Math.abs(steps) * 18 * (1 - p);
+      rot = steps * 4.6 * (1 - p * 0.85);
+      op = clamp01(localT / 0.22);
+    } else if (dur > 2.2 && localT > dur - exitDur) {
+      const pOut = clamp01((localT - (dur - exitDur)) / exitDur);
+      const w = Math.sin(pOut * Math.PI * 2.0);
+      dx = lerp(0, fromSide * 42, pOut * pOut);
+      dy = -Math.abs(w) * 10 * pOut;
+      rot = w * 3.2 * pOut;
+      op = lerp(1, 0.85, pOut);
+    }
+    return { dx, dy, rot, op };
+  }
+
+  function renderShot(shot, shotIndex, tGlobal) {
     resetAllLayers();
     const localT = Math.max(0, tGlobal - shot.start_sec);
     const dur = Math.max(0.5, shot.end_sec - shot.start_sec);
     const prog = clamp01(localT / dur);
     const isSpeaking = tGlobal >= shot.voice_start_sec && tGlobal <= shot.voice_end_sec;
-    const talkBob = isSpeaking ? Math.sin(localT * 11.5) * 5.2 : Math.sin(localT * 2.2) * 2.0;
-    const breathScale = 1.0 + Math.sin(localT * 2.4) * 0.008;
+    const talkBob = isSpeaking ? Math.sin(localT * 11.2) * 5.0 : Math.sin(localT * 2.1) * 1.8;
+    const breathScale = 1.0 + Math.sin(localT * 2.3) * 0.007;
 
-    const bgSrc = STATE.bgMap[shot.bg] || Object.values(STATE.bgMap)[0];
+    const bgId = shot.bg || 'classroom_day';
+    const bgSrc = STATE.bgMap[bgId] || Object.values(STATE.bgMap)[0];
     setImgSrc(dom.bgImg, bgSrc);
 
     const tpl = shot.template || 'two_shot_dialogue';
     const chars = shot.characters || [];
     const props = shot.props || [];
+    const hasDeskBg = ['classroom_day', 'bedroom_desk_night', 'library_tutor', 'exam_hall', 'home_dining', 'school_corridor_sunset'].includes(bgId);
 
     let camX = 0;
 
     if (tpl === 'spotlight_monologue') {
-      const bgScale = lerp(1.03, 1.11, easeInOutSine(prog));
-      dom.bgImg.style.transform = `translate3d(0px, 0px, 0) scale(${bgScale.toFixed(4)})`;
-      dom.bgImg.style.filter = 'blur(4.5px) brightness(0.52) saturate(0.82)';
-      dom.bgDimmer.style.background = 'rgba(12, 8, 6, 0.34)';
+      // Dramatic Zoom-In (1.0x -> 1.35x) with smooth BG Depth-of-Field blur increase
+      const zoomP = easeInOutSine(prog);
+      const rigScale = lerp(1.02, 1.34, zoomP);
+      const bgBlur = lerp(2.6, 8.8, zoomP);
+      dom.camRig.style.transformOrigin = '50% 38%';
+      dom.camRig.style.transform = `translate3d(0px, ${lerp(0, 26, zoomP).toFixed(2)}px, 0) scale(${rigScale.toFixed(4)})`;
 
-      // Midground blurred classmates (0.65x parallax)
+      dom.bgImg.style.transform = `translate3d(0px, 0px, 0) scale(${lerp(1.02, 1.12, zoomP).toFixed(4)})`;
+      dom.bgImg.style.filter = `blur(${bgBlur.toFixed(2)}px) brightness(${lerp(0.62, 0.44, zoomP).toFixed(3)}) saturate(0.84)`;
+      dom.bgDimmer.style.background = `rgba(12, 8, 6, ${lerp(0.24, 0.42, zoomP).toFixed(3)})`;
+
       const bgLeft = chars.find((c) => c.slot === 'bg_left');
       const bgRight = chars.find((c) => c.slot === 'bg_right');
-      const midScale = lerp(0.96, 1.02, prog);
+      const midScale = lerp(0.95, 1.03, prog);
       if (bgLeft) {
         setImgSrc(dom.midLeft, resolveChar(bgLeft.id, bgLeft.emotion));
-        dom.midLeft.style.left = '250px';
-        dom.midLeft.style.opacity = '0.72';
-        dom.midLeft.style.transform = `translate3d(${(-18 * prog).toFixed(2)}px, 14px, 0) scale(${midScale.toFixed(4)})`;
+        dom.midLeft.style.left = '240px';
+        dom.midLeft.style.opacity = '0.68';
+        dom.midLeft.style.transform = `translate3d(${(-24 * prog).toFixed(2)}px, 14px, 0) scale(${midScale.toFixed(4)})`;
       }
       if (bgRight) {
         setImgSrc(dom.midRight, resolveChar(bgRight.id, bgRight.emotion));
-        dom.midRight.style.right = '250px';
-        dom.midRight.style.opacity = '0.72';
-        dom.midRight.style.transform = `translate3d(${(18 * prog).toFixed(2)}px, 14px, 0) scale(${midScale.toFixed(4)})`;
+        dom.midRight.style.right = '240px';
+        dom.midRight.style.opacity = '0.68';
+        dom.midRight.style.transform = `translate3d(${(24 * prog).toFixed(2)}px, 14px, 0) scale(${midScale.toFixed(4)})`;
       }
 
-      // Hero centered under warm cone spotlight with smooth zoom-in
+      // Hero sits behind foreground desk inside room, framed waist-up as camera pushes in
       const hero = chars.find((c) => c.slot === 'center') || chars[0];
       if (hero) {
         const el = dom.heroChars[0];
+        const w = computePuppetWalk(localT, dur, -1, true);
         setImgSrc(el, resolveChar(hero.id, hero.emotion));
-        const sc = lerp(1.02, 1.13, easeInOutSine(prog)) * breathScale;
         el.style.left = '50%';
-        el.style.height = '880px';
-        el.style.opacity = `${easeOutCubic(Math.min(1, localT / 0.35)).toFixed(3)}`;
-        el.style.transform = `translate3d(-50%, ${(-talkBob).toFixed(2)}px, 0) scale(${sc.toFixed(4)})`;
+        el.style.bottom = '-115px';
+        el.style.height = '960px';
+        el.style.opacity = w.op.toFixed(3);
+        el.style.transform = `translate3d(calc(-50% + ${w.dx.toFixed(2)}px), ${(w.dy - talkBob).toFixed(2)}px, 0) scale(${breathScale.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       }
+
+      applyForegroundDesk(bgId, hasDeskBg, camX, 250);
 
       const spotIn = easeOutCubic(Math.min(1, localT / 0.55));
       dom.coneSpot.style.opacity = (0.94 * spotIn).toFixed(3);
-      dom.coneBeam.style.opacity = (0.85 * spotIn).toFixed(3);
+      dom.coneBeam.style.opacity = (0.84 * spotIn).toFixed(3);
     } else if (tpl === 'eyelid_wakeup') {
-      // Eyelids blink open from heavy blur to razor sharp sunlit classroom
+      // Eyelids blink open onto Medium Close-Up behind classroom desk
       let openAmt = 0;
       if (localT < 0.85) {
-        openAmt = easeOutCubic(localT / 0.85) * 0.42;
+        openAmt = easeOutCubic(localT / 0.85) * 0.44;
       } else if (localT < 1.25) {
-        openAmt = lerp(0.42, 0.18, easeInOutSine((localT - 0.85) / 0.40));
+        openAmt = lerp(0.44, 0.18, easeInOutSine((localT - 0.85) / 0.40));
       } else {
         openAmt = lerp(0.18, 1.0, easeOutQuart((localT - 1.25) / 1.05));
       }
-      const blurPx = lerp(18.0, 0.0, clamp01(openAmt * 1.05));
-      const bgScale = lerp(1.14, 1.03, easeOutCubic(prog));
-      dom.bgImg.style.transform = `translate3d(0px, ${(18 * (1 - openAmt)).toFixed(2)}px, 0) scale(${bgScale.toFixed(4)})`;
-      dom.bgImg.style.filter = `blur(${blurPx.toFixed(2)}px) brightness(${lerp(0.65, 1.02, openAmt).toFixed(3)})`;
+      const blurPx = lerp(18.0, 1.4, clamp01(openAmt * 1.05));
+      const rigScale = lerp(1.52, 1.26, easeOutCubic(prog));
+      dom.camRig.style.transformOrigin = '50% 42%';
+      dom.camRig.style.transform = `translate3d(0px, ${(18 * (1 - openAmt)).toFixed(2)}px, 0) scale(${rigScale.toFixed(4)})`;
 
-      // Foreground classroom desk edge
-      dom.midDesk.style.opacity = '0.96';
-      dom.midDesk.style.transform = `translate3d(0px, ${(36 * (1 - openAmt)).toFixed(2)}px, 0)`;
+      dom.bgImg.style.transform = `translate3d(0px, ${(14 * (1 - openAmt)).toFixed(2)}px, 0) scale(${lerp(1.12, 1.04, prog).toFixed(4)})`;
+      dom.bgImg.style.filter = `blur(${blurPx.toFixed(2)}px) brightness(${lerp(0.66, 1.02, openAmt).toFixed(3)})`;
 
-      // Hero rising slightly from desk
       const hero = chars[0];
       if (hero) {
         const el = dom.heroChars[0];
         setImgSrc(el, resolveChar(hero.id, hero.emotion));
-        const riseY = lerp(110, 0, easeOutCubic(openAmt)) - talkBob;
+        const riseY = lerp(120, 0, easeOutCubic(openAmt)) - talkBob;
         el.style.left = '50%';
-        el.style.height = '870px';
+        el.style.bottom = '-120px';
+        el.style.height = '940px';
         el.style.opacity = `${clamp01(openAmt * 1.3).toFixed(3)}`;
-        el.style.filter = `blur(${(blurPx * 0.65).toFixed(2)}px) drop-shadow(0 18px 26px rgba(22,14,8,0.34))`;
+        el.style.filter = `blur(${(Math.max(0, blurPx - 1.4) * 0.65).toFixed(2)}px) drop-shadow(0 18px 26px rgba(22,14,8,0.34))`;
         el.style.transform = `translate3d(-50%, ${riseY.toFixed(2)}px, 0) scale(${breathScale.toFixed(4)})`;
       }
 
-      // Optional desk prop (e.g. alarm clock)
+      // Crisp foreground classroom desk IN FRONT OF hero
+      applyForegroundDesk(bgId, true, 0, 220);
+
       if (props[0] && STATE.propMap[props[0]]) {
         const pEl = dom.heroProps[0];
         setImgSrc(pEl, STATE.propMap[props[0]]);
-        pEl.style.left = '1360px';
-        pEl.style.bottom = '96px';
-        pEl.style.height = '260px';
+        pEl.style.left = '1300px';
+        pEl.style.bottom = '118px';
+        pEl.style.height = '245px';
         pEl.style.opacity = `${clamp01(openAmt * 1.2).toFixed(3)}`;
-        pEl.style.transform = `translate3d(0px, ${(24 * (1 - openAmt)).toFixed(2)}px, 0)`;
+        pEl.style.transform = `translate3d(0px, ${(20 * (1 - openAmt)).toFixed(2)}px, 0)`;
       }
 
-      // Black curved top & bottom eyelids
       dom.eyelidTop.style.display = 'block';
       dom.eyelidBottom.style.display = 'block';
       const lidOffset = lerp(0, 620, openAmt);
       dom.eyelidTop.style.transform = `translate3d(0px, ${(-lidOffset).toFixed(2)}px, 0)`;
       dom.eyelidBottom.style.transform = `translate3d(0px, ${lidOffset.toFixed(2)}px, 0)`;
     } else if (tpl === 'paper_slam_montage') {
-      dom.bgImg.style.transform = `translate3d(0px, 0px, 0) scale(${lerp(1.06, 1.12, prog).toFixed(4)})`;
-      dom.bgImg.style.filter = 'blur(4px) brightness(0.68)';
-      dom.bgDimmer.style.background = 'rgba(26, 16, 10, 0.28)';
+      const zoomP = easeInOutSine(prog);
+      dom.camRig.style.transformOrigin = '54% 48%';
+      dom.camRig.style.transform = `scale(${lerp(1.02, 1.12, zoomP).toFixed(4)})`;
 
-      // Wooden desk surface at lower half
-      dom.midDesk.style.opacity = '0.92';
-      dom.midDesk.style.height = '235px';
-      dom.midDesk.style.transform = 'translate3d(0px, 0px, 0)';
+      dom.bgImg.style.transform = `scale(${lerp(1.06, 1.14, prog).toFixed(4)})`;
+      dom.bgImg.style.filter = 'blur(5.2px) brightness(0.64)';
+      dom.bgDimmer.style.background = 'rgba(22, 14, 9, 0.30)';
 
-      // Hero cutout on left watching sheets slam
+      // Hero close-up on left behind desk
       const hero = chars[0];
       if (hero) {
         const el = dom.heroChars[0];
+        const w = computePuppetWalk(localT, dur, -1, true);
         setImgSrc(el, resolveChar(hero.id, hero.emotion));
-        el.style.left = '160px';
-        el.style.height = '850px';
-        el.style.opacity = '1';
-        el.style.transform = `translate3d(0px, ${(-talkBob).toFixed(2)}px, 0) scale(${breathScale.toFixed(4)})`;
+        el.style.left = '110px';
+        el.style.bottom = '-120px';
+        el.style.height = '960px';
+        el.style.opacity = w.op.toFixed(3);
+        el.style.transform = `translate3d(${w.dx.toFixed(2)}px, ${(w.dy - talkBob).toFixed(2)}px, 0) scale(${breathScale.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       }
 
-      // 3 exam/countdown sheets slamming onto desk one by one
+      applyForegroundDesk(bgId, true, 0, 240);
+
+      // 3 sliding/slamming exam papers with realistic air-to-desk shadow tightening
       dom.slamContainer.style.display = 'block';
       const papers = shot.slam_papers || [
         { label: 'TGAT1 อังกฤษ', score: '42 → 88' },
@@ -857,46 +1224,61 @@
       ];
       const sheetSrc = STATE.propMap.exam_score_sheet || Object.values(STATE.propMap)[0];
       const positions = [
-        { x: 540, y: 180, rot: -5.5, delay: 0.12 },
-        { x: 955, y: 205, rot: 2.5, delay: 0.85 },
-        { x: 1365, y: 175, rot: -2.8, delay: 1.55 },
+        { x: 545, y: 175, rot: -5.5, delay: 0.12 },
+        { x: 960, y: 205, rot: 2.8, delay: 0.82 },
+        { x: 1365, y: 170, rot: -2.6, delay: 1.50 },
       ];
       positions.forEach((pos, idx) => {
         const card = dom.slamCards[idx];
         const info = papers[idx % papers.length];
-        setImgSrc(card.querySelector('.sheet-img'), sheetSrc);
+        const sheetImg = card.querySelector('.sheet-img');
+        setImgSrc(sheetImg, sheetSrc);
         card.querySelector('.slam-badge').textContent = info.label || '';
         card.querySelector('.slam-score').textContent = info.score || '';
-        const tLocal = (localT - pos.delay) / 0.34;
+        const tLocal = (localT - pos.delay) / 0.36;
         if (tLocal <= 0) {
           card.style.opacity = '0';
         } else {
-          const k = easeOutBack(Math.min(1, tLocal), 1.3);
-          const sc = lerp(1.55, 1.0, clamp01(k));
-          const dy = lerp(-240, 0, clamp01(k));
-          const r = pos.rot + lerp(14, 0, clamp01(tLocal));
+          const pClamped = clamp01(tLocal);
+          const k = easeOutBack(pClamped, 1.25);
+          const sc = lerp(1.52, 1.0, clamp01(k));
+          const dxSlide = lerp(130, 0, easeOutCubic(pClamped));
+          const dy = lerp(-230, 0, clamp01(k));
+          const r = pos.rot + lerp(16, 0, pClamped);
+          // Realistic shadow tightens as paper lands onto the desk
+          const shY = lerp(52, 16, pClamped);
+          const shBlur = lerp(48, 22, pClamped);
+          const shOp = lerp(0.24, 0.50, pClamped);
+          sheetImg.style.filter = `drop-shadow(0 ${shY.toFixed(1)}px ${shBlur.toFixed(1)}px rgba(14, 8, 4, ${shOp.toFixed(2)}))`;
           card.style.left = `${pos.x}px`;
           card.style.top = `${pos.y}px`;
-          card.style.opacity = `${clamp01(tLocal * 2.5).toFixed(3)}`;
-          card.style.transform = `translate3d(0px, ${dy.toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${r.toFixed(2)}deg)`;
+          card.style.opacity = `${clamp01(tLocal * 2.6).toFixed(3)}`;
+          card.style.transform = `translate3d(${dxSlide.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${r.toFixed(2)}deg)`;
         }
       });
     } else if (tpl === 'hanging_profile_card') {
-      camX = lerp(-22, 22, easeInOutSine(prog));
-      dom.bgImg.style.transform = `translate3d(${(-camX * 0.3).toFixed(2)}px, 0px, 0) scale(${lerp(1.04, 1.09, prog).toFixed(4)})`;
-      dom.bgImg.style.filter = 'blur(2.4px) brightness(0.92)';
+      // Medium Close-Up framing on hero left + Kraft string profile tag swaying right
+      camX = lerp(-26, 26, easeInOutSine(prog));
+      dom.camRig.style.transformOrigin = '40% 42%';
+      dom.camRig.style.transform = `translate3d(${(-camX * 0.25).toFixed(2)}px, 0px, 0) scale(${lerp(1.16, 1.28, easeInOutSine(prog)).toFixed(4)})`;
+
+      dom.bgImg.style.transform = `translate3d(${(-camX * 0.30).toFixed(2)}px, 0px, 0) scale(${lerp(1.04, 1.11, prog).toFixed(4)})`;
+      dom.bgImg.style.filter = 'blur(3.6px) brightness(0.88)';
 
       const hero = chars[0];
       if (hero) {
         const el = dom.heroChars[0];
+        const w = computePuppetWalk(localT, dur, -1, true);
         setImgSrc(el, resolveChar(hero.id, hero.emotion));
-        el.style.left = '340px';
-        el.style.height = '870px';
-        el.style.opacity = '1';
-        el.style.transform = `translate3d(${(-camX * 0.25).toFixed(2)}px, ${(-talkBob).toFixed(2)}px, 0) scale(${breathScale.toFixed(4)})`;
+        el.style.left = '300px';
+        el.style.bottom = '-140px';
+        el.style.height = '980px';
+        el.style.opacity = w.op.toFixed(3);
+        el.style.transform = `translate3d(${(w.dx - camX * 0.22).toFixed(2)}px, ${(w.dy - talkBob).toFixed(2)}px, 0) scale(${breathScale.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       }
 
-      // Kraft-paper string tag sliding down from top-right with pendulum sway
+      applyForegroundDesk(bgId, hasDeskBg, camX, 200);
+
       const tag = shot.hanging_tag || {
         badge: 'DAY 30',
         title: 'พีท ม.6/2',
@@ -911,94 +1293,141 @@
 
       const dropT = clamp01(localT / 0.65);
       const dropY = lerp(-540, 0, easeOutBack(dropT, 1.15));
-      const swayDeg = Math.sin(localT * 2.8) * (4.2 * Math.exp(-localT * 0.45) + 1.1);
+      const swayDeg = Math.sin(localT * 2.8) * (4.4 * Math.exp(-localT * 0.45) + 1.1);
       dom.tagWrap.style.opacity = `${clamp01(localT / 0.2).toFixed(3)}`;
       dom.tagWrap.style.transform = `translate3d(0px, ${dropY.toFixed(2)}px, 0) rotate(${swayDeg.toFixed(2)}deg)`;
     } else if (tpl === 'two_shot_dialogue') {
-      const bgScale = lerp(1.03, 1.09, easeInOutSine(prog));
-      dom.bgImg.style.transform = `translate3d(0px, 0px, 0) scale(${bgScale.toFixed(4)})`;
-      dom.bgImg.style.filter = 'blur(2.2px) brightness(0.92)';
-
+      // Alternate cleanly between Medium Close-Up (1.45x-1.65x waist-up on speaker!) and Slow 2.5D Parallax Push
       const leftChar = chars.find((c) => c.slot === 'left') || chars[0];
       const rightChar = chars.find((c) => c.slot === 'right') || chars[1];
       const speakerId = shot.speaker || (leftChar && leftChar.id);
+      const speakerIsRight = Boolean(rightChar && rightChar.id === speakerId && (!leftChar || leftChar.id !== speakerId));
+      const useMediumCloseup = (shotIndex % 2 === 0) || chars.length === 1;
+
+      if (useMediumCloseup) {
+        // Medium Close-Up (1.45x -> 1.62x waist-up framing biased toward active speaker)
+        const cuScale = lerp(1.45, 1.60, easeInOutSine(prog));
+        const originX = chars.length === 1 ? '50%' : (speakerIsRight ? '69%' : '31%');
+        camX = lerp(speakerIsRight ? -18 : 18, speakerIsRight ? 26 : -26, easeInOutSine(prog));
+        dom.camRig.style.transformOrigin = `${originX} 36%`;
+        dom.camRig.style.transform = `translate3d(${(-camX * 0.4).toFixed(2)}px, 14px, 0) scale(${cuScale.toFixed(4)})`;
+        dom.bgImg.style.transform = `translate3d(${(-camX * 0.30).toFixed(2)}px, 0px, 0) scale(${lerp(1.03, 1.09, prog).toFixed(4)})`;
+        dom.bgImg.style.filter = 'blur(4.6px) brightness(0.86)';
+      } else {
+        // Dynamic Two-Shot Dramatic Zoom-In (1.06x -> 1.24x with foreground desk depth)
+        const zScale = lerp(1.06, 1.24, easeInOutSine(prog));
+        camX = lerp(-24, 24, easeInOutSine(prog));
+        dom.camRig.style.transformOrigin = speakerIsRight ? '56% 42%' : '44% 42%';
+        dom.camRig.style.transform = `translate3d(${(-camX * 0.3).toFixed(2)}px, 0px, 0) scale(${zScale.toFixed(4)})`;
+        dom.bgImg.style.transform = `translate3d(${(-camX * 0.30).toFixed(2)}px, 0px, 0) scale(${lerp(1.03, 1.09, prog).toFixed(4)})`;
+        dom.bgImg.style.filter = 'blur(2.8px) brightness(0.92)';
+      }
 
       if (leftChar) {
         const el = dom.heroChars[0];
         const active = leftChar.id === speakerId;
+        const w = computePuppetWalk(localT, dur, -1, true);
         setImgSrc(el, resolveChar(leftChar.id, leftChar.emotion));
         const bob = active ? talkBob : Math.sin(localT * 2.0 + 1.0) * 1.6;
-        const sc = (active ? 1.03 : 0.97) * breathScale;
-        el.style.left = '340px';
-        el.style.height = '860px';
-        el.style.opacity = '1';
+        const sc = (active ? 1.04 : 0.96) * breathScale;
+        el.style.left = chars.length === 1 ? '50%' : '310px';
+        el.style.bottom = '-125px';
+        el.style.height = '940px';
+        el.style.opacity = w.op.toFixed(3);
         el.style.filter = active
-          ? 'brightness(1.03) drop-shadow(0 18px 28px rgba(20,12,6,0.38))'
-          : 'brightness(0.84) saturate(0.92) drop-shadow(0 14px 20px rgba(20,12,6,0.28))';
-        el.style.transform = `translate3d(${(12 * prog).toFixed(2)}px, ${(-bob).toFixed(2)}px, 0) scale(${sc.toFixed(4)})`;
+          ? 'brightness(1.04) drop-shadow(0 18px 28px rgba(20,12,6,0.40))'
+          : 'brightness(0.80) saturate(0.88) blur(1.0px) drop-shadow(0 14px 20px rgba(20,12,6,0.28))';
+        const baseX = chars.length === 1 ? `calc(-50% + ${w.dx.toFixed(2)}px)` : `${(w.dx + 12 * prog).toFixed(2)}px`;
+        el.style.transform = `translate3d(${baseX}, ${(w.dy - bob).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       }
 
       if (rightChar) {
         const el = dom.heroChars[1];
         const active = rightChar.id === speakerId;
+        const w = computePuppetWalk(localT, dur, 1, true);
         setImgSrc(el, resolveChar(rightChar.id, rightChar.emotion));
         const bob = active ? talkBob : Math.sin(localT * 2.0 + 2.2) * 1.6;
-        const sc = (active ? 1.03 : 0.97) * breathScale;
-        el.style.left = '1180px';
-        el.style.height = '860px';
-        el.style.opacity = '1';
+        const sc = (active ? 1.04 : 0.96) * breathScale;
+        el.style.left = '1120px';
+        el.style.bottom = '-125px';
+        el.style.height = '940px';
+        el.style.opacity = w.op.toFixed(3);
         el.style.filter = active
-          ? 'brightness(1.03) drop-shadow(0 18px 28px rgba(20,12,6,0.38))'
-          : 'brightness(0.84) saturate(0.92) drop-shadow(0 14px 20px rgba(20,12,6,0.28))';
-        el.style.transform = `translate3d(${(-12 * prog).toFixed(2)}px, ${(-bob).toFixed(2)}px, 0) scale(${sc.toFixed(4)})`;
+          ? 'brightness(1.04) drop-shadow(0 18px 28px rgba(20,12,6,0.40))'
+          : 'brightness(0.80) saturate(0.88) blur(1.0px) drop-shadow(0 14px 20px rgba(20,12,6,0.28))';
+        el.style.transform = `translate3d(${(w.dx - 12 * prog).toFixed(2)}px, ${(w.dy - bob).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       }
 
-      // Optional center table prop
+      // Foreground desk/table/railing in front of characters (taller during 1.45-1.60x Medium Close-Up so desk edge stays visible!)
+      applyForegroundDesk(bgId, hasDeskBg, camX, useMediumCloseup ? 320 : 240);
+
+      // Center desk prop sits ON TOP of foreground desk above subtitle pill
       if (props[0] && STATE.propMap[props[0]]) {
         const pEl = dom.heroProps[0];
         setImgSrc(pEl, STATE.propMap[props[0]]);
         pEl.style.left = '50%';
-        pEl.style.bottom = '118px';
-        pEl.style.height = '240px';
+        pEl.style.bottom = useMediumCloseup ? '210px' : '155px';
+        pEl.style.height = useMediumCloseup ? '195px' : '220px';
         pEl.style.opacity = '0.96';
-        pEl.style.transform = 'translate3d(-50%, 0px, 0)';
+        pEl.style.transform = `translate3d(calc(-50% + ${(-camX * 1.12).toFixed(2)}px), 0px, 0)`;
       }
     } else if (tpl === 'group_classroom_pan') {
-      // Smooth horizontal pan across classroom classmates (4-layer parallax)
+      // Slow 2.5D Parallax Pan across classroom cast behind foreground desk
       const panEase = easeInOutSine(prog);
-      camX = lerp(-150, 150, panEase);
-      dom.bgImg.style.transform = `translate3d(${(-camX * 0.45).toFixed(2)}px, 0px, 0) scale(1.10)`;
-      dom.bgImg.style.filter = 'blur(1.5px) brightness(0.95)';
+      camX = lerp(-135, 135, panEase);
+      dom.camRig.style.transformOrigin = '50% 45%';
+      dom.camRig.style.transform = `scale(${lerp(1.06, 1.14, panEase).toFixed(4)})`;
 
-      const slotsX = [170, 610, 1060, 1480];
+      dom.bgImg.style.transform = `translate3d(${(-camX * 0.35).toFixed(2)}px, 0px, 0) scale(1.12)`;
+      dom.bgImg.style.filter = 'blur(2.0px) brightness(0.94)';
+
+      const slotsX = [170, 610, 1050, 1460];
       chars.slice(0, 4).forEach((ch, idx) => {
         const el = dom.heroChars[idx];
+        const w = computePuppetWalk(localT, dur, idx < 2 ? -1 : 1, idx === 0 || idx === 3);
         setImgSrc(el, resolveChar(ch.id, ch.emotion));
         const active = ch.id === shot.speaker;
         const bob = active ? talkBob : Math.sin(localT * 2.3 + idx * 1.4) * 2.0;
-        const depthFactor = idx % 2 === 0 ? 0.85 : 1.05;
-        const x = slotsX[idx] - camX * depthFactor * 0.55;
+        const depthFactor = idx % 2 === 0 ? 0.78 : 1.04;
+        const x = slotsX[idx] - camX * depthFactor * 0.58 + w.dx;
         el.style.left = `${x.toFixed(2)}px`;
-        el.style.height = idx % 2 === 0 ? '800px' : '840px';
-        el.style.opacity = '1';
-        el.style.transform = `translate3d(0px, ${(-bob).toFixed(2)}px, 0) scale(${breathScale.toFixed(4)})`;
+        el.style.bottom = '-110px';
+        el.style.height = idx % 2 === 0 ? '860px' : '900px';
+        el.style.opacity = w.op.toFixed(3);
+        el.style.transform = `translate3d(0px, ${(w.dy - bob).toFixed(2)}px, 0) scale(${breathScale.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       });
+
+      applyForegroundDesk(bgId, hasDeskBg, camX, 225);
     } else if (tpl === 'prop_closeup') {
-      // Dramatic zoom onto hero prop + crisp storybook Thai caption card + radial vignette
-      dom.bgImg.style.transform = `translate3d(0px, 0px, 0) scale(${lerp(1.06, 1.15, prog).toFixed(4)})`;
-      dom.bgImg.style.filter = 'blur(7px) brightness(0.56)';
-      dom.bgDimmer.style.background = 'rgba(16, 10, 7, 0.34)';
+      // Prop Close-Up with dramatic zoom & live red X SVG stroke draw-on for countdown_calendar
+      const zoomP = easeOutCubic(prog);
+      dom.camRig.style.transformOrigin = '38% 48%';
+      dom.camRig.style.transform = `scale(${lerp(1.0, 1.14, zoomP).toFixed(4)})`;
+
+      dom.bgImg.style.transform = `scale(${lerp(1.08, 1.18, prog).toFixed(4)})`;
+      dom.bgImg.style.filter = 'blur(8px) brightness(0.50)';
+      dom.bgDimmer.style.background = 'rgba(14, 10, 7, 0.36)';
 
       const propId = props[0] || 'countdown_calendar';
       const pEl = dom.heroProps[0];
       setImgSrc(pEl, STATE.propMap[propId] || Object.values(STATE.propMap)[0]);
-      const sc = lerp(0.88, 1.06, easeOutCubic(prog));
-      const rot = lerp(-4.0, 1.5, easeInOutSine(prog));
-      pEl.style.left = '250px';
-      pEl.style.top = '185px';
-      pEl.style.height = '650px';
-      pEl.style.opacity = `${easeOutCubic(Math.min(1, localT / 0.3)).toFixed(3)}`;
+      const sc = lerp(0.90, 1.08, zoomP);
+      const rot = lerp(-4.2, 1.4, easeInOutSine(prog));
+      pEl.style.left = '240px';
+      pEl.style.top = '175px';
+      pEl.style.height = '660px';
+      pEl.style.opacity = `${easeOutCubic(Math.min(1, localT / 0.28)).toFixed(3)}`;
       pEl.style.transform = `translate3d(0px, ${(Math.sin(localT * 2.0) * 6).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`;
+
+      // Live red X SVG stroke draw-on when countdown_calendar is shown!
+      if (propId === 'countdown_calendar') {
+        const s1 = easeOutCubic(clamp01((localT - 0.55) / 0.42));
+        const s2 = easeOutCubic(clamp01((localT - 0.98) / 0.42));
+        dom.calXSvg.style.opacity = localT >= 0.50 ? '0.94' : '0';
+        dom.calXSvg.style.transform = `translate3d(0px, ${(Math.sin(localT * 2.0) * 6).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`;
+        dom.calX1.setAttribute('stroke-dashoffset', (48 * (1 - s1)).toFixed(1));
+        dom.calX2.setAttribute('stroke-dashoffset', (48 * (1 - s2)).toFixed(1));
+      }
 
       const cap = shot.prop_caption || {
         tag: 'จุดเปลี่ยนสำคัญ',
@@ -1013,7 +1442,7 @@
       dom.propCard.style.transform = `translate3d(${lerp(80, 0, clamp01(cardIn)).toFixed(2)}px, 0px, 0)`;
     }
 
-    animateMotes(tGlobal, camX);
+    applyLivingAtmosphereAndMood(shot, tGlobal, camX);
 
     // 1-line bottom Thai subtitle synced to active cue
     let activeSub = null;
@@ -1065,17 +1494,21 @@
       const ch = STATE.chapter;
       if (!ch || !ch.shots || !ch.shots.length) return false;
       let active = ch.shots[ch.shots.length - 1];
-      for (const sh of ch.shots) {
+      let activeIdx = ch.shots.length - 1;
+      for (let i = 0; i < ch.shots.length; i++) {
+        const sh = ch.shots[i];
         if (timeSec >= sh.start_sec && timeSec < sh.end_sec) {
           active = sh;
+          activeIdx = i;
           break;
         }
         if (timeSec < sh.start_sec) {
           active = sh;
+          activeIdx = i;
           break;
         }
       }
-      renderShot(active, timeSec);
+      renderShot(active, activeIdx, timeSec);
       return true;
     },
 
@@ -1088,43 +1521,39 @@
       dom.watermark.style.top = '32px';
       dom.watermark.style.right = '36px';
 
-      // Blurred classroom backdrop under theatrical spotlight contrast
       setImgSrc(dom.bgImg, STATE.bgMap[meta.bg || 'classroom_day'] || Object.values(STATE.bgMap)[0]);
       dom.bgImg.style.transform = 'scale(1.08)';
       dom.bgImg.style.filter = 'blur(7px) brightness(0.46) contrast(1.16) saturate(1.14)';
       dom.bgDimmer.style.background = 'rgba(12, 8, 12, 0.34)';
 
-      // Warm theatrical spotlight focused smoothly onto the hero duo (zero hard beam edge over faces)
-      dom.coneSpot.style.opacity = '0.92';
-      dom.coneSpot.style.transform = 'translate3d(280px, 0px, 0) scale(1.18)';
+      dom.coneSpot.style.opacity = '0.94';
+      dom.coneSpot.style.transform = 'none';
+      dom.coneSpot.style.background = 'radial-gradient(ellipse 46% 84% at 72% 48%, rgba(255, 224, 146, 0.24) 0%, rgba(255, 186, 88, 0.08) 46%, rgba(10, 8, 12, 0.56) 76%, rgba(8, 7, 12, 0.84) 100%)';
       dom.coneBeam.style.opacity = '0';
 
       const prim = meta.hero_primary || { id: 'pete', emotion: 'determined' };
       const sec = meta.hero_secondary || { id: 'may', emotion: 'happy' };
 
-      // Secondary hero close-up (May on right-back, large half-body framing, unobstructed face)
       const mayEl = dom.heroChars[0];
       setImgSrc(mayEl, resolveChar(sec.id || 'may', sec.emotion || 'happy'));
-      mayEl.style.left = '1360px';
-      mayEl.style.height = '1520px';
-      mayEl.style.bottom = '-620px';
+      mayEl.style.left = '1425px';
+      mayEl.style.height = '1460px';
+      mayEl.style.bottom = '-585px';
       mayEl.style.zIndex = '31';
       mayEl.style.opacity = '1';
-      mayEl.style.filter = 'brightness(1.04) drop-shadow(0 0 30px rgba(255, 224, 130, 0.45)) drop-shadow(0 24px 36px rgba(0, 0, 0, 0.72))';
-      mayEl.style.transform = 'rotate(-2.5deg)';
+      mayEl.style.filter = 'brightness(1.05) drop-shadow(0 0 30px rgba(255, 224, 130, 0.45)) drop-shadow(0 24px 36px rgba(0, 0, 0, 0.72))';
+      mayEl.style.transform = 'rotate(-2deg)';
 
-      // Primary hero close-up (Pete front right-center, dominant half-body framing)
       const peteEl = dom.heroChars[1];
       setImgSrc(peteEl, resolveChar(prim.id || 'pete', prim.emotion || 'determined'));
-      peteEl.style.left = '935px';
-      peteEl.style.height = '1660px';
-      peteEl.style.bottom = '-685px';
+      peteEl.style.left = '895px';
+      peteEl.style.height = '1600px';
+      peteEl.style.bottom = '-645px';
       peteEl.style.zIndex = '32';
       peteEl.style.opacity = '1';
-      peteEl.style.filter = 'brightness(1.07) drop-shadow(0 0 34px rgba(255, 232, 150, 0.50)) drop-shadow(0 28px 42px rgba(0, 0, 0, 0.82))';
+      peteEl.style.filter = 'brightness(1.08) drop-shadow(0 0 34px rgba(255, 232, 150, 0.50)) drop-shadow(0 28px 42px rgba(0, 0, 0, 0.82))';
       peteEl.style.transform = 'rotate(2deg)';
 
-      // High-CTR @lhoplay typography + crisp top-corner เต็มเรื่อง badge
       const headline = String(meta.title || '30 วันก่อนสอบ').trim();
       const kicker = String(meta.subtitle || 'ย้อนเวลาพลิกชีวิต!').trim();
       dom.thumbOverlay.style.display = 'block';

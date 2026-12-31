@@ -211,7 +211,7 @@ def render_chapter_mp4(
         "-c:a",
         "aac",
         "-ar",
-        "44100",
+        "48000",
         "-ac",
         "2",
         "-b:a",

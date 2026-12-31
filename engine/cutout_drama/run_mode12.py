@@ -109,6 +109,9 @@ def run_pipeline(
     timelines_path = out / "chapter_timelines.json"
     timelines_path.write_text(json.dumps(chapter_timelines, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     summary["chapter_timelines_json"] = str(timelines_path)
+    all_tts_engines = sorted({e for ch in chapter_timelines for e in (ch.get("tts_engines") or [])})
+    summary["tts_engines"] = all_tts_engines
+    print(f"🔊 [Mode 12] TTS engines verified: {', '.join(all_tts_engines) or 'none'}", flush=True)
 
     # Playwright 24fps 1920x1080 render + lossless chapter concat + 16:9 thumbnail + YouTube meta
     render_res = render_all_chapters(

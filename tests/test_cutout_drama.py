@@ -288,6 +288,106 @@ class TestCutoutDramaMode12(unittest.TestCase):
                 picked_fb = am12.resolve_bgm_path("warm_nostalgic")
                 self.assertEqual(picked_fb, fallback_track)
 
+    def test_gemini_tts_primary_key_rotation_48khz_and_edge_fallback(self) -> None:
+        import base64
+        import numpy as np
+        from engine.cutout_drama import audio_mixer as am12
+
+        self.assertEqual(am12.SAMPLE_RATE, 48000)
+        self.assertEqual(am12.GEMINI_TTS_MODEL, "gemini-2.5-flash-preview-tts")
+        # Distinct voices for male lead/friend/teacher vs female lead/mom
+        self.assertNotEqual(am12.GEMINI_VOICE_CAST["pete"]["voice"], am12.GEMINI_VOICE_CAST["may"]["voice"])
+        self.assertNotEqual(am12.GEMINI_VOICE_CAST["pete"]["voice"], am12.GEMINI_VOICE_CAST["ton"]["voice"])
+        self.assertNotEqual(am12.GEMINI_VOICE_CAST["may"]["voice"], am12.GEMINI_VOICE_CAST["mom"]["voice"])
+
+        prompt = am12.build_gemini_tts_prompt(
+            "สามสิบวันต่อจากนี้ ผมจะไม่ยอมแพ้อีกแล้ว",
+            speaker="pete",
+            mood="tense_clock",
+            emotion="shock",
+            template="spotlight_monologue",
+        )
+        self.assertIn("Thai", prompt)
+        self.assertIn("สามสิบวันต่อจากนี้", prompt)
+
+        # Build synthetic 24kHz L16 PCM payload (1.2s sine wave) -> must decode & resample cleanly to 48kHz
+        sr_in = 24000
+        t_arr = np.linspace(0.0, 1.2, int(sr_in * 1.2), dtype=np.float32)
+        pcm_bytes = (np.sin(2.0 * np.pi * 220.0 * t_arr) * 16000.0).astype("<i2").tobytes()
+        b64_pcm = base64.b64encode(pcm_bytes).decode("ascii")
+
+        calls: list[str] = []
+
+        class _FakeResp:
+            def __init__(self, code: int, body: dict | None = None):
+                self.status_code = code
+                self._body = body or {}
+
+            def json(self):
+                return self._body
+
+        def fake_post(url, json=None, timeout=None):
+            calls.append(url)
+            if "KEY_ONE" in url:
+                return _FakeResp(429)
+            return _FakeResp(
+                200,
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "inlineData": {
+                                            "mimeType": "audio/L16;rate=24000",
+                                            "data": b64_pcm,
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+
+        am12._KEY_COOLDOWN_UNTIL.clear()
+        am12._KEY_RR_INDEX = 0
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(
+            os.environ, {"GEMINI_API_KEYS": "KEY_ONE,KEY_TWO", "GEMINI_API_KEY": ""}, clear=False
+        ), mock.patch.object(am12.requests, "post", side_effect=fake_post):
+            out_wav = Path(td) / "shot01.wav"
+            samples, dur, eng = am12.synthesize_shot_voice(
+                "ผมพร้อมแล้วสำหรับสามสิบวันต่อจากนี้",
+                speaker="pete",
+                out_wav=out_wav,
+                mood="warm_nostalgic",
+                emotion="determined",
+            )
+            self.assertEqual(eng, "gemini_tts:gemini-2.5-flash-preview-tts")
+            self.assertGreater(dur, 0.8)
+            self.assertTrue(out_wav.is_file())
+            self.assertGreaterEqual(len(calls), 2)
+            self.assertIn("KEY_ONE", calls[0])
+            self.assertIn("KEY_TWO", calls[1])
+
+    def test_living_25d_cinema_template_features(self) -> None:
+        from engine.cutout_drama.scene_renderer import TEMPLATE_PATH
+
+        tpl = TEMPLATE_PATH.read_text(encoding="utf-8")
+        for token in (
+            "camera-rig",
+            "layer-fg-desk",
+            "bg-sunbeams",
+            "bg-lamp-glow",
+            "fg-bokeh",
+            "anime-focus-lines",
+            "calendar-x-svg",
+            "computePuppetWalk",
+            "applyForegroundDesk",
+            "applyLivingAtmosphereAndMood",
+        ):
+            self.assertIn(token, tpl, f"Missing living 2.5D cinema feature {token} in template.html")
+
 
 if __name__ == "__main__":
     unittest.main()
