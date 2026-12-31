@@ -98,12 +98,12 @@ def run_pipeline(
         (out / "run_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return summary
 
-    # Audio synthesis + chapter mixing
+    # Audio synthesis + chapter mixing (hard QC block when delivering live)
     audio_work = out / "_audio_work"
     chapter_timelines: List[Dict[str, Any]] = []
     for ch in bible["chapters"]:
         print(f"🎙️ [Mode 12] Mixing Chapter {ch['chapter_id']}/{len(bible['chapters'])}: {ch['title']}", flush=True)
-        ch_tl = mix_chapter_audio(ch, work_dir=audio_work)
+        ch_tl = mix_chapter_audio(ch, work_dir=audio_work, allow_offline_fallback=(not deliver))
         chapter_timelines.append(ch_tl)
 
     timelines_path = out / "chapter_timelines.json"

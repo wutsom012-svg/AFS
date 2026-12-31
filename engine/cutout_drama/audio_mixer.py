@@ -61,76 +61,59 @@ GEMINI_VOICE_CAST: Dict[str, Dict[str, str]] = {
     "narrator": {
         "voice": "Puck",
         "gender": "male",
-        "persona": "engaging young Thai MALE YouTube webtoon storyteller like @lhoplay",
-        "voice_anchor": (
-            "STRICTLY natural young Thai MALE voice (steady warm mid-low male baritone-tenor chest register, "
-            "masculine Thai intonation, NEVER female, NEVER feminine timbre, NEVER high-pitched falsetto; "
-            "lock one consistent male voice from the very first syllable to the end)"
-        ),
+        "persona": "young Thai male storyteller",
+        "style_hint": "young male storyteller",
     },
     "pete": {
         "voice": "Puck",
         "gender": "male",
-        "persona": "sharp relatable young Thai high-school MALE protagonist speaking live dialogue",
-        "voice_anchor": (
-            "STRICTLY natural young Thai teenage MALE voice (grounded mid-register male chest voice, "
-            "masculine Thai speech, NEVER female, NEVER feminine timbre, NEVER high-pitched falsetto; "
-            "keep rock-steady male timbre even on high-energy or shocked opening lines)"
-        ),
+        "persona": "Thai teen boy dialogue",
+        "style_hint": "teen male dialogue",
     },
     "may": {
         "voice": "Aoede",
         "gender": "female",
-        "persona": "bright sharp young Thai FEMALE top-student classmate speaking live dialogue",
-        "voice_anchor": (
-            "STRICTLY clear natural young Thai FEMALE high-school voice (steady feminine timbre, NEVER male)"
-        ),
+        "persona": "Thai teen girl dialogue",
+        "style_hint": "teen female dialogue",
     },
     "ton": {
         "voice": "Fenrir",
         "gender": "male",
-        "persona": "lively playful Thai teenage MALE best friend with snappy humorous delivery",
-        "voice_anchor": (
-            "STRICTLY energetic young Thai MALE voice (lively masculine teenage chest voice, "
-            "NEVER female, NEVER feminine pitch drift)"
-        ),
+        "persona": "playful Thai teen boy",
+        "style_hint": "playful male friend",
     },
     "kru_somchai": {
         "voice": "Charon",
         "gender": "male",
-        "persona": "steady authoritative warm Thai MALE teacher with clear grounded delivery",
-        "voice_anchor": (
-            "STRICTLY mature deep Thai MALE teacher voice (grounded authoritative male baritone, NEVER female)"
-        ),
+        "persona": "calm Thai male teacher",
+        "style_hint": "mature male teacher",
     },
     "mom": {
         "voice": "Leda",
         "gender": "female",
-        "persona": "warm gentle caring Thai FEMALE mother speaking naturally with heartfelt warmth",
-        "voice_anchor": (
-            "STRICTLY warm gentle mature Thai FEMALE mother voice (steady caring feminine timbre, NEVER male)"
-        ),
+        "persona": "warm Thai mother",
+        "style_hint": "warm caring mother",
     },
 }
 
 _MODE12_PRON_CACHE: Optional[Dict[str, str]] = None
 _MODE12_CASE_INSENSITIVE_MAP: Tuple[Tuple[str, str], ...] = (
-    ("TGAT/TPAT", "ที-แกท ที-แพท"),
-    ("A-Level", "เอ-เลเวล"),
-    ("O-NET", "โอ-เน็ต"),
-    ("TGAT", "ที-แกท"),
-    ("TPAT", "ที-แพท"),
-    ("TCAS", "ที-แคส"),
+    ("TGAT/TPAT", "ทีแกท ทีแพท"),
+    ("A-Level", "เอเลเวล"),
+    ("O-NET", "โอเน็ต"),
+    ("TGAT", "ทีแกท"),
+    ("TPAT", "ทีแพท"),
+    ("TCAS", "ทีแคส"),
 )
 _MODE12_THAI_PHONETIC_FALLBACK: Dict[str, str] = {
-    "แดงเถือก": "แดง-เถือก",
-    "ทีแคส": "ที-แคส",
-    "ทีแกท": "ที-แกท",
-    "ทีแพท": "ที-แพท",
-    "เอเลเวล": "เอ-เลเวล",
-    "ม.6": "มอ-หก",
-    "ม.5": "มอ-ห้า",
-    "ม.4": "มอ-สี่",
+    "แดงเถือก": "แดงเถือก",
+    "ทีแคส": "ทีแคส",
+    "ทีแกท": "ทีแกท",
+    "ทีแพท": "ทีแพท",
+    "เอเลเวล": "เอเลเวล",
+    "ม.6": "มอหก",
+    "ม.5": "มอห้า",
+    "ม.4": "มอสี่",
 }
 
 
@@ -148,7 +131,9 @@ def _load_mode12_pronunciation_dict() -> Dict[str, str]:
             if isinstance(raw, dict):
                 for k, v in raw.items():
                     if isinstance(k, str) and isinstance(v, str) and k.strip() and not k.startswith("_"):
-                        merged[k.strip()] = v.strip()
+                        # Strip artificial mid-word Thai hyphens so Gemini TTS speaks smoothly
+                        clean_v = re.sub(r"([\u0E00-\u0E7F])-([\u0E00-\u0E7F])", r"\1\2", v.strip())
+                        merged[k.strip()] = clean_v
         except Exception:
             pass
     _MODE12_PRON_CACHE = merged
@@ -157,8 +142,8 @@ def _load_mode12_pronunciation_dict() -> Dict[str, str]:
 
 def normalize_mode12_tts_text(text: str) -> str:
     """
-    Normalize Thai drama script text for clean TTS pronunciation via `config/thai_pronunciation.json`
-    and Mode 12 exam/slang phonetic rules (never mutating on-screen subtitles).
+    Normalize Thai drama script text for clean, natural TTS pronunciation via `config/thai_pronunciation.json`
+    and Mode 12 exam/slang phonetic rules (never mutating on-screen subtitles, zero mid-word Thai hyphens).
     """
     s = sanitize_thai_narration(text)
     if not s:
@@ -192,6 +177,8 @@ def normalize_mode12_tts_text(text: str) -> str:
         pat = re.compile("|".join(re.escape(k) for k in keys))
         s = pat.sub(lambda m: pron_map[m.group(0)], s)
 
+    # Ensure zero artificial mid-word hyphens between Thai characters (causes choppy robotic prosody)
+    s = re.sub(r"([\u0E00-\u0E7F])-([\u0E00-\u0E7F])", r"\1\2", s)
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s
 
@@ -285,65 +272,36 @@ def build_gemini_tts_prompt(
     line_type: str = "narration",
 ) -> str:
     """
-    Build brisk, expressive, gender-locked Thai drama storytelling / dialogue direction for
-    `gemini-2.5-flash-preview-tts` (preventing male->female timbre drift on opening high-energy lines).
+    Build a clean, short (8-word) Thai-safe style hint cleanly separated from the spoken Thai
+    transcript for `gemini-2.5-flash-preview-tts` (zero bloated English voice-lock essays).
     """
     eff_speaker, _ = resolve_line_speaker_and_voice(speaker, line_type=line_type)
     cfg = GEMINI_VOICE_CAST.get(eff_speaker, GEMINI_VOICE_CAST["narrator"])
-    persona = cfg["persona"]
-    voice_anchor = cfg.get("voice_anchor", "")
-    gender = cfg.get("gender", "male")
+    role_hint = cfg.get("style_hint") or cfg.get("persona") or "young male storyteller"
 
     emo_low = str(emotion or "neutral").strip().lower()
     mood_low = str(mood or "warm_nostalgic").strip().lower()
     tpl_low = str(template or "").strip().lower()
-    is_dialogue = str(line_type or "narration").strip().lower() == "dialogue"
 
     if emo_low in ("shock", "worried"):
-        tone = "urgent, startled, gripping emotion with crisp punchy timing"
+        tone = "brisk urgent"
     elif emo_low == "tired":
-        tone = "weary yet determined conversational tone with natural tight flow"
+        tone = "brisk weary"
     elif emo_low in ("happy", "laugh", "proud") or mood_low == "triumph":
-        tone = "bright, lively, excited and uplifting energy with snappy rhythm"
+        tone = "brisk bright"
     elif emo_low in ("determined", "serious", "stern") or tpl_low == "paper_slam_montage":
-        tone = "focused, sharp, confident conviction with crisp emphasis on key beats"
+        tone = "brisk confident"
     elif emo_low == "smirk":
-        tone = "witty, confident, playfully teasing conversational tone with quick timing"
+        tone = "brisk playful"
     elif mood_low == "tense_clock":
-        tone = "tense, fast-moving dramatic urgency with tight momentum"
+        tone = "brisk tense"
     elif tpl_low == "spotlight_monologue" or mood_low == "emotional_piano":
-        tone = "heartfelt, gripping emotional storytelling with clear forward flow"
+        tone = "brisk heartfelt"
     else:
-        tone = "engaging, natural conversational Thai drama delivery with vivid emotion"
-
-    pitch_lock = ""
-    if gender == "male":
-        pitch_lock = (
-            " Keep vocal pitch grounded in the natural MALE chest register even when shocked, excited, or urgent — "
-            "express intensity via crisp pacing and firm breath, NEVER raising pitch into a female voice."
-        )
-    else:
-        pitch_lock = (
-            " Maintain a steady natural Thai FEMALE vocal register throughout without shifting voice mid-sentence."
-        )
-
-    if is_dialogue:
-        pace_rule = (
-            "Speak briskly like real-life spoken Thai drama dialogue at a lively conversational speed: "
-            "snappy natural rhythm, authentic reaction, NO slow theatrical pauses, NO drawn-out vowels"
-        )
-    else:
-        pace_rule = (
-            "Narrate briskly in engaging @lhoplay Thai YouTube drama pace: "
-            "smooth conversational momentum, clear emotion, NO overly slow dragging pauses between phrases and NO drawn-out vowels"
-        )
+        tone = "brisk natural"
 
     spoken_text = normalize_mode12_tts_text(clean_text) or clean_text
-    return (
-        f"Voice lock: {voice_anchor}. "
-        f"Speak in Thai as a {persona}, using {tone}.{pitch_lock} {pace_rule}:\n"
-        f"{spoken_text}"
-    )
+    return f"Say in {tone} Thai ({role_hint}):\n{spoken_text}"
 
 
 def _decode_gemini_audio_bytes(raw_bytes: bytes, mime_type: str, target_sr: int = SAMPLE_RATE) -> np.ndarray:
@@ -419,11 +377,13 @@ def _synthesize_gemini_tts_shot(
     template: str = "",
     line_type: str = "narration",
     keys: Optional[List[str]] = None,
-    timeout: int = 40,
+    timeout: int = 36,
+    force_pure_thai: bool = False,
 ) -> Optional[Tuple[np.ndarray, str]]:
     """
     Call Gemini TTS (`gemini-2.5-flash-preview-tts`) with key rotation on 429/quota errors.
-    Enforces strict narrator vs. character voice mapping via `resolve_line_speaker_and_voice`.
+    Uses a clean 8-word Thai-safe style hint (attempt 1) and pure Thai transcript (attempt 2)
+    so Gemini TTS NEVER speaks instructions aloud.
     Returns (48kHz mono float32 array, engine_label) on success, or None if all keys fail.
     """
     global _KEY_RR_INDEX
@@ -435,7 +395,6 @@ def _synthesize_gemini_tts_shot(
 
     eff_speaker, voice_name = resolve_line_speaker_and_voice(speaker, line_type=line_type)
     tts_text = normalize_mode12_tts_text(clean_text) or clean_text
-    gender_upper = GEMINI_VOICE_CAST.get(eff_speaker, GEMINI_VOICE_CAST["narrator"]).get("gender", "male").upper()
     styled_prompt = build_gemini_tts_prompt(
         tts_text,
         speaker=eff_speaker,
@@ -444,7 +403,6 @@ def _synthesize_gemini_tts_shot(
         template=template,
         line_type=line_type,
     )
-    fallback_locked_prompt = f"Speak in Thai in a steady natural {gender_upper} voice:\n{tts_text}"
 
     now_t = time.time()
     n_pool = len(pool)
@@ -455,16 +413,18 @@ def _synthesize_gemini_tts_shot(
     cooling = [k for k in rotated if _KEY_COOLDOWN_UNTIL.get(k, 0.0) > now_t]
     ordered = ready + cooling
 
-    max_expected_dur = max(4.8, len(tts_text) / 5.2 + 3.2)
+    clean_char_len = len(re.sub(r"\s+", "", tts_text))
+    max_expected_dur = max(4.2, clean_char_len / 5.2 + 2.8)
+    attempts: Tuple[str, ...] = (tts_text,) if force_pure_thai else (styled_prompt, tts_text)
 
-    for attempt_text in (styled_prompt, fallback_locked_prompt):
+    for attempt_text in attempts:
         for k_idx, key in enumerate(ordered, start=1):
             k_tag = f"...{key[-4:]}" if len(key) >= 4 else f"#{k_idx}"
             url = f"{GEMINI_TTS_ENDPOINT}/{GEMINI_TTS_MODEL}:generateContent?key={key}"
             payload = {
                 "contents": [{"parts": [{"text": attempt_text}]}],
                 "generationConfig": {
-                    "temperature": 0.25,
+                    "temperature": 0.2,
                     "responseModalities": ["AUDIO"],
                     "speechConfig": {
                         "voiceConfig": {
@@ -507,10 +467,10 @@ def _synthesize_gemini_tts_shot(
                     samples = _decode_gemini_audio_bytes(raw_bytes, mime, target_sr=SAMPLE_RATE)
                     trimmed = _trim_silence_safe(samples, sr=SAMPLE_RATE)
                     dur = len(trimmed) / float(SAMPLE_RATE)
-                    # Guard against style-directive echo on first styled attempt
-                    if attempt_text is styled_prompt and dur > max_expected_dur:
+                    # Guard against style-directive echo / prompt-leak on styled attempt
+                    if attempt_text != tts_text and dur > max_expected_dur:
                         print(
-                            f"  ⚠️ [Mode 12 Gemini TTS {k_tag}] duration {dur:.1f}s > guard {max_expected_dur:.1f}s -> retrying bare Thai text",
+                            f"  ⚠️ [Mode 12 Gemini TTS {k_tag}] duration {dur:.1f}s > guard {max_expected_dur:.1f}s -> retrying pure Thai text",
                             flush=True,
                         )
                         break
@@ -522,7 +482,7 @@ def _synthesize_gemini_tts_shot(
                         return trimmed, f"gemini_tts:{GEMINI_TTS_MODEL}"
                 else:
                     continue
-                # If we broke out due to duration guard, jump to bare clean_text retry
+                # If we broke out due to duration guard, jump immediately to pure Thai retry
                 break
             except Exception as ex:
                 safe_err = re.sub(r"AIza[0-9A-Za-z_-]+", "***", str(ex))[:80]
@@ -538,6 +498,26 @@ def resolve_bgm_path(mood: str) -> Optional[Path]:
         p = REPO_ROOT / rel
         if p.exists() and p.stat().st_size > 10_000:
             return p
+    # Record missing Mode 12 drama BGM mood into missing_assets_queue before falling back
+    try:
+        _ensure_scripts_on_path()
+        import missing_assets_queue as _maq
+
+        mood_s = re.sub(r"[^a-z0-9_]+", "_", str(mood or "drama").strip().lower()).strip("_") or "drama"
+        _maq.record_and_notify_missing_assets(
+            [
+                {
+                    "mode": "12",
+                    "asset_type": "bgm",
+                    "name": f"mode12_bgm_{mood_s}",
+                    "target_path": f"assets/bgm/drama/{mood_s}.mp3",
+                    "style_prompt": f"Royalty-free dramatic Thai webtoon/anime underscore BGM for mood '{mood_s}' (Pixabay/Freesound CC0, instrumental)",
+                }
+            ],
+            mode="12",
+        )
+    except Exception:
+        pass
     # Prefer any track in assets/bgm/drama/ first, then clean fallback to assets/bgm/dharma/
     for folder in ("drama", "dharma"):
         sub = REPO_ROOT / "assets" / "bgm" / folder
@@ -694,6 +674,55 @@ async def _edge_tts_save(text: str, out_mp3: Path, speaker: str) -> None:
     await comm.save(str(out_mp3))
 
 
+def _ensure_scripts_on_path() -> None:
+    import sys as _sys
+
+    sc_dir = str(REPO_ROOT / "scripts")
+    if sc_dir not in _sys.path:
+        _sys.path.insert(0, sc_dir)
+
+
+def _postprocess_mode12_tts_wav(
+    raw_src: Path,
+    out_wav: Path,
+    *,
+    trim_silence: bool = True,
+    speed: float = 1.08,
+    pad_tail: float = 0.08,
+) -> Tuple[np.ndarray, float]:
+    """
+    Route synthesized TTS audio through `shared_media_core.build_thai_tts_audio_filter()`
+    (clean silence trim, brisk natural tempo, highpass, loudnorm) -> 48kHz mono PCM WAV.
+    """
+    _ensure_scripts_on_path()
+    import shared_media_core as _smc
+
+    af = _smc.build_thai_tts_audio_filter(
+        trim_silence=trim_silence,
+        speed=speed,
+        pad_tail=pad_tail,
+        highpass_hz=80,
+        fade_in_sec=0.015,
+        loudnorm=True,
+    )
+    _smc.postprocess_tts_to_wav(raw_src, out_wav, af_filter=af, sample_rate=SAMPLE_RATE, channels=1)
+    with wave.open(str(out_wav), "rb") as wf:
+        raw_frames = wf.readframes(wf.getnframes())
+        sr = wf.getframerate() or SAMPLE_RATE
+    arr = np.frombuffer(raw_frames, dtype="<i2").astype(np.float32) / 32768.0
+    if sr != SAMPLE_RATE:
+        arr = _resample_mono_float(arr, sr, SAMPLE_RATE)
+    return arr, len(arr) / float(SAMPLE_RATE)
+
+
+def _check_mode12_wav_qc(wav_path: Path, clean_text: str) -> Tuple[bool, str, float]:
+    """Validate synthesized Mode 12 WAV via `audiobook_qc_agent._analyze_wav_health(..., qc_profile='MODE12')`."""
+    _ensure_scripts_on_path()
+    import audiobook_qc_agent as _qc
+
+    return _qc._analyze_wav_health(wav_path, clean_text, qc_profile="MODE12")
+
+
 def synthesize_shot_voice(
     text: str,
     speaker: str,
@@ -707,52 +736,98 @@ def synthesize_shot_voice(
 ) -> Tuple[np.ndarray, float, str]:
     """
     Synthesize a single line/shot's Thai voice audio and return (samples_48k, duration_sec, engine_used).
-    1) Primary: Gemini TTS (`gemini-2.5-flash-preview-tts`) with key rotation & brisk expressive style direction.
-    2) Last-resort fallback: Edge-TTS ONLY if all Gemini API keys fail or are unset.
-    3) Offline cadence fallback ONLY if both engines are unreachable.
+    1) Primary: Gemini TTS (`gemini-2.5-flash-preview-tts`) -> `build_thai_tts_audio_filter` -> `_analyze_wav_health`.
+       If QC rejects (e.g. prompt-leak/abnormal length), automatically retries pure Thai text.
+    2) Fallback: Edge-TTS -> `build_thai_tts_audio_filter` -> `_analyze_wav_health`.
+    3) Hard QC block when `allow_offline_fallback=False` (live/delivery runs) so broken/prompt-leaking audio
+       is NEVER delivered to Telegram.
     """
     clean = sanitize_thai_narration(text)
     eff_speaker, _ = resolve_line_speaker_and_voice(speaker, line_type=line_type)
+    last_qc_reason = "tts_unavailable"
 
-    # 1) Primary: Gemini TTS (gemini-2.5-flash-preview-tts)
-    gem_res = _synthesize_gemini_tts_shot(
-        clean,
-        speaker=eff_speaker,
-        mood=mood,
-        emotion=emotion,
-        template=template,
-        line_type=line_type,
-    )
-    if gem_res is not None:
+    # 1) Primary: Gemini TTS (attempt 1: clean short style hint; attempt 2 on QC fail: pure Thai text)
+    for force_pure in (False, True):
+        gem_res = _synthesize_gemini_tts_shot(
+            clean,
+            speaker=eff_speaker,
+            mood=mood,
+            emotion=emotion,
+            template=template,
+            line_type=line_type,
+            force_pure_thai=force_pure,
+        )
+        if gem_res is None:
+            break
         trimmed, engine_lbl = gem_res
-        peak = float(np.max(np.abs(trimmed))) if len(trimmed) else 0.0
-        if peak > 1e-4:
-            trimmed = trimmed * (0.74 / peak)
-        _write_wav_mono(out_wav, trimmed, sr=SAMPLE_RATE)
-        return trimmed, len(trimmed) / float(SAMPLE_RATE), engine_lbl
+        raw_wav = out_wav.with_suffix(".gem_raw.wav")
+        _write_wav_mono(raw_wav, trimmed, sr=SAMPLE_RATE)
+        try:
+            proc_samples, proc_dur = _postprocess_mode12_tts_wav(
+                raw_wav, out_wav, trim_silence=True, speed=1.08, pad_tail=0.08
+            )
+        except Exception:
+            # Graceful fallback if ffmpeg is unavailable in minimal unit test env
+            peak = float(np.max(np.abs(trimmed))) if len(trimmed) else 0.0
+            proc_samples = trimmed * (0.74 / peak) if peak > 1e-4 else trimmed
+            _write_wav_mono(out_wav, proc_samples, sr=SAMPLE_RATE)
+            proc_dur = len(proc_samples) / float(SAMPLE_RATE)
+        finally:
+            raw_wav.unlink(missing_ok=True)
 
-    # 2) Last-resort fallback: Edge-TTS
+        ok_qc, qc_reason, _ = _check_mode12_wav_qc(out_wav, clean)
+        if ok_qc:
+            return proc_samples, proc_dur, engine_lbl
+        last_qc_reason = qc_reason
+        out_wav.unlink(missing_ok=True)
+        print(
+            f"  ⚠️ [Mode 12 Audio QC] {eff_speaker}[{line_type}] rejected ({qc_reason}) -> "
+            f"{'retrying pure Thai' if not force_pure else 'falling back to Edge-TTS'}",
+            flush=True,
+        )
+
+    # 2) Last-resort fallback: Edge-TTS -> Thai filter -> Audio QC
     tmp_mp3 = out_wav.with_suffix(".edge.mp3")
     engine = "edge_tts_fallback"
     edge_tts_text = normalize_mode12_tts_text(clean) or clean
     try:
         asyncio.run(_edge_tts_save(edge_tts_text, tmp_mp3, eff_speaker))
         if tmp_mp3.exists() and tmp_mp3.stat().st_size > 1200:
-            raw = _read_audio_mono_float(tmp_mp3, sr=SAMPLE_RATE)
-            trimmed = _trim_silence_safe(raw, sr=SAMPLE_RATE)
-            peak = float(np.max(np.abs(trimmed))) if len(trimmed) else 0.0
-            if peak > 1e-4:
-                trimmed = trimmed * (0.72 / peak)
-            _write_wav_mono(out_wav, trimmed, sr=SAMPLE_RATE)
+            try:
+                proc_samples, proc_dur = _postprocess_mode12_tts_wav(
+                    tmp_mp3, out_wav, trim_silence=True, speed=1.0, pad_tail=0.08
+                )
+            except Exception:
+                raw = _read_audio_mono_float(tmp_mp3, sr=SAMPLE_RATE)
+                proc_samples = _trim_silence_safe(raw, sr=SAMPLE_RATE)
+                peak = float(np.max(np.abs(proc_samples))) if len(proc_samples) else 0.0
+                if peak > 1e-4:
+                    proc_samples = proc_samples * (0.72 / peak)
+                _write_wav_mono(out_wav, proc_samples, sr=SAMPLE_RATE)
+                proc_dur = len(proc_samples) / float(SAMPLE_RATE)
             tmp_mp3.unlink(missing_ok=True)
-            print(f"  ⚠️ [Mode 12 TTS Fallback] Edge-TTS used for {eff_speaker}[{line_type}] ({len(trimmed)/SAMPLE_RATE:.2f}s)", flush=True)
-            return trimmed, len(trimmed) / float(SAMPLE_RATE), engine
-    except Exception:
+            ok_qc, qc_reason, _ = _check_mode12_wav_qc(out_wav, clean)
+            if ok_qc:
+                print(
+                    f"  ⚠️ [Mode 12 TTS Fallback] Edge-TTS used for {eff_speaker}[{line_type}] ({proc_dur:.2f}s | QC=OK)",
+                    flush=True,
+                )
+                return proc_samples, proc_dur, engine
+            last_qc_reason = qc_reason
+            out_wav.unlink(missing_ok=True)
+            print(f"  ❌ [Mode 12 Audio QC] Edge fallback rejected for {eff_speaker}: {qc_reason}", flush=True)
+    except Exception as ex:
+        last_qc_reason = str(ex)[:90]
         tmp_mp3.unlink(missing_ok=True)
         if not allow_offline_fallback:
-            raise
+            raise RuntimeError(f"❌ [Mode 12 Audio QC BLOCK] {eff_speaker}: {last_qc_reason}") from ex
 
-    # 3) Offline cadence fallback (tests / airgapped)
+    if not allow_offline_fallback:
+        raise RuntimeError(
+            f"❌ [Mode 12 Audio QC BLOCK] เสียงไม่ผ่านเกณฑ์ความปลอดภัย ({eff_speaker}): {last_qc_reason}"
+        )
+
+    # 3) Offline cadence fallback (tests / airgapped ONLY)
     engine = "offline_cadence_fallback"
     est_dur = max(1.4, min(10.0, len(clean) / 14.5))
     samples = np.zeros(int(SAMPLE_RATE * est_dur), dtype=np.float32)

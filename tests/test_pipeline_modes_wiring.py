@@ -59,19 +59,24 @@ class TestPipelineModesWiring(unittest.TestCase):
         captured = {}
 
         def fake_gem(txt, _voice, out_wav):
+            import math
+            import wave
+            import numpy as np
+
             captured["text"] = txt
-            Path(out_wav).write_bytes(b"\x01" * 2500)
+            sr = 24000
+            t = np.linspace(0.0, 2.0, sr * 2, dtype=np.float32)
+            pcm = (np.sin(2.0 * math.pi * 220.0 * t) * 0.25 * 32767.0).astype("<i2")
+            with wave.open(str(out_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(pcm.tobytes())
             return True
 
         with tempfile.TemporaryDirectory() as td:
             out_mp3 = Path(td) / "s01.mp3"
-            with (
-                mock.patch("shared_media_core.gemini_tts_with_cooldown", side_effect=fake_gem),
-                mock.patch(
-                    "asset_scene_director.subprocess.run",
-                    side_effect=lambda cmd, **_k: (Path(cmd[-1]).write_bytes(b"\x02" * 2500), _mock_proc(0))[1],
-                ),
-            ):
+            with mock.patch("shared_media_core.gemini_tts_with_cooldown", side_effect=fake_gem):
                 ok = asd._fallback_scene_tts_mp3("ทว่าเรื่องนี้เกิดในพุทธกาล", out_mp3, gender="MALE")
         self.assertTrue(ok)
         self.assertIn("ทะว่า", captured["text"])

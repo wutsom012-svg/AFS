@@ -469,7 +469,7 @@ class TestCutoutDramaMode12(unittest.TestCase):
             self.assertIn("pete", dialogue_speakers)
             self.assertIn("may", dialogue_speakers)
 
-        # Brisk pacing prompt check (no dragging pauses)
+        # Brisk pacing prompt check (clean 8-12 word style hint, zero bloated Voice lock essay)
         prompt = am12.build_gemini_tts_prompt(
             "เดี๋ยวนะพีท นายไปซุ่มอ่านโจทย์ข้อนี้มาจากไหน",
             speaker="may",
@@ -478,7 +478,8 @@ class TestCutoutDramaMode12(unittest.TestCase):
             line_type="dialogue",
         )
         self.assertIn("brisk", prompt.lower())
-        self.assertIn("NO drawn-out vowels", prompt)
+        self.assertNotIn("Voice lock:", prompt)
+        self.assertLessEqual(len(prompt.split(":\n", 1)[0].split()), 12)
         self.assertNotIn("subtle suspenseful pauses", prompt)
         self.assertNotIn("gentle breathing pauses", prompt)
 

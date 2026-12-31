@@ -1408,3 +1408,66 @@ def apply_mode_watermark(
         tmp_dir_ctx.cleanup()
 
 
+def select_bgm_for_mood(
+    mood: str,
+    *,
+    mode: str = "",
+    min_tracks: int = 1,
+    bgm_root: Optional[Path] = None,
+    notify: bool = True,
+) -> Optional[Path]:
+    """
+    Pick a real local BGM track from `assets/bgm/<mood>/` (>10 KB).
+    If the mood folder is missing or has fewer than `min_tracks` tracks, automatically record it
+    into `config/missing_assets_queue.json` (deduped by target_path) and alert Telegram `# General`,
+    then fall back cleanly to `assets/bgm/dharma/` or any real BGM track in `assets/bgm/`.
+    """
+    import random as _random
+
+    repo_root = Path(__file__).resolve().parent.parent
+    root = Path(bgm_root) if bgm_root is not None else (repo_root / "assets" / "bgm")
+    mood_clean = re.sub(r"[^a-z0-9_]+", "_", str(mood or "dharma").strip().lower()).strip("_") or "dharma"
+    mood_dir = root / mood_clean
+    tracks: List[Path] = []
+    if mood_dir.is_dir():
+        for ext in ("*.mp3", "*.wav", "*.m4a", "*.ogg"):
+            tracks.extend(p for p in sorted(mood_dir.glob(ext)) if p.is_file() and p.stat().st_size > 10_000)
+
+    if len(tracks) < max(1, int(min_tracks)):
+        try:
+            import missing_assets_queue as _maq
+
+            _maq.record_and_notify_missing_assets(
+                [
+                    {
+                        "mode": str(mode or "00"),
+                        "asset_type": "bgm",
+                        "name": f"bgm_{mood_clean}",
+                        "target_path": f"assets/bgm/{mood_clean}/",
+                        "style_prompt": f"Royalty-free instrumental background music for mood '{mood_clean}' (Pixabay/Freesound CC0/CC-BY, clean loopable underscore, no vocals)",
+                    }
+                ],
+                mode=str(mode or "00"),
+                notify=notify,
+            )
+        except Exception:
+            pass
+
+    if tracks:
+        return _random.choice(tracks)
+
+    # Clean fallback across existing real BGM folders (never synthesize sine drones)
+    for fallback_cat in ("dharma", "drama", "comedy", "anime"):
+        sub = root / fallback_cat
+        if sub.is_dir():
+            cands = [p for p in sorted(sub.glob("*.mp3")) if p.is_file() and p.stat().st_size > 10_000]
+            if cands:
+                return _random.choice(cands)
+    if root.is_dir():
+        all_cands = [p for p in sorted(root.rglob("*.mp3")) if p.is_file() and p.stat().st_size > 10_000]
+        if all_cands:
+            return _random.choice(all_cands)
+    return None
+
+
+

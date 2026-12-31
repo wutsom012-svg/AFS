@@ -115,39 +115,94 @@ def _collect_chapter_asset_urls(chapter: Dict[str, Any], manifest: Dict[str, Any
     }
 
     urls = set()
+    missing_entries: List[Dict[str, Any]] = []
     for sh in chapter.get("shots", []):
-        if sh.get("bg") in bg_map:
-            urls.add(bg_map[sh["bg"]])
+        bg_id = str(sh.get("bg") or "").strip()
+        if bg_id:
+            if bg_id in bg_map:
+                urls.add(bg_map[bg_id])
+            else:
+                missing_entries.append(
+                    {
+                        "mode": "12",
+                        "asset_type": "bg",
+                        "name": bg_id,
+                        "target_path": f"assets/cutout_drama/backgrounds/{bg_id}.jpg",
+                        "style_prompt": f"16:9 warm Korean webtoon / @lhoplay painterly background '{bg_id}', atmospheric cinema lighting, no people, no text",
+                    }
+                )
         for pr in sh.get("props", []):
             if pr in prop_map:
                 urls.add(prop_map[pr])
         for c in sh.get("characters", []):
-            cid = c.get("id")
-            emo = c.get("emotion", "neutral")
+            cid = str(c.get("id") or "").strip()
+            emo = str(c.get("emotion") or "neutral").strip()
             if cid in char_map:
                 urls.add(char_map[cid].get(emo) or char_map[cid].get("neutral", ""))
+            elif cid and cid != "narrator":
+                missing_entries.append(
+                    {
+                        "mode": "12",
+                        "asset_type": "sprite",
+                        "name": f"{cid}_{emo}",
+                        "target_path": f"assets/cutout_drama/characters/{cid}/{emo}.png",
+                        "style_prompt": f"Korean webtoon paper-cutout Thai drama character '{cid}' expression '{emo}', clean transparent PNG with thin 3px paper rim",
+                    }
+                )
         # Preload every mid-shot emotion sprite referenced by per-line dialogue/speaker cues
         for cue in list(sh.get("lines") or []) + list(sh.get("speaker_cues") or []):
-            cid = cue.get("active_speaker") or cue.get("speaker")
-            emo = cue.get("emotion", "neutral")
+            cid = str(cue.get("active_speaker") or cue.get("speaker") or "").strip()
+            emo = str(cue.get("emotion") or "neutral").strip()
             if cid in char_map:
                 urls.add(char_map[cid].get(emo) or char_map[cid].get("neutral", ""))
         if sh.get("template") == "paper_slam_montage" and "exam_score_sheet" in prop_map:
             urls.add(prop_map["exam_score_sheet"])
         if sh.get("template") == "hanging_profile_card" and "hanging_id_tag" in prop_map:
             urls.add(prop_map["hanging_id_tag"])
+
+    if missing_entries:
+        try:
+            import sys as _sys
+            from . import REPO_ROOT
+
+            sc_dir = str(REPO_ROOT / "scripts")
+            if sc_dir not in _sys.path:
+                _sys.path.insert(0, sc_dir)
+            import missing_assets_queue as _maq
+
+            _maq.record_and_notify_missing_assets(missing_entries, mode="12")
+        except Exception:
+            pass
     return sorted(u for u in urls if u)
+
+
+_EMOTION_POP_FX: Dict[str, str] = {
+    "shock": "bang",
+    "angry": "anger",
+    "stern": "anger",
+    "smirk": "spark",
+    "happy": "spark",
+    "laugh": "spark",
+    "proud": "spark",
+    "worried": "sweat",
+    "tired": "sweat",
+    "confused": "question",
+}
 
 
 def prepare_stage_chapter_payload(chapter_timeline: Dict[str, Any]) -> Dict[str, Any]:
     """
     Ensure every shot passed into `template.html` has an explicit per-line `speaker_cues`
-    timeline (`active_speaker`, `type`, `emotion`, `start_sec`, `end_sec`) for Active Speaker Focus.
+    timeline (`active_speaker`, `type`, `emotion`, `framing`, `emotion_fx`, `start_sec`, `end_sec`)
+    for dynamic Close-up / Two-shot / Wide camera cuts and subtle comic emotion pop-ins.
     """
     out = dict(chapter_timeline)
     norm_shots: List[Dict[str, Any]] = []
     for sh in chapter_timeline.get("shots", []):
         sh_copy = dict(sh)
+        tpl = str(sh_copy.get("template") or "two_shot_dialogue").strip().lower()
+        chars = sh_copy.get("characters") or []
+        char_count = len(chars)
         cues = sh_copy.get("speaker_cues")
         if not cues:
             lines = sh_copy.get("lines") or []
@@ -177,7 +232,50 @@ def prepare_stage_chapter_payload(chapter_timeline: Dict[str, Any]) -> Dict[str,
                         "end_sec": sh_copy.get("voice_end_sec", sh_copy.get("end_sec", 0.0)),
                     }
                 ]
-            sh_copy["speaker_cues"] = cues
+
+        # Assign dynamic camera framing (closeup / two_shot / wide) and emotion pop-in accents per turn
+        enriched_cues: List[Dict[str, Any]] = []
+        last_emo_by_spk: Dict[str, str] = {
+            str(c.get("id") or ""): str(c.get("emotion") or "neutral").lower()
+            for c in chars
+            if isinstance(c, dict) and c.get("id")
+        }
+        dialogue_turn = 0
+        for idx, raw_cue in enumerate(cues):
+            c_copy = dict(raw_cue)
+            spk = str(c_copy.get("active_speaker") or c_copy.get("speaker") or "narrator").strip().lower()
+            c_type = str(c_copy.get("type") or ("narration" if spk == "narrator" else "dialogue")).strip().lower()
+            emo = str(c_copy.get("emotion") or last_emo_by_spk.get(spk, "neutral")).strip().lower()
+
+            # Dynamic framing: punch into Close-up/Bust-up on active dialogue exchanges,
+            # alternating cleanly with Two-shot and Wide establishing beats
+            if not c_copy.get("framing"):
+                if c_type == "dialogue" and spk != "narrator":
+                    dialogue_turn += 1
+                    if tpl in ("group_classroom_pan", "two_shot_dialogue"):
+                        # Punch in to closeup on dialogue turns; breathe out to two_shot every 3rd turn
+                        c_copy["framing"] = "two_shot" if (dialogue_turn % 3 == 0 and char_count >= 2) else "closeup"
+                    else:
+                        c_copy["framing"] = "closeup"
+                else:
+                    # Narration beats alternate wide establishing <-> medium two_shot so shots never stay frozen
+                    c_copy["framing"] = "wide" if (idx == 0 or idx % 2 == 0 or char_count >= 3) else "two_shot"
+
+            # Subtle comic emotion pop-in on expressive emotion transitions
+            prev_emo = last_emo_by_spk.get(spk, "neutral")
+            if not c_copy.get("emotion_fx"):
+                if c_type == "dialogue" and spk != "narrator" and emo in _EMOTION_POP_FX:
+                    if emo != prev_emo or emo in ("shock", "angry", "stern", "smirk", "happy", "laugh"):
+                        c_copy["emotion_fx"] = _EMOTION_POP_FX[emo]
+                    else:
+                        c_copy["emotion_fx"] = ""
+                else:
+                    c_copy["emotion_fx"] = ""
+            if spk != "narrator":
+                last_emo_by_spk[spk] = emo
+            enriched_cues.append(c_copy)
+
+        sh_copy["speaker_cues"] = enriched_cues
         norm_shots.append(sh_copy)
     out["shots"] = norm_shots
     return out

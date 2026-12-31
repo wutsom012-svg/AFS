@@ -83,28 +83,28 @@ SHADIAN_VOICE_CAST: Dict[str, Dict[str, str]] = {
         "voice": "Puck",
         "gender": "male",
         "edge_voice": "th-TH-NiwatNeural",
-        "edge_rate": "+12%",
+        "edge_rate": "+10%",
         "edge_pitch": "+0Hz",
         "label": "ผู้เล่าเรื่อง",
-        "anchor": "STRICTLY young Thai MALE storyteller voice (steady warm mid-register male chest voice, NEVER female)",
+        "style_hint": "Brisk warm young Thai male storyteller",
     },
     "ton": {
         "voice": "Fenrir",
         "gender": "male",
         "edge_voice": "th-TH-NiwatNeural",
-        "edge_rate": "+14%",
+        "edge_rate": "+12%",
         "edge_pitch": "+4Hz",
         "label": "ต้น",
-        "anchor": "STRICTLY lively playful Thai MALE voice (snappy humorous masculine tone, NEVER female)",
+        "style_hint": "Lively playful young Thai male dialogue",
     },
     "friend": {
-        "voice": "Aoede",
-        "gender": "female",
-        "edge_voice": "th-TH-PremwadeeNeural",
-        "edge_rate": "+12%",
-        "edge_pitch": "+3Hz",
-        "label": "เมย์",
-        "anchor": "STRICTLY bright expressive young Thai FEMALE voice (clear feminine timbre, NEVER male)",
+        "voice": "Orus",
+        "gender": "male",
+        "edge_voice": "th-TH-NiwatNeural",
+        "edge_rate": "+10%",
+        "edge_pitch": "+6Hz",
+        "label": "เพื่อน",
+        "style_hint": "Snappy witty young Thai male best friend",
     },
     "dharma": {
         "voice": "Charon",
@@ -113,20 +113,29 @@ SHADIAN_VOICE_CAST: Dict[str, Dict[str, str]] = {
         "edge_rate": "+4%",
         "edge_pitch": "-6Hz",
         "label": "พี่ธรรม",
-        "anchor": "STRICTLY calm authoritative mature Thai MALE voice (deep grounded baritone, NEVER female)",
+        "style_hint": "Calm grounded mature Thai male mentor",
     },
     "nen": {
         "voice": "Leda",
-        "gender": "female",
+        "gender": "male",
         "edge_voice": "th-TH-PremwadeeNeural",
-        "edge_rate": "+14%",
+        "edge_rate": "+12%",
         "edge_pitch": "+6Hz",
         "label": "เณรน้อย",
-        "anchor": "STRICTLY bright cheerful young Thai novice voice (crisp curious playful timbre)",
+        "style_hint": "Bright cheerful young Thai novice voice",
+    },
+    "may": {
+        "voice": "Aoede",
+        "gender": "female",
+        "edge_voice": "th-TH-PremwadeeNeural",
+        "edge_rate": "+10%",
+        "edge_pitch": "+2Hz",
+        "label": "เมย์",
+        "style_hint": "Bright expressive young Thai female dialogue",
     },
 }
 
-_FEMALE_ACTOR_HINTS = ("friend", "may", "mom", "girl", "woman", "heroine", "female", "sister", "wife", "lady", "nen")
+_FEMALE_ACTOR_HINTS = ("may", "mom", "girl", "woman", "heroine", "female", "sister", "wife", "lady")
 _DEEP_MALE_ACTOR_HINTS = ("dharma", "boss", "kru", "teacher", "father", "dad", "monk", "elder", "chief", "master")
 _DEFAULT_CAST_PRIORITY = ("ton", "friend", "dharma", "nen")
 
@@ -141,8 +150,10 @@ def resolve_shadian_speaker_voice(speaker: str, *, scene_actors: Optional[List[D
     raw_str = str(speaker or "").strip()
     if any(k in raw_str for k in ("ผู้เล่า", "narrator", "บรรยาย")):
         return "narrator", dict(SHADIAN_VOICE_CAST["narrator"])
-    if any(k in raw_str for k in ("เมย์", "เพื่อน", "หญิง", "สาว")):
+    if any(k in raw_str for k in ("เพื่อน", "บอล", "เพื่อนชาย")):
         return "friend", dict(SHADIAN_VOICE_CAST["friend"])
+    if any(k in raw_str for k in ("เมย์", "หญิง", "สาว", "แม่")):
+        return "may", dict(SHADIAN_VOICE_CAST["may"])
     if any(k in raw_str for k in ("พี่ธรรม", "ลุง", "ครู", "หัวหน้า")):
         return "dharma", dict(SHADIAN_VOICE_CAST["dharma"])
     if any(k in raw_str for k in ("เณร", "น้อง")):
@@ -164,7 +175,7 @@ def resolve_shadian_speaker_voice(speaker: str, *, scene_actors: Optional[List[D
     if raw in SHADIAN_VOICE_CAST:
         return raw, dict(SHADIAN_VOICE_CAST[raw])
     if any(h in raw for h in _FEMALE_ACTOR_HINTS):
-        prof = dict(SHADIAN_VOICE_CAST["friend"])
+        prof = dict(SHADIAN_VOICE_CAST["may"])
         prof["label"] = raw.replace("_", " ").title()
         return raw, prof
     if any(h in raw for h in _DEEP_MALE_ACTOR_HINTS):
@@ -200,6 +211,7 @@ def normalize_shadian_cast_and_scenes(
 
     # Deterministic alias map so a hallucinated actor name ALWAYS maps to the same real sprite
     alias_map: Dict[str, str] = {}
+    female_available = [a for a in available_actors if any(h in a for h in _FEMALE_ACTOR_HINTS)]
 
     def _map_actor_name(raw_name: str) -> str:
         norm = re.sub(r"[^a-z0-9_]+", "_", str(raw_name or "").strip().lower()).strip("_")
@@ -209,9 +221,9 @@ def normalize_shadian_cast_and_scenes(
             return norm
         if norm in alias_map:
             return alias_map[norm]
-        # Prefer gender-appropriate match from available_actors
-        if any(h in norm for h in _FEMALE_ACTOR_HINTS) and "friend" in available_actors:
-            chosen = "friend"
+        # Only map female roles to an actual female sprite when one exists in catalog (never onto male `friend`)
+        if any(h in norm for h in _FEMALE_ACTOR_HINTS) and female_available:
+            chosen = female_available[0]
         elif any(h in norm for h in _DEEP_MALE_ACTOR_HINTS) and "dharma" in available_actors:
             chosen = "dharma"
         else:
@@ -337,7 +349,7 @@ def build_director_prompt(catalog: Dict[str, Any], casting_mode: str, custom_pro
         '  "title": "ชื่อตอนภาษาไทยสั้นๆ กระแทกใจ",\n'
         '  "character_specs": {\n'
         '    "ton": "playful expressive Thai male lead",\n'
-        '    "friend": "sharp witty Thai female best friend"\n'
+        '    "friend": "sharp witty Thai male best friend"\n'
         "  },\n"
         '  "scenes": [\n'
         "    {\n"
@@ -596,11 +608,38 @@ def _log_shadian_to_sheet(script: Dict[str, Any]) -> None:
         pass
 
 
+def _postprocess_and_qc_scene_audio(
+    raw_src: Path,
+    proc_wav: Path,
+    clean_text: str,
+    *,
+    trim_silence: bool = True,
+    speed: float = 1.08,
+    pad_tail: float = 0.12,
+) -> Tuple[bool, str, float]:
+    """Route raw TTS audio through Mode 01 proven Thai filter chain and verify via _analyze_wav_health."""
+    from shared_media_core import build_thai_tts_audio_filter, postprocess_tts_to_wav
+    from audiobook_qc_agent import _analyze_wav_health
+
+    af = build_thai_tts_audio_filter(
+        trim_silence=trim_silence,
+        speed=speed,
+        pad_tail=pad_tail,
+        highpass_hz=80,
+        fade_in_sec=0.015,
+        loudnorm=True,
+    )
+    postprocess_tts_to_wav(raw_src, proc_wav, af_filter=af, sample_rate=44100, channels=2)
+    return _analyze_wav_health(proc_wav, clean_text, qc_profile="MODE07")
+
+
 def _synthesize_scene_voice_mp3(text: str, out_mp3: Path, speaker: str = "narrator") -> Tuple[bool, str]:
     """
-    Synthesize a single Mode 07 scene line using the speaker's dedicated voice (NO single-voice bleed):
-    1) Primary: Gemini 2.5 TTS with strict speaker voice & gender anchor (`Puck`/`Fenrir`/`Aoede`/`Charon`/`Leda`).
-    2) Fallback: Edge-TTS with distinct per-speaker voice, rate, and pitch.
+    Synthesize a single Mode 07 scene line using the Mode 01 proven standard (ZERO English prompt leak):
+    1) Primary: Pure Thai text -> `shared_media_core.gemini_tts_with_cooldown` -> `build_thai_tts_audio_filter`
+       -> `audiobook_qc_agent._analyze_wav_health(..., qc_profile='MODE07')` (auto-retry once on QC fail).
+    2) Fallback: Edge-TTS (`th-TH-NiwatNeural` / `th-TH-PremwadeeNeural`) -> `build_thai_tts_audio_filter`
+       -> `_analyze_wav_health`.
     """
     txt = str(text or "").strip()
     if not txt:
@@ -611,54 +650,97 @@ def _synthesize_scene_voice_mp3(text: str, out_mp3: Path, speaker: str = "narrat
         txt = normalize_for_tts(txt, mode="ANIME")
     except Exception:
         pass
+    txt = txt.strip()
 
     spk_key, prof = resolve_shadian_speaker_voice(speaker)
     gem_voice = prof["voice"]
-    styled_prompt = (
-        f"Voice lock: {prof['anchor']}. "
-        f"Speak briskly and naturally in Thai dialogue/storytelling style with clear emotion, "
-        f"NO slow dragging pauses:\n{txt}"
-    )
-    tmp_wav = out_mp3.with_suffix(".fb.wav")
-    try:
-        from shared_media_core import gemini_tts_with_cooldown
+    raw_wav = out_mp3.with_suffix(".raw.wav")
+    proc_wav = out_mp3.with_suffix(".proc.wav")
+    last_reason = "tts_failed"
 
-        if gemini_tts_with_cooldown(styled_prompt, gem_voice, tmp_wav) and tmp_wav.exists() and tmp_wav.stat().st_size > 2000:
-            r = subprocess.run(
-                ["ffmpeg", "-y", "-v", "error", "-i", str(tmp_wav), "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "160k", str(out_mp3)],
-                capture_output=True, text=True, timeout=30,
-            )
-            tmp_wav.unlink(missing_ok=True)
-            if r.returncode == 0 and out_mp3.exists() and out_mp3.stat().st_size > 2000:
-                print(f"  🎙️ [Shadian Multi-Voice] speaker={spk_key} -> Gemini({gem_voice})", flush=True)
-                return True, f"gemini:{gem_voice}"
-    except Exception as ex:
-        print(f"  ⚠️ [Shadian Gemini TTS {spk_key}] {str(ex)[:90]}", flush=True)
-        tmp_wav.unlink(missing_ok=True)
+    # 1) Primary: Pure Thai Gemini TTS (zero English "Voice lock:" prefix!) + filter + Audio QC
+    for attempt in range(1, 3):
+        try:
+            from shared_media_core import gemini_tts_with_cooldown
 
+            if gemini_tts_with_cooldown(txt, gem_voice, raw_wav) and raw_wav.exists() and raw_wav.stat().st_size > 2000:
+                ok_qc, qc_reason, qc_dur = _postprocess_and_qc_scene_audio(
+                    raw_wav, proc_wav, txt, trim_silence=True, speed=1.08, pad_tail=0.12
+                )
+                raw_wav.unlink(missing_ok=True)
+                if ok_qc:
+                    r = subprocess.run(
+                        ["ffmpeg", "-y", "-v", "error", "-i", str(proc_wav), "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "160k", str(out_mp3)],
+                        capture_output=True, text=True, timeout=30,
+                    )
+                    proc_wav.unlink(missing_ok=True)
+                    if r.returncode == 0 and out_mp3.exists() and out_mp3.stat().st_size > 2000:
+                        print(f"  🎙️ [Shadian Multi-Voice] speaker={spk_key} -> Gemini({gem_voice}) | {qc_dur:.2f}s | QC=OK", flush=True)
+                        return True, f"gemini:{gem_voice}"
+                    last_reason = "mp3_encode_failed"
+                else:
+                    last_reason = qc_reason
+                    proc_wav.unlink(missing_ok=True)
+                    print(
+                        f"  ⚠️ [Shadian Audio QC] speaker={spk_key} Gemini attempt {attempt}/2 rejected: {qc_reason}",
+                        flush=True,
+                    )
+            else:
+                raw_wav.unlink(missing_ok=True)
+                break
+        except Exception as ex:
+            last_reason = str(ex)[:90]
+            print(f"  ⚠️ [Shadian Gemini TTS {spk_key}] {last_reason}", flush=True)
+            raw_wav.unlink(missing_ok=True)
+            proc_wav.unlink(missing_ok=True)
+            break
+
+    # 2) Fallback: Edge-TTS -> Thai filter -> Audio QC
+    edge_raw = out_mp3.with_suffix(".edge.mp3")
     try:
         from shared_media_core import synthesize_edge_tts_safe
 
         ok_e = synthesize_edge_tts_safe(
             txt,
-            out_mp3,
+            edge_raw,
             voice=prof["edge_voice"],
             rate=prof["edge_rate"],
             pitch=prof["edge_pitch"],
             timeout=40,
             min_bytes=2000,
+            fallback_silence=False,
             run_fn=subprocess.run,
         )
-        if ok_e:
-            print(f"  🎙️ [Shadian Multi-Voice Fallback] speaker={spk_key} -> Edge({prof['edge_voice']} {prof['edge_pitch']})", flush=True)
-            return True, f"edge:{prof['edge_voice']}"
+        if ok_e and edge_raw.exists() and edge_raw.stat().st_size > 2000:
+            ok_qc, qc_reason, qc_dur = _postprocess_and_qc_scene_audio(
+                edge_raw, proc_wav, txt, trim_silence=True, speed=1.0, pad_tail=0.12
+            )
+            edge_raw.unlink(missing_ok=True)
+            if ok_qc:
+                r = subprocess.run(
+                    ["ffmpeg", "-y", "-v", "error", "-i", str(proc_wav), "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "160k", str(out_mp3)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                proc_wav.unlink(missing_ok=True)
+                if r.returncode == 0 and out_mp3.exists() and out_mp3.stat().st_size > 2000:
+                    print(f"  🎙️ [Shadian Multi-Voice Fallback] speaker={spk_key} -> Edge({prof['edge_voice']} {prof['edge_pitch']}) | {qc_dur:.2f}s | QC=OK", flush=True)
+                    return True, f"edge:{prof['edge_voice']}"
+            else:
+                last_reason = qc_reason
+                proc_wav.unlink(missing_ok=True)
+                print(f"  ❌ [Shadian Audio QC] speaker={spk_key} Edge fallback rejected: {qc_reason}", flush=True)
     except Exception as ex:
-        print(f"  ⚠️ [Shadian Edge TTS {spk_key}] {str(ex)[:90]}", flush=True)
-    return False, "failed"
+        last_reason = str(ex)[:90]
+        print(f"  ⚠️ [Shadian Edge TTS {spk_key}] {last_reason}", flush=True)
+        edge_raw.unlink(missing_ok=True)
+        proc_wav.unlink(missing_ok=True)
+
+    out_mp3.unlink(missing_ok=True)
+    return False, f"qc_failed:{last_reason}"
 
 
 def _fallback_scene_tts_mp3(text: str, out_mp3: Path, gender: str = "MALE") -> bool:
-    spk = "friend" if str(gender or "MALE").strip().upper().startswith("F") else "narrator"
+    spk = "may" if str(gender or "MALE").strip().upper().startswith("F") else "narrator"
     ok, _ = _synthesize_scene_voice_mp3(text, out_mp3, speaker=spk)
     return ok
 
@@ -708,12 +790,13 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     scenes = script.get("scenes") or []
     texts = [str(sc.get("narration") or "").strip() for sc in scenes]
 
-    # Per-scene multi-voice synthesis (strict speaker separation, zero single-voice bleed)
+    # Per-scene multi-voice synthesis (strict speaker separation, pure-Thai TTS + Audio QC hard block)
     turn_gap_sec = 0.18
     timings: List[Dict[str, Any]] = []
     audio_paths: List[Path] = []
     t_cur = 0.0
     voices_summary: Dict[str, str] = {}
+    qc_failures: List[str] = []
     for i, (sc, txt) in enumerate(zip(scenes, texts), start=1):
         fname = f"s{i:02d}.mp3"
         ap = audio_dir / fname
@@ -724,7 +807,10 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         ok_tts, eng_lbl = _synthesize_scene_voice_mp3(txt, ap, speaker=spk_key)
         voices_summary[spk_key] = spk_prof["voice"]
         has_audio = ok_tts and ap.exists() and ap.stat().st_size > 500
-        dur = _probe_duration(ap) if has_audio else max(2.4, len(txt) / 13.0)
+        if not has_audio:
+            qc_failures.append(f"scene#{i}({spk_key}): {eng_lbl}")
+            continue
+        dur = _probe_duration(ap)
         timings.append(
             {
                 "id": i,
@@ -732,6 +818,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
                 "speaker_label": spk_prof["label"],
                 "voice_name": spk_prof["voice"],
                 "tts_engine": eng_lbl,
+                "narration": txt,
                 "start": round(t_cur, 3),
                 "end": round(t_cur + dur, 3),
                 "dur": round(dur, 3),
@@ -740,6 +827,12 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         )
         audio_paths.append(ap)
         t_cur += dur + (turn_gap_sec if i < len(scenes) else 0.0)
+
+    if qc_failures:
+        raise RuntimeError(
+            "❌ [Mode 07 Audio QC BLOCK] เสียงไม่ผ่านเกณฑ์ความปลอดภัย (ป้องกัน prompt-leak/เสียงพังหลุดเข้า Telegram): "
+            + "; ".join(qc_failures)
+        )
 
     master_mp3_p = audio_dir / "episode_voice_master.mp3"
     _concat_scene_mp3s_with_gaps(audio_paths, master_mp3_p, gap_sec=turn_gap_sec)
@@ -751,6 +844,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
 
     rendered_scenes_html = []
     scene_bg_paths: List[str] = []
+    missing_assets_found: List[Dict[str, Any]] = []
     _needs_new_bg = any(
         resolve_asset_to_local(str(sc.get("bg") or "NEW").strip(), catalog, category="backgrounds") is None
         for sc in scenes
@@ -764,9 +858,20 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         bg_path = resolve_asset_to_local(bg_name, catalog, category="backgrounds")
         if bg_path is None:
             tmp_bg = out_dir / f"bg_gen_{idx:02d}.jpg"
-            if _generate_empty_bg_with_flux(str(sc.get("bg_prompt") or "cozy anime room"), tmp_bg):
-                save_nm = str(sc.get("bg_save_name") or f"bg_scene_{idx:02d}.jpg")
+            bg_prompt_str = str(sc.get("bg_prompt") or "cozy anime room")
+            save_nm = str(sc.get("bg_save_name") or f"bg_scene_{idx:02d}.jpg")
+            if _generate_empty_bg_with_flux(bg_prompt_str, tmp_bg):
                 bg_path = register_new_background(tmp_bg, save_nm, repo_root=REPO_ROOT, catalog_path=CATALOG_PATH)
+            else:
+                missing_assets_found.append(
+                    {
+                        "mode": "07",
+                        "asset_type": "bg",
+                        "name": Path(save_nm).stem,
+                        "target_path": f"assets/asset_bank/backgrounds/{save_nm}",
+                        "style_prompt": f"2D anime vertical 9:16 empty background scene, {bg_prompt_str}, no people, no text",
+                    }
+                )
 
         scene_bg_paths.append(str(bg_path) if bg_path is not None else "")
         bg_uri = _img_to_data_uri(bg_path)
@@ -794,6 +899,16 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
                 ap_img = resolve_asset_to_local("idle", catalog, category="characters", actor=a_name)
             a_uri = _img_to_data_uri(ap_img)
             if not a_uri:
+                if a_name:
+                    missing_assets_found.append(
+                        {
+                            "mode": "07",
+                            "asset_type": "sprite",
+                            "name": f"{a_name}_{a_pose}",
+                            "target_path": f"assets/characters/{a_name}_{a_pose}.png" if a_pose != "idle" else f"assets/characters/{a_name}.png",
+                            "style_prompt": f"2D chibi Thai character sprite '{a_name}' pose '{a_pose}', clean transparent PNG cutout, dark brown outline, no white sticker border",
+                        }
+                    )
                 continue
 
             focus_cls = "is-speaking" if is_active else ("is-listening" if active_spk != "narrator" else "is-neutral")
@@ -831,6 +946,14 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             f'{badge_html}'
             f'</section>'
         )
+
+    if missing_assets_found:
+        try:
+            import missing_assets_queue as _maq
+
+            _maq.record_and_notify_missing_assets(missing_assets_found, mode="07")
+        except Exception:
+            pass
 
     title_txt = str(script.get("title") or "Shadian 2D Story")
     html_str = f"""<!doctype html>

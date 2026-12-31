@@ -149,7 +149,7 @@ class TestGlobalTelegramAspectRatioAutoProbe(unittest.TestCase):
 
 class TestMode12VoiceLockAndThaiSubtitles(unittest.TestCase):
     def test_gemini_tts_voice_gender_lock_and_pronunciation_normalization(self) -> None:
-        # Both narrator and pete (Puck) must carry explicit MALE gender locks, especially under shock
+        # Both narrator and pete (Puck) must carry concise Thai-safe male style hints (ZERO bloated Voice lock essays)
         for spk, ltype in (("narrator", "narration"), ("pete", "dialogue")):
             prompt = am12.build_gemini_tts_prompt(
                 "เฮ้ย กระดาษคำตอบแดงเถือก สอบทีแคส TGAT TPAT A-Level เหลือสามสิบวัน",
@@ -158,16 +158,17 @@ class TestMode12VoiceLockAndThaiSubtitles(unittest.TestCase):
                 emotion="shock",
                 line_type=ltype,
             )
-            self.assertIn("MALE", prompt)
-            self.assertIn("NEVER female", prompt)
-            self.assertIn("แดง-เถือก", prompt)
-            self.assertIn("ที-แคส", prompt)
-            self.assertIn("ที-แกท", prompt)
-            self.assertIn("ที-แพท", prompt)
-            self.assertIn("เอ-เลเวล", prompt)
+            self.assertIn("male", prompt.lower())
+            self.assertNotIn("Voice lock:", prompt)
+            self.assertNotIn("NEVER female", prompt)
+            self.assertIn("แดงเถือก", prompt)
+            self.assertIn("ทีแคส", prompt)
+            self.assertIn("ทีแกท", prompt)
+            self.assertIn("ทีแพท", prompt)
+            self.assertIn("เอเลเวล", prompt)
 
         norm = am12.normalize_mode12_tts_text("แดงเถือก ทีแคส TGAT TPAT A-Level ม.6")
-        for expected in ("แดง-เถือก", "ที-แคส", "ที-แกท", "ที-แพท", "เอ-เลเวล", "มอ-หก"):
+        for expected in ("แดงเถือก", "ทีแคส", "ทีแกท", "ทีแพท", "เอเลเวล", "มอหก"):
             self.assertIn(expected, norm)
 
     def test_thai_subtitle_zero_mid_word_breaks_on_target_phrases(self) -> None:

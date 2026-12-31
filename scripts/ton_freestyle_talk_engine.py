@@ -98,11 +98,29 @@ def _load_ton_friend_b64() -> Dict[str, str]:
     if not cdir.exists():
         cdir = REPO_ROOT / "assets" / "characters"
     out: Dict[str, str] = {}
-    if not cdir.exists():
-        return out
-    for p in sorted(cdir.glob("*.png")):
-        if p.stat().st_size > 1500:
-            out[p.stem] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
+    if cdir.exists():
+        for p in sorted(cdir.glob("*.png")):
+            if p.stat().st_size > 1500:
+                out[p.stem] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
+    missing_entries = []
+    for req_stem in ("ton", "ton_talk", "friend", "friend_talk"):
+        if req_stem not in out:
+            missing_entries.append(
+                {
+                    "mode": "05",
+                    "asset_type": "sprite",
+                    "name": req_stem,
+                    "target_path": f"assets/characters/{req_stem}.png",
+                    "style_prompt": f"2D chibi Thai character sprite '{req_stem}' clean transparent PNG cutout, dark brown lineart, no white sticker border",
+                }
+            )
+    if missing_entries:
+        try:
+            import missing_assets_queue as _maq
+
+            _maq.record_and_notify_missing_assets(missing_entries, mode="05")
+        except Exception:
+            pass
     return out
 
 
@@ -452,6 +470,12 @@ def _build_master_audio(scene_wavs: List[Path], out_wav: Path, work_dir: Path) -
         )
     else:
         print("ℹ️ [Ton Freestyle] ไม่พบไฟล์ BGM จริงใน assets/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
+        try:
+            import shared_media_core as _smc
+
+            _smc.select_bgm_for_mood("comedy", mode="05", min_tracks=1)
+        except Exception:
+            pass
         shutil.copyfile(voice_only, out_wav)
     m_rms = _wav_rms(out_wav)
     print(f"🔊 [Master Audio Verified] {out_wav.name} | {total_dur:.2f}s | RMS={m_rms:.0f}", flush=True)

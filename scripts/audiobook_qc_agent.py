@@ -66,18 +66,41 @@ def _analyze_wav_health(wav_path: Path, text: str, qc_profile: str = "") -> Tupl
                     return False, f"ช่วงเงียบเกิน {silent_ratio * 100:.0f}% ({dur:.1f}s)", dur
 
         clean_len = len(re.sub(r"\s+", "", str(text or "")))
-        if clean_len >= 25:
+        is_thai_dialogue = prof in ("MODE07", "MODE12", "SHADIAN", "CUTOUT_DRAMA", "THAI_DIALOGUE")
+        if is_thai_dialogue and clean_len >= 4:
+            # Brisk Thai dialogue/storytelling averages ~11-18 non-space chars/sec.
+            # Catch Gemini TTS English prompt-leaks where duration is abnormally long for Thai length.
+            min_exp = max(0.45, clean_len / 48.0)
+            max_exp = max(4.2, clean_len / 5.2 + 2.8)
+            if dur < min_exp:
+                return False, f"เสียงอ่านขาดห้วน ({dur:.1f}s จาก {clean_len} ตัวอักษร)", dur
+            if dur > max_exp:
+                return (
+                    False,
+                    f"เสียงยาวผิดปกติ/สงสัยอ่าน prompt หลุด ({dur:.1f}s จาก {clean_len} ตัวอักษร, เพดาน {max_exp:.1f}s)",
+                    dur,
+                )
+        elif clean_len >= 25:
             if is_en:
                 # Spoken English averages ~11-22 non-space letters/sec (plus trailing turn pause)
                 min_exp = max(0.75, clean_len / 42.0)
                 max_exp = max(28.0, clean_len / 1.35)
             else:
                 min_exp = max(1.0, clean_len / 30.0)
-                max_exp = max(25.0, clean_len / 1.8)
+                max_exp = max(14.0, clean_len / 3.2 + 4.0)
             if dur < min_exp:
                 return False, f"เสียงอ่านขาดห้วน ({dur:.1f}s จาก {clean_len} ตัวอักษร)", dur
             if dur > max_exp:
                 return False, f"เสียงยาวผิดปกติ/มีเสียงหลอน ({dur:.1f}s จาก {clean_len} ตัวอักษร)", dur
+        elif not is_en and clean_len >= 6:
+            # Even short Thai lines must reject obvious prompt-leaks (e.g., 10s+ audio for a 12-char phrase)
+            max_short = max(6.5, clean_len / 3.2 + 3.2)
+            if dur > max_short:
+                return (
+                    False,
+                    f"เสียงยาวผิดปกติ/สงสัยอ่าน prompt หลุด ({dur:.1f}s จาก {clean_len} ตัวอักษร, เพดาน {max_short:.1f}s)",
+                    dur,
+                )
         return True, "OK", dur
     except Exception as ex:
         return False, f"อ่าน WAV ไม่ได้: {str(ex)[:60]}", 0.0

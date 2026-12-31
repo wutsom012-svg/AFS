@@ -71,6 +71,25 @@ def _gatekeep_cast_before_render(script_data: dict, mode_key: str) -> None:
         from cast_gatekeeper import check_and_enqueue_missing_cast
         ep_id = re.sub(r"[^A-Za-z0-9_-]+", "_", str(script_data.get("episode_code") or script_data.get("episode_id") or script_data.get("title") or mode_u))[:28] or mode_u
         missing = check_and_enqueue_missing_cast(ep_id, sorted(req))
+        if missing:
+            try:
+                import missing_assets_queue as _maq
+
+                _maq.record_and_notify_missing_assets(
+                    [
+                        {
+                            "mode": str(os.environ.get("MODE_CODE") or "06"),
+                            "asset_type": "sprite",
+                            "name": str(m_id),
+                            "target_path": f"assets/characters/{m_id}.png",
+                            "style_prompt": f"2D chibi Thai character sprite '{m_id}' clean transparent PNG cutout, dark brown outline, no white sticker halo",
+                        }
+                        for m_id in missing
+                    ],
+                    mode=str(os.environ.get("MODE_CODE") or "06"),
+                )
+            except Exception:
+                pass
         if missing and str(os.environ.get("ALLOW_SVG_FALLBACK", "")).lower() not in ("1", "true"):
             _v7_sync_drive_and_sheet(script_data, mode_key, [], status_label="รอสร้างตัวละคร")
             gh_env = os.environ.get("GITHUB_ENV", "")
@@ -184,6 +203,12 @@ def build_jcut_master_audio(scene_wavs: list, scene_durs: list, mode_key: str, o
         )
     else:
         print("ℹ️ [HyperFrames] ไม่พบไฟล์ BGM จริงใน assets/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
+        try:
+            import shared_media_core as _smc
+
+            _smc.select_bgm_for_mood("dharma", mode=str(os.environ.get("MODE_CODE") or "06"), min_tracks=1)
+        except Exception:
+            pass
         shutil.copyfile(voice_track, out_wav)
     return starts, total_dur
 

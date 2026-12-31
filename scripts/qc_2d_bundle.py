@@ -137,6 +137,46 @@ def run_qc(project: Path, char_dir: Optional[Path] = None) -> List[str]:
         if seg.suffix.lower() in AUDIO_EXTS and seg != master and (not seg.exists() or seg.stat().st_size == 0):
             errs.append(f"audio missing/empty: {seg.name}")
 
+    # Verify per-scene timings audio health (prompt-leak / silent clip guard) when narration metadata is present
+    timings = meta.get("timings") if isinstance(meta.get("timings"), list) else []
+    if timings:
+        try:
+            if str(REPO_ROOT / "scripts") not in sys.path:
+                sys.path.insert(0, str(REPO_ROOT / "scripts"))
+            import tempfile
+            from audiobook_qc_agent import _analyze_wav_health
+
+            for tm in timings:
+                if not isinstance(tm, dict):
+                    continue
+                rel_a = str(tm.get("audio") or "").strip()
+                narr = str(tm.get("narration") or "").strip()
+                if not rel_a or not narr:
+                    continue
+                ap = project / rel_a
+                if not ap.exists():
+                    errs.append(f"scene audio missing: {rel_a}")
+                    continue
+                if ap.suffix.lower() == ".wav":
+                    ok_h, reason_h, _ = _analyze_wav_health(ap, narr, qc_profile="MODE07")
+                    if not ok_h:
+                        errs.append(f"scene audio QC failed ({rel_a}): {reason_h}")
+                else:
+                    pcm = _decode_pcm(ap)
+                    if pcm is not None:
+                        samples, sr = pcm
+                        with tempfile.NamedTemporaryFile(suffix=".wav", delete=True) as tf:
+                            with wave.open(tf.name, "wb") as wf:
+                                wf.setnchannels(1)
+                                wf.setsampwidth(2)
+                                wf.setframerate(int(sr))
+                                wf.writeframes((np.clip(samples, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
+                            ok_h, reason_h, _ = _analyze_wav_health(Path(tf.name), narr, qc_profile="MODE07")
+                            if not ok_h:
+                                errs.append(f"scene audio QC failed ({rel_a}): {reason_h}")
+        except Exception:
+            pass
+
     if os.environ.get("USE_GITHUB_CHARACTERS", "false").strip().lower() in ("true", "1", "yes", "on"):
         cdir = char_dir or REPO_ROOT / "assets" / "characters"
         refs = _referenced_characters(project, meta, cdir)
