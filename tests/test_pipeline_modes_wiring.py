@@ -214,10 +214,10 @@ class TestPipelineModesWiring(unittest.TestCase):
             with (
                 mock.patch.object(ddc, "REPO_ROOT", td_p),
                 mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "tok", "TELEGRAM_CHAT_ID": "123"}, clear=False),
-                mock.patch("deliver_dharma_clip.fetch_sheet_control_settings", return_value={"upload_drive_mode": "MP4_AND_IMAGES", "send_telegram": True}),
+                mock.patch("deliver_dharma_clip.fetch_sheet_control_settings", return_value={"upload_drive_mode": "MP4_AND_IMAGES", "send_telegram": False}),
                 mock.patch("deliver_dharma_clip.subprocess.run", return_value=_mock_proc(0, "audio\n")),
                 mock.patch("deliver_dharma_clip.upload_mp4_to_drive", return_value="https://drive/ok"),
-                mock.patch("deliver_dharma_clip.send_telegram_video", return_value=True),
+                mock.patch("deliver_dharma_clip.send_telegram_video", return_value=True) as m_tg,
                 mock.patch("production_delivery.run_delivery_production_suite", return_value=fake_bundle) as m_suite,
                 mock.patch("production_delivery.deliver_companions_to_drive") as m_cdrive,
                 mock.patch("production_delivery.deliver_companions_to_telegram") as m_ctg,
@@ -225,6 +225,7 @@ class TestPipelineModesWiring(unittest.TestCase):
                 ddc.main()
             m_suite.assert_called_once()
             self.assertEqual(m_suite.call_args.kwargs["mode"], "05")
+            m_tg.assert_called_once()
             m_cdrive.assert_called_once()
             m_ctg.assert_called_once()
 

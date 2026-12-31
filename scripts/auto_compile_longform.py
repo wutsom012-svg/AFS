@@ -558,10 +558,12 @@ def main(argv=None) -> int:
             channel=a.channel,
         )
 
+    drive_url = ""
     if os.environ.get("DHARMA_GAS_URL", "").strip():
         os.environ["DRIVE_SUBFOLDER"] = a.channel or os.environ.get("DRIVE_SUBFOLDER", "")
         from dharma_drive_sync import upload_mp4_to_drive
-        if not upload_mp4_to_drive(code, out_mp4):
+        drive_url = str(upload_mp4_to_drive(code, out_mp4) or "").strip()
+        if not drive_url:
             print("❌ อัปโหลด compilation ไม่สำเร็จ -> ไม่บันทึกประวัติ", flush=True)
             return 1
         if prod_bundle and prod_bundle.get("enabled"):
@@ -581,6 +583,20 @@ def main(argv=None) -> int:
         try:
             import production_delivery as _pd
 
+            if out_mp4.is_file() and out_mp4.stat().st_size > 0:
+                cap_lines = [f"🎞️ [{code}] {title}", f"📦 รวม {len(kept)} คลิป"]
+                if prod_bundle.get("qc_passed") is True:
+                    cap_lines.append("✅ QC Gate: PASS")
+                if drive_url:
+                    cap_lines.append(f"☁️ Drive: {drive_url}")
+                _pd.send_video_to_telegram(
+                    out_mp4,
+                    "\n".join(cap_lines)[:1000],
+                    bot_token=tg_tok,
+                    chat_id=tg_chat,
+                    filename=f"{code}.mp4",
+                    channel_label="Mode 92 Compilation",
+                )
             _pd.deliver_companions_to_telegram(
                 code,
                 prod_bundle,

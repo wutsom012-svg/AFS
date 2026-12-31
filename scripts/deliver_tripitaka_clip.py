@@ -147,7 +147,8 @@ def main() -> None:
         channel_lbl = "ช่องหลัก (Fallback)"
 
     has_dedicated = (tg_target == "YOUTUBE" and bool(tg_yt_tok and tg_yt_chat)) or bool(tg_trip_tok and tg_trip_chat)
-    if not bool(cfg.get("send_telegram", True)) and not has_dedicated:
+    is_standalone_mode = mode_code in ("01", "02", "03", "04")
+    if not bool(cfg.get("send_telegram", True)) and not has_dedicated and not is_standalone_mode:
         print("⏸️ ข้ามการส่ง Telegram (ถูกตั้งค่าปิดไว้ในชีต)", flush=True)
         return
     # === [V12.4_TG_TARGET_ROUTE END] ===

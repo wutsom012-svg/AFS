@@ -104,7 +104,9 @@ def main() -> None:
             except Exception as _cd_ex:
                 print(f"⚠️ [Companion Drive] ข้ามชั่วคราว: {str(_cd_ex)[:120]}", flush=True)
 
-    if not bool(cfg.get("send_telegram", True)):
+    is_standalone_mode = mode_code in ("05", "06", "07")
+    force_tg = os.environ.get("FORCE_SEND_TELEGRAM", "").strip().lower() in ("1", "true", "yes")
+    if not bool(cfg.get("send_telegram", True)) and not is_standalone_mode and not force_tg:
         print("⏸️ ข้ามการส่ง Telegram ตามตั้งค่าในแท็บตั้งค่าการผลิตของชีต", flush=True)
         return
 
