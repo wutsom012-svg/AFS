@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -287,6 +288,132 @@ class TestMode07VisualAndSubtitleFixes(unittest.TestCase):
         k_js = (ROOT / "engine" / "karaoke_sync.js").read_text(encoding="utf-8")
         self.assertIn("margin:0;white-space:pre-wrap;", k_js)
         self.assertNotIn("margin:0 3px;", k_js)
+
+    def test_mode07_compact_sprite_css_proportions_and_speaker_pill(self) -> None:
+        src = (SCRIPTS_DIR / "asset_scene_director.py").read_text(encoding="utf-8")
+
+        expected_rules = {
+            r"\.actor-sprite\s*\{\{([^}]+)\}\}": ["bottom:26%", "opacity:1"],
+            r"\.slot-center_mid\s*\{\{([^}]+)\}\}": ["left:50%", "height:40%", "max-width:72%"],
+            r"\.slot-left_mid\s*\{\{([^}]+)\}\}": ["left:5%", "height:36%", "max-width:45%"],
+            r"\.slot-right_mid\s*\{\{([^}]+)\}\}": ["right:5%", "height:36%", "max-width:45%"],
+            r"\.slot-left_fg\s*\{\{([^}]+)\}\}": ["left:2%", "bottom:21%", "height:42%", "max-width:47%"],
+            r"\.slot-right_fg\s*\{\{([^}]+)\}\}": ["right:2%", "bottom:21%", "height:42%", "max-width:47%"],
+            r"\.slot-closeup_center\s*\{\{([^}]+)\}\}": ["bottom:22%", "height:48%", "max-width:76%"],
+            r"\.speaker-pill\s*\{\{([^}]+)\}\}": ["left:64px", "bottom:25.5%"],
+        }
+        for pattern, tokens in expected_rules.items():
+            m = re.search(pattern, src)
+            self.assertIsNotNone(m, f"Missing CSS rule matching {pattern}")
+            body = m.group(1)
+            for tok in tokens:
+                self.assertIn(tok, body, f"Expected {tok!r} in {pattern}, got: {body}")
+
+    def test_mode07_plain_subtitles_no_karaoke_and_no_idle_false_alarm(self) -> None:
+        # 1) Page splitting preserves spacing & balances pages cleanly
+        long_line = "มีสิ!ลองเดินไปถามหลวงพี่หน้าปากซอยดู   ท่านรู้ทุกเรื่อง! เดี๋ยวหลวงพี่บอกเคล็ดลับให้เอง"
+        pages = asd.split_thai_subtitle_pages(long_line, max_chars=48)
+        self.assertGreaterEqual(len(pages), 2)
+        for pg in pages:
+            self.assertLessEqual(len(pg), 48)
+            self.assertFalse(pg.startswith(("!", "?", ",", "…")))
+        cues = asd.build_plain_subtitle_cues(
+            [{"start": 1.0, "end": 5.0, "narration": long_line}],
+            max_chars=48,
+        )
+        self.assertEqual(len(cues), len(pages))
+        self.assertAlmostEqual(cues[0]["start"], 1.0, places=3)
+        self.assertAlmostEqual(cues[-1]["end"], 5.0, places=3)
+        for c_a, c_b in zip(cues, cues[1:]):
+            self.assertLessEqual(c_a["end"], c_b["start"] + 0.001)
+
+        # 2) Mocked build_shadian_html_and_meta emits plain subtitle bar (ZERO karaoke) & resolves ton/friend idle sprites
+        import drive_asset_bank as dab
+        import missing_assets_queue as maq
+
+        catalog = dab.build_asset_catalog(out_path=None)
+        script = {
+            "episode_id": "SHADIAN_TEST_PLAIN",
+            "title": "ทดสอบซับธรรมดา",
+            "scenes": [
+                {
+                    "id": 1,
+                    "speaker": "ton",
+                    "narration": "มีสิ!ลองเดินไปถามหลวงพี่หน้าปากซอยดู ท่านรู้ทุกเรื่อง! เดี๋ยวหลวงพี่บอกเคล็ดลับให้เอง",
+                    "bg": "NEW",
+                    "bg_prompt": "cozy room",
+                    "bg_save_name": "bg_test_room.jpg",
+                    "actors": [
+                        {"name": "ton", "pose": "idle", "slot": "left_mid", "motion": "pop"},
+                        {"name": "friend", "pose": "idle", "slot": "right_mid", "motion": "pop"},
+                    ],
+                },
+                {
+                    "id": 2,
+                    "speaker": "friend",
+                    "narration": "จริงเหรอ?แล้วต้องทำไง !",
+                    "bg": "NEW",
+                    "bg_prompt": "cozy room",
+                    "bg_save_name": "bg_test_room.jpg",
+                    "actors": [
+                        {"name": "ton", "pose": "idle", "slot": "left_mid", "motion": "pop"},
+                        {"name": "friend", "pose": "talk", "slot": "right_mid", "motion": "pop"},
+                    ],
+                },
+            ],
+        }
+
+        # audit_missing_assets must NOT flag existing ton/friend idle or talk sprites
+        missing_audit, _ = asd.audit_missing_assets(script, catalog)
+        self.assertEqual(missing_audit, [], f"Unexpected missing audit items: {missing_audit}")
+
+        def fake_tts(_txt, out_mp3: Path, speaker: str = "narrator"):
+            out_mp3.write_bytes(b"ID3" + b"\x00" * 2048)
+            return True, f"mock:{speaker}"
+
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td)
+            fake_bg = out_dir / "fake_bg.jpg"
+            fake_bg.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 512)
+            fake_wav = out_dir / "master_audio.wav"
+            fake_wav.write_bytes(b"RIFF" + b"\x00" * 4096)
+
+            with (
+                mock.patch.dict(os.environ, {"CASTING_MODE": "USE_EXISTING_ONLY", "SHOW_SUBTITLES": "true"}, clear=False),
+                mock.patch.object(asd, "_synthesize_scene_voice_mp3", side_effect=fake_tts),
+                mock.patch.object(asd, "_concat_scene_mp3s_with_gaps", return_value=True),
+                mock.patch.object(asd, "_build_master_audio_wav", return_value=fake_wav),
+                mock.patch.object(asd, "_log_shadian_to_sheet"),
+                mock.patch.object(asd, "_generate_empty_bg_with_flux", return_value=True),
+                mock.patch("drive_asset_bank.register_new_background", return_value=fake_bg),
+                mock.patch("single_shot_tts._probe_duration", return_value=3.0),
+                mock.patch("beat_analyzer.pick_and_lock_episode_bgm", return_value={}),
+                mock.patch("visual_bank.preflight_image_quota_check"),
+                mock.patch("segment_cache.save_segment_cache"),
+                mock.patch.object(maq, "record_and_notify_missing_assets") as m_notify,
+            ):
+                html_path = asd.build_shadian_html_and_meta(script, catalog, out_dir)
+                html = html_path.read_text(encoding="utf-8")
+
+            # Zero false-alarm missing asset alert for ton/friend idle sprites
+            m_notify.assert_not_called()
+            # Both ton and friend sprites rendered on stage in scene 1
+            self.assertIn('data-actor="ton"', html)
+            self.assertIn('data-actor="friend"', html)
+            # Clean plain subtitle bar present with steady white styling
+            self.assertIn('id="plain-subtitle-bar"', html)
+            self.assertIn(".plain-subtitle-bar", html)
+            self.assertIn("color:#ffffff;", html)
+            self.assertIn("font-size:38px;", html)
+            self.assertIn("background:rgba(12, 16, 28, 0.86);", html)
+            self.assertIn("bottom:16%;", html)
+            self.assertIn("z-index:60;", html)
+            # ZERO karaoke sweep / yellow highlight overlay artifacts
+            self.assertFalse((out_dir / "karaoke_map.json").exists())
+            self.assertNotIn("__V92_KARAOKE_AT__", html)
+            self.assertNotIn("v92-karaoke", html)
+            self.assertNotIn("karaoke_sync", html)
+            self.assertNotIn("k-word-active", html)
 
 
 class TestMode12CloseupClippingAndSpotlightHandoff(unittest.TestCase):

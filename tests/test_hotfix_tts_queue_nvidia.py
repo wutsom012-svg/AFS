@@ -354,6 +354,56 @@ class TestMissingAssetsQueue(unittest.TestCase):
                 self.assertEqual(q["items"][0]["asset_type"], "bgm")
                 self.assertEqual(q["items"][0]["target_path"], "assets/bgm/epic_battle/")
 
+    def test_enqueue_skips_existing_files_on_disk_and_no_telegram_alert(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            qpath = Path(td) / "missing_assets_queue.json"
+            # Existing Mode 07 sprites in repo MUST be skipped (no queue write, no Telegram alert)
+            for name, rel in (
+                ("friend_idle", "assets/characters/friend.png"),
+                ("ton_idle", "assets/characters/ton.png"),
+            ):
+                item, is_new = maq.enqueue_missing_asset(
+                    mode="07",
+                    asset_type="sprite",
+                    name=name,
+                    target_path=rel,
+                    style_prompt="2D sprite",
+                    queue_path=qpath,
+                )
+                self.assertIsNone(item)
+                self.assertFalse(is_new)
+
+            self.assertEqual(maq.load_queue(queue_path=qpath)["items"], [])
+
+            with (
+                mock.patch.dict(os.environ, {"MISSING_ASSETS_SILENT": ""}, clear=False),
+                mock.patch.object(maq, "notify_telegram_general") as m_tg,
+            ):
+                recorded = maq.record_and_notify_missing_assets(
+                    [
+                        {
+                            "mode": "07",
+                            "asset_type": "sprite",
+                            "name": "friend_idle",
+                            "target_path": "assets/characters/friend.png",
+                            "style_prompt": "2D sprite",
+                        },
+                        {
+                            "mode": "07",
+                            "asset_type": "sprite",
+                            "name": "ton_idle",
+                            "target_path": "assets/characters/ton.png",
+                            "style_prompt": "2D sprite",
+                        },
+                    ],
+                    mode="07",
+                    queue_path=qpath,
+                    notify=True,
+                )
+                self.assertEqual(recorded, [])
+                m_tg.assert_not_called()
+                self.assertEqual(maq.load_queue(queue_path=qpath)["items"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

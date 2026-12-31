@@ -72,6 +72,26 @@ def save_queue(data: Dict[str, Any], queue_path: Optional[Path] = None) -> Path:
     return qp
 
 
+def _target_exists_on_disk(norm_path: str, repo_root: Optional[Path] = None) -> bool:
+    """Return True if `norm_path` already exists on disk in the repo (non-empty file, or non-empty dir)."""
+    if not norm_path:
+        return False
+    base = Path(repo_root) if repo_root is not None else REPO_ROOT
+    p = Path(norm_path)
+    full = p if p.is_absolute() else (base / p)
+    try:
+        if full.is_file():
+            return full.stat().st_size > 0
+        if full.is_dir():
+            return any(
+                child.is_file() and not child.name.startswith(".") and child.stat().st_size > 0
+                for child in full.iterdir()
+            )
+    except OSError:
+        return False
+    return False
+
+
 def enqueue_missing_asset(
     *,
     mode: str,
@@ -81,9 +101,11 @@ def enqueue_missing_asset(
     style_prompt: str = "",
     queue_path: Optional[Path] = None,
     status: str = "pending",
-) -> Tuple[Dict[str, Any], bool]:
+    repo_root: Optional[Path] = None,
+) -> Tuple[Optional[Dict[str, Any]], bool]:
     """
     Add a missing asset into `config/missing_assets_queue.json`, deduplicated by `target_path`.
+    Skips enqueueing (returns `(None, False)`) if `target_path` already exists on disk in the repo.
     Returns `(item, is_new)`.
     """
     atype = str(asset_type or "").strip().lower()
@@ -93,6 +115,9 @@ def enqueue_missing_asset(
     norm_path = _norm_rel_path(target_path)
     if not norm_path:
         raise ValueError("target_path must not be empty")
+
+    if _target_exists_on_disk(norm_path, repo_root=repo_root):
+        return None, False
 
     mode_str = str(mode or "00").strip()
     clean_name = str(name or Path(norm_path).stem or "unnamed").strip()
@@ -223,9 +248,11 @@ def record_and_notify_missing_assets(
     mode: str = "",
     queue_path: Optional[Path] = None,
     notify: bool = True,
+    repo_root: Optional[Path] = None,
 ) -> List[Dict[str, Any]]:
     """
     Batch-enqueue missing assets (deduped by `target_path`) and send ONE concise `# General` Telegram alert.
+    Skips any `target_path` that already exists on disk in the repo.
     Respects `MISSING_ASSETS_SILENT=true` to disable Telegram calls during offline unit tests.
     """
     recorded: List[Dict[str, Any]] = []
@@ -244,8 +271,10 @@ def record_and_notify_missing_assets(
             style_prompt=str(raw.get("style_prompt") or ""),
             queue_path=queue_path,
             status=str(raw.get("status") or "pending"),
+            repo_root=repo_root,
         )
-        recorded.append(item)
+        if item is not None:
+            recorded.append(item)
 
     silent = os.environ.get("MISSING_ASSETS_SILENT", "").strip().lower() in ("1", "true", "yes")
     if recorded and notify and not silent:

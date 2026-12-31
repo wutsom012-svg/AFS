@@ -371,6 +371,48 @@ def build_director_prompt(catalog: Dict[str, Any], casting_mode: str, custom_pro
     )
 
 
+def _resolve_shadian_actor_sprite(actor: str, pose: str, catalog: Dict[str, Any]) -> Optional[Path]:
+    """Resolve a Mode 07 character sprite from catalog or direct repo disk paths (handling base `idle` -> `<actor>.png`)."""
+    from drive_asset_bank import resolve_asset_to_local
+
+    actor_l = re.sub(r"[^a-z0-9_]+", "_", str(actor or "").strip().lower()).strip("_")
+    pose_l = re.sub(r"[^a-z0-9_]+", "_", str(pose or "idle").strip().lower()).strip("_") or "idle"
+    if not actor_l:
+        return None
+
+    direct = resolve_asset_to_local(pose_l, catalog, category="characters", actor=actor_l)
+    if direct and direct.is_file() and direct.stat().st_size > 0:
+        return direct
+
+    chars_in_cat = catalog.get("characters") or {}
+    poses_map = chars_in_cat.get(actor_l) or {}
+    pose_keys = [pose_l]
+    if pose_l in ("idle", "front_calm", "base"):
+        pose_keys.extend(["idle", actor_l])
+    for pk in pose_keys:
+        entry = poses_map.get(pk)
+        if isinstance(entry, dict):
+            lp = str(entry.get("local_path") or "").strip()
+            if lp:
+                cand = Path(lp)
+                if not cand.is_absolute():
+                    cand = REPO_ROOT / cand
+                if cand.is_file() and cand.stat().st_size > 0:
+                    return cand
+
+    # Direct repo disk fallback (prevents false missing alerts for existing assets/characters/<actor>.png)
+    disk_candidates: List[Path] = []
+    if pose_l in ("idle", "front_calm", "base"):
+        disk_candidates.append(REPO_ROOT / "assets" / "characters" / f"{actor_l}.png")
+        disk_candidates.append(REPO_ROOT / "assets" / "characters" / f"{actor_l}_{pose_l}.png")
+    else:
+        disk_candidates.append(REPO_ROOT / "assets" / "characters" / f"{actor_l}_{pose_l}.png")
+    for cand in disk_candidates:
+        if cand.is_file() and cand.stat().st_size > 0:
+            return cand
+    return None
+
+
 def audit_missing_assets(script: Dict[str, Any], catalog: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
     from drive_asset_bank import resolve_asset_to_local
 
@@ -401,14 +443,16 @@ def audit_missing_assets(script: Dict[str, Any], catalog: Dict[str, Any]) -> Tup
 
     chars_in_cat = catalog.get("characters") or {}
     for actor, poses in actors_needed.items():
-        has_any_base = actor in chars_in_cat and bool(chars_in_cat[actor])
+        has_any_base = (actor in chars_in_cat and bool(chars_in_cat[actor])) or (
+            REPO_ROOT / "assets" / "characters" / f"{actor}.png"
+        ).is_file()
         ordered_poses = list(poses)
         if not has_any_base and "front_calm" not in ordered_poses and "idle" not in ordered_poses:
             ordered_poses.insert(0, "front_calm")
 
         desc = str(char_specs.get(actor) or f"expressive 2D comic character named {actor}")
         for pose in ordered_poses:
-            if resolve_asset_to_local(pose, catalog, category="characters", actor=actor):
+            if _resolve_shadian_actor_sprite(actor, pose, catalog):
                 continue
             frame_name = f"{actor}__{pose}"
             if frame_name in seen_keys:
@@ -439,6 +483,12 @@ def audit_missing_assets(script: Dict[str, Any], catalog: Dict[str, Any]) -> Tup
         if not fg or fg.lower() in ("null", "none"):
             continue
         if resolve_asset_to_local(fg, catalog, category="props"):
+            continue
+        fg_name = Path(fg).name
+        if (
+            (REPO_ROOT / "assets" / "props" / fg_name).is_file()
+            or (REPO_ROOT / "assets" / "asset_bank" / "props" / fg_name).is_file()
+        ):
             continue
         stem = re.sub(r"^prop[_-]+", "", Path(fg).stem.lower())
         frame_name = f"prop__{stem}"
@@ -851,9 +901,135 @@ def normalize_thai_subtitle_spacing(text: str) -> str:
     return s
 
 
+def _tokenize_thai_segment_for_subtitles(segment: str) -> List[str]:
+    """Tokenize a single space-free Thai/mixed segment into word units without breaking combining marks."""
+    if not segment:
+        return []
+    raw_tokens: List[str] = []
+    try:
+        from pythainlp.tokenize import word_tokenize as _th_tok
+
+        raw_tokens = [t for t in _th_tok(segment, engine="newmm", keep_whitespace=False) if t]
+    except Exception:
+        # Clean fallback when pythainlp is unavailable (e.g. minimal CI runner):
+        # keep punctuation attached and split long runs only on Thai base-character clusters.
+        raw_tokens = re.findall(r"[A-Za-z0-9]+(?:[._/-][A-Za-z0-9]+)*|[\u0E40-\u0E44]?[\u0E01-\u0E2E][\u0E30-\u0E3A\u0E47-\u0E4E]*|\S", segment)
+
+    # Merge orphan punctuation or combining marks back onto the preceding unit
+    merged: List[str] = []
+    for tok in raw_tokens:
+        if merged and (
+            re.fullmatch(r"[!?,….\"'ๆฯ)\]]+", tok)
+            or re.match(r"^[\u0E30-\u0E3A\u0E47-\u0E4E]", tok)
+        ):
+            merged[-1] += tok
+        else:
+            merged.append(tok)
+    return merged
+
+
+def split_thai_subtitle_pages(text: str, max_chars: int = 48) -> List[str]:
+    """
+    Split a scene's Thai narration into short, balanced 1-2 line plain subtitle pages:
+    - Preserves punctuation & spacing via `normalize_thai_subtitle_spacing`
+    - Respects Thai word boundaries (never splits combining marks or injects phantom spaces)
+    """
+    clean = normalize_thai_subtitle_spacing(text)
+    if not clean:
+        return []
+    limit = max(20, int(max_chars))
+    if len(clean) <= limit:
+        return [clean]
+
+    # Preserve original real spaces by attaching trailing space to the last word of each segment
+    segments = clean.split(" ")
+    units: List[str] = []
+    for seg_idx, seg in enumerate(segments):
+        toks = _tokenize_thai_segment_for_subtitles(seg)
+        if not toks:
+            continue
+        if seg_idx < len(segments) - 1:
+            toks[-1] = toks[-1] + " "
+        units.extend(toks)
+
+    if not units:
+        return [clean]
+
+    num_pages = max(1, (len(clean) + limit - 1) // limit)
+    target = max(18, (len(clean) + num_pages - 1) // num_pages)
+
+    pages: List[str] = []
+    cur = ""
+    total_len = sum(len(u) for u in units)
+    consumed = 0
+    for tok in units:
+        cand = cur + tok
+        cand_stripped = cand.strip()
+        cur_stripped = cur.strip()
+        remaining_after = total_len - consumed
+
+        if cur_stripped and len(cand_stripped) > limit:
+            pages.append(cur_stripped)
+            cur = tok.lstrip()
+        elif (
+            cur_stripped
+            and len(pages) < num_pages - 1
+            and len(cur_stripped) >= target
+            and (cur.endswith(" ") or cur_stripped.endswith(("!", "?", "…", ",")))
+            and remaining_after >= 8
+        ):
+            pages.append(cur_stripped)
+            cur = tok.lstrip()
+        elif (
+            cur_stripped
+            and len(pages) < num_pages - 1
+            and len(cand_stripped) > target + 4
+            and len(cur_stripped) >= int(target * 0.7)
+            and remaining_after >= 8
+        ):
+            pages.append(cur_stripped)
+            cur = tok.lstrip()
+        else:
+            cur = cand
+        consumed += len(tok)
+
+    if cur.strip():
+        pages.append(cur.strip())
+    return pages or [clean]
+
+
+def build_plain_subtitle_cues(timings: List[Dict[str, Any]], *, max_chars: int = 48) -> List[Dict[str, Any]]:
+    """Build timed plain subtitle pages distributed proportionally across each scene's start..end window."""
+    cues: List[Dict[str, Any]] = []
+    for tm in timings:
+        if not isinstance(tm, dict):
+            continue
+        raw_text = str(tm.get("narration") or "")
+        pages = split_thai_subtitle_pages(raw_text, max_chars=max_chars)
+        if not pages:
+            continue
+        s_t = float(tm.get("start") or 0.0)
+        e_t = float(tm.get("end") or s_t)
+        dur = max(0.05, e_t - s_t)
+        weights = [max(1, len(p.replace(" ", ""))) for p in pages]
+        tot_w = sum(weights)
+        cur = s_t
+        for p_idx, (pg, w) in enumerate(zip(pages, weights)):
+            nxt = e_t if p_idx == len(pages) - 1 else round(cur + dur * (w / tot_w), 3)
+            cues.append(
+                {
+                    "start": round(cur, 3),
+                    "end": round(max(cur + 0.05, nxt), 3),
+                    "text": pg,
+                }
+            )
+            cur = nxt
+    return cues
+
+
 def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any], out_dir: Path) -> Path:
     from drive_asset_bank import resolve_asset_to_local, register_new_background
-    from single_shot_tts import build_karaoke_map_for_scenes, build_and_embed_karaoke, _probe_duration
+    from single_shot_tts import _probe_duration
     from beat_analyzer import pick_and_lock_episode_bgm
 
     casting_mode = os.environ.get("CASTING_MODE", "USE_EXISTING_ONLY").strip().upper()
@@ -941,15 +1117,17 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             if _generate_empty_bg_with_flux(bg_prompt_str, tmp_bg):
                 bg_path = register_new_background(tmp_bg, save_nm, repo_root=REPO_ROOT, catalog_path=CATALOG_PATH)
             else:
-                missing_assets_found.append(
-                    {
-                        "mode": "07",
-                        "asset_type": "bg",
-                        "name": Path(save_nm).stem,
-                        "target_path": f"assets/asset_bank/backgrounds/{save_nm}",
-                        "style_prompt": f"2D anime vertical 9:16 empty background scene, {bg_prompt_str}, no people, no text",
-                    }
-                )
+                bg_target_rel = f"assets/asset_bank/backgrounds/{save_nm}"
+                if not (REPO_ROOT / bg_target_rel).is_file():
+                    missing_assets_found.append(
+                        {
+                            "mode": "07",
+                            "asset_type": "bg",
+                            "name": Path(save_nm).stem,
+                            "target_path": bg_target_rel,
+                            "style_prompt": f"2D anime vertical 9:16 empty background scene, {bg_prompt_str}, no people, no text",
+                        }
+                    )
 
         scene_bg_paths.append(str(bg_path) if bg_path is not None else "")
         bg_uri = _img_to_data_uri(bg_path)
@@ -970,23 +1148,29 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             # Active speaker uses talk/emotion sprite when available; listener dims cleanly
             is_active = (active_spk == a_name)
             pose_try = a_pose
-            ap_img = resolve_asset_to_local(pose_try, catalog, category="characters", actor=a_name)
+            ap_img = _resolve_shadian_actor_sprite(a_name, pose_try, catalog)
             if not ap_img and is_active:
-                ap_img = resolve_asset_to_local("talk", catalog, category="characters", actor=a_name)
+                ap_img = _resolve_shadian_actor_sprite(a_name, "talk", catalog)
             if not ap_img:
-                ap_img = resolve_asset_to_local("idle", catalog, category="characters", actor=a_name)
+                ap_img = _resolve_shadian_actor_sprite(a_name, "idle", catalog)
             a_uri = _img_to_data_uri(ap_img)
             if not a_uri:
                 if a_name:
-                    missing_assets_found.append(
-                        {
-                            "mode": "07",
-                            "asset_type": "sprite",
-                            "name": f"{a_name}_{a_pose}",
-                            "target_path": f"assets/characters/{a_name}_{a_pose}.png" if a_pose != "idle" else f"assets/characters/{a_name}.png",
-                            "style_prompt": f"2D chibi Thai character sprite '{a_name}' pose '{a_pose}', clean transparent PNG cutout, dark brown outline, no white sticker border",
-                        }
+                    sprite_target_rel = (
+                        f"assets/characters/{a_name}_{a_pose}.png"
+                        if a_pose != "idle"
+                        else f"assets/characters/{a_name}.png"
                     )
+                    if not (REPO_ROOT / sprite_target_rel).is_file():
+                        missing_assets_found.append(
+                            {
+                                "mode": "07",
+                                "asset_type": "sprite",
+                                "name": f"{a_name}_{a_pose}",
+                                "target_path": sprite_target_rel,
+                                "style_prompt": f"2D chibi Thai character sprite '{a_name}' pose '{a_pose}', clean transparent PNG cutout, dark brown outline, no white sticker border",
+                            }
+                        )
                 continue
 
             focus_cls = "is-speaking" if is_active else ("is-listening" if active_spk != "narrator" else "is-neutral")
@@ -1033,6 +1217,11 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         except Exception:
             pass
 
+    show_subs = os.environ.get("SHOW_SUBTITLES", "true").strip().lower() not in ("false", "0", "no", "off")
+    subtitle_cues = build_plain_subtitle_cues(timings, max_chars=48) if show_subs else []
+    subtitle_cues_json = json.dumps(subtitle_cues, ensure_ascii=False).replace("</", "<\\/")
+    subtitle_bar_html = '<div id="plain-subtitle-bar" class="plain-subtitle-bar"></div>' if show_subs else ""
+
     title_txt = str(script.get("title") or "Shadian 2D Story")
     html_str = f"""<!doctype html>
 <html lang="th">
@@ -1052,31 +1241,46 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
   .mid-actors {{ position:absolute; inset:0; z-index:20; pointer-events:none; }}
   .fg-prop {{ position:absolute; left:50%; bottom:12%; transform:translateX(-50%); width:90%; max-height:36%; object-fit:contain; z-index:28; filter:drop-shadow(0 12px 24px rgba(0,0,0,0.42)); }}
   .fg-actors {{ position:absolute; inset:0; z-index:35; pointer-events:none; }}
-  .actor-sprite {{ position:absolute; bottom:27%; object-fit:contain; transform-origin:center bottom; opacity:1; transition:filter 0.2s ease; }}
+  .actor-sprite {{ position:absolute; bottom:26%; object-fit:contain; transform-origin:center bottom; opacity:1; transition:filter 0.2s ease; }}
   .actor-sprite.is-speaking {{ z-index:32; opacity:1; filter:brightness(1.04) saturate(1.04) drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
   .actor-sprite.is-listening {{ z-index:18; opacity:1; filter:brightness(0.65) saturate(0.85) drop-shadow(0 8px 14px rgba(0,0,0,0.28)); }}
   .actor-sprite.is-neutral {{ z-index:24; opacity:1; filter:drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
-  .slot-center_mid {{ left:50%; transform:translateX(-50%); height:52%; }}
-  .slot-right_mid {{ right:4%; height:50%; }}
-  .slot-left_mid {{ left:4%; height:50%; }}
-  .slot-left_fg {{ left:-2%; bottom:12%; height:60%; }}
-  .slot-right_fg {{ right:-2%; bottom:12%; height:60%; }}
-  .slot-closeup_center {{ left:50%; bottom:14%; transform:translateX(-50%); height:68%; }}
+  .slot-center_mid {{ left:50%; transform:translateX(-50%); height:40%; max-width:72%; }}
+  .slot-left_mid {{ left:5%; height:36%; max-width:45%; }}
+  .slot-right_mid {{ right:5%; height:36%; max-width:45%; }}
+  .slot-left_fg {{ left:2%; bottom:21%; height:42%; max-width:47%; }}
+  .slot-right_fg {{ right:2%; bottom:21%; height:42%; max-width:47%; }}
+  .slot-closeup_center {{ left:50%; bottom:22%; transform:translateX(-50%); height:48%; max-width:76%; }}
   .speaker-pill {{
-    position:absolute; left:56px; bottom:33%; z-index:48;
+    position:absolute; left:64px; bottom:25.5%; z-index:62;
     padding:8px 24px; border-radius:999px;
     background:rgba(15,23,42,0.88); color:#fde047;
     border:2px solid rgba(250,204,21,0.72);
     font-size:28px; font-weight:700; letter-spacing:0.4px;
     box-shadow:0 8px 20px rgba(0,0,0,0.45);
   }}
+  .plain-subtitle-bar {{
+    position:absolute; left:50%; transform:translateX(-50%); bottom:16%;
+    width:88%; max-width:940px; z-index:60; pointer-events:none;
+    background:rgba(12, 16, 28, 0.86);
+    border:1.5px solid rgba(255, 255, 255, 0.14);
+    border-radius:18px; padding:14px 24px;
+    box-shadow:0 8px 24px rgba(0,0,0,0.45);
+    color:#ffffff; font-size:38px; font-weight:700; line-height:1.42;
+    text-align:center; text-shadow:0 2px 6px rgba(0,0,0,0.65);
+    text-wrap:balance; word-break:keep-all; overflow-wrap:break-word;
+    display:none;
+  }}
+  .plain-subtitle-bar.visible {{ display:block; }}
 </style>
 </head>
 <body>
-  <div id="ep_stage" data-composition-id="ep_stage" data-start="0" data-duration="{total_dur}" style="position:fixed;inset:0;width:1080px;height:1920px;overflow:hidden;">{"".join(rendered_scenes_html)}</div>
+  <div id="ep_stage" data-composition-id="ep_stage" data-start="0" data-duration="{total_dur}" style="position:fixed;inset:0;width:1080px;height:1920px;overflow:hidden;">{"".join(rendered_scenes_html)}{subtitle_bar_html}</div>
   <script>
     (function () {{
       var scenes = Array.from(document.querySelectorAll(".shadian-scene"));
+      var subtitleCues = {subtitle_cues_json};
+      var subBar = document.getElementById("plain-subtitle-bar");
       var totalDur = {total_dur};
       function syncScene(t) {{
         window.__HF_TIME__ = t;
@@ -1111,7 +1315,24 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             }}
           }}
         }}
-        if (typeof window.__V92_KARAOKE_AT__ === "function") window.__V92_KARAOKE_AT__(t);
+        if (subBar) {{
+          var activeSub = "";
+          for (var sIdx = 0; sIdx < subtitleCues.length; sIdx++) {{
+            var cue = subtitleCues[sIdx];
+            var isLastCue = (sIdx === subtitleCues.length - 1);
+            if ((t >= cue.start && t < cue.end) || (isLastCue && t >= cue.start && t <= cue.end + 0.05)) {{
+              activeSub = cue.text || "";
+              break;
+            }}
+          }}
+          if (activeSub) {{
+            if (subBar.textContent !== activeSub) subBar.textContent = activeSub;
+            subBar.classList.add("visible");
+          }} else {{
+            if (subBar.textContent !== "") subBar.textContent = "";
+            subBar.classList.remove("visible");
+          }}
+        }}
       }}
       window.__timelines = window.__timelines || {{}};
       var _state = {{ t: 0 }};
@@ -1147,28 +1368,13 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     html_path = out_dir / "index.html"
     html_path.write_text(html_str, encoding="utf-8")
 
-    show_subs = os.environ.get("SHOW_SUBTITLES", "true").strip().lower() not in ("false", "0", "no", "off")
-    kmap = build_karaoke_map_for_scenes(
-        texts,
-        audio_paths,
-        category="dharma",
-        enabled=show_subs,
-        scene_bounds=[(float(tm["start"]), float(tm["end"])) for tm in timings],
-    )
-    (out_dir / "karaoke_map.json").write_text(json.dumps(kmap, ensure_ascii=False), encoding="utf-8")
-
-    # Keep visual FX clean (NO comic lightning / speedline / danmaku clutter) while locking local BGM + karaoke
+    # Keep visual FX clean (NO comic lightning / speedline / danmaku / karaoke sweep) while locking local BGM
     os.environ["COMIC_ACTION_FX"] = "false"
     os.environ["ENABLE_V92_MOTION_FX"] = "false"
     try:
         pick_and_lock_episode_bgm(out_dir, category="dharma", html_path=html_path, fx_mode="clean")
     except Exception as _be:
         print(f"⚠️ [Shadian BGM] skip: {str(_be)[:80]}", flush=True)
-    if show_subs:
-        try:
-            build_and_embed_karaoke(out_dir, html_path, category="dharma")
-        except Exception as _ke:
-            print(f"⚠️ [Shadian Karaoke] skip: {str(_ke)[:80]}", flush=True)
 
     master_wav_path = _build_master_audio_wav(out_dir, audio_dir, total_dur, bgm_vol=0.14)
     ep_code = str(script.get("episode_id") or "SHADIAN_EP").strip()
