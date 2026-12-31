@@ -27,17 +27,27 @@ on:
         required: true
         default: ''
       line_numbers:
-        description: '4. เลขบรรทัดที่ต้องการแก้ คั่นด้วยจุลภาค เช่น 3,7'
+        description: '4. เลขบรรทัดที่ต้องการแก้เสียง/ซับ คั่นด้วยจุลภาค เช่น 3,7 (เว้นว่างได้ถ้าใช้ fix_scenes)'
         type: string
-        required: true
+        required: false
         default: ''
       new_texts:
         description: '5. ข้อความใหม่ คั่นด้วย || ให้ตรงจำนวนเลขบรรทัด'
         type: string
-        required: true
+        required: false
+        default: ''
+      fix_scenes:
+        description: '6. เลขซีนที่ต้องการเจนภาพใหม่จาก Contact Sheet เช่น 2,5 (ประกอบใหม่ ~1 นาที)'
+        type: string
+        required: false
+        default: ''
+      scene_prompts:
+        description: '7. พรอมพ์ภาพใหม่คั่นด้วย || สำหรับ fix_scenes (เว้นว่าง = ใช้พรอมพ์เดิมของซีน)'
+        type: string
+        required: false
         default: ''
       use_paid_image:
-        description: 'ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี)'
+        description: '8. ใช้คีย์จ่ายเงินเจนภาพ/ปก (ปิดไว้ = ใช้ตัวฟรี 100%)'
         required: false
         type: boolean
         default: false
@@ -57,13 +67,14 @@ jobs:
     env:
       USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
     steps:
-      - name: Validate Line Patch Inputs (Fail-Fast)
+      - name: Validate Line/Scene Patch Inputs (Fail-Fast)
         env:
           IN_MODE: ${{ inputs.mode }}
           IN_EP: ${{ inputs.episode_id }}
           IN_RUN_ID: ${{ inputs.artifact_run_id }}
           IN_LINES: ${{ inputs.line_numbers }}
           IN_TEXTS: ${{ inputs.new_texts }}
+          IN_FIX_SCENES: ${{ inputs.fix_scenes }}
         run: |
           if [ -z "${IN_EP}" ]; then
             echo "::error::กรุณาระบุ episode_id"
@@ -73,13 +84,17 @@ jobs:
             echo "::error::artifact_run_id ต้องเป็นตัวเลข GitHub Run ID เท่านั้น"
             exit 1
           fi
-          if [ -z "${IN_LINES}" ] || [ -z "${IN_TEXTS}" ]; then
-            echo "::error::กรุณาระบุ line_numbers และ new_texts ให้ครบ"
+          if [ -z "${IN_LINES}" ] && [ -z "${IN_FIX_SCENES}" ]; then
+            echo "::error::กรุณาระบุ line_numbers+new_texts หรือ fix_scenes อย่างน้อย 1 รายการ"
+            exit 1
+          fi
+          if [ -n "${IN_LINES}" ] && [ -z "${IN_TEXTS}" ]; then
+            echo "::error::ระบุ line_numbers แล้วต้องระบุ new_texts ด้วย"
             exit 1
           fi
           SAFE_EP=$(echo "${IN_EP}" | tr -cs 'A-Za-z0-9._-' '_' | sed 's/^_*//;s/_*$//')
           echo "SAFE_EP=${SAFE_EP:-episode}" >> "$GITHUB_ENV"
-          echo "🔧 [Line Patch] mode=${IN_MODE} | ep=${IN_EP} | run_id=${IN_RUN_ID} | lines=${IN_LINES}"
+          echo "🔧 [Surgical Patch] mode=${IN_MODE} | ep=${IN_EP} | run_id=${IN_RUN_ID} | lines=${IN_LINES:-none} | fix_scenes=${IN_FIX_SCENES:-none}"
 
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -109,14 +124,18 @@ jobs:
           fc-cache -f >/dev/null 2>&1 || true
           pip install -q pyyaml requests pillow numpy edge-tts gTTS pythainlp
 
-      - name: Patch Lines, Re-mux (-14 LUFS), Run QC & Deliver
+      - name: Patch Lines/Scenes, Build Contact Sheet, Re-mux (-14 LUFS), Run QC & Deliver
         env:
           USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNTS_JSON: ${{ secrets.CLOUDFLARE_ACCOUNTS_JSON }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
           PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
           DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+          TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
           TG_YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
           TG_YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}
           TG_TRIPITAKA_BOT_TOKEN: ${{ secrets.TG_TRIPITAKA_BOT_TOKEN }}
@@ -130,9 +149,11 @@ jobs:
             --cache-dir _patch_cache \
             --line-numbers "${{ inputs.line_numbers }}" \
             --new-texts "${{ inputs.new_texts }}" \
+            --fix-scenes "${{ inputs.fix_scenes }}" \
+            --scene-prompts "${{ inputs.scene_prompts }}" \
             --output-dir _patch_out
 
-      - name: Upload Patched MP4 Artifact (7d)
+      - name: Upload Patched MP4, Contact Sheet & Checkpoint Pack Artifact (7d)
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -140,11 +161,13 @@ jobs:
           path: |
             _patch_out/*.mp4
             _patch_out/*.srt
+            _patch_out/*_contact_sheet.png
+            _patch_out/checkpoint_pack/
             _patch_out/*_patch_report.json
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Upload Refreshed Segment Cache Artifact (14d)
+      - name: Upload Refreshed Segment Cache & Checkpoint Pack Artifact (14d)
         if: success()
         uses: actions/upload-artifact@v4
         with:

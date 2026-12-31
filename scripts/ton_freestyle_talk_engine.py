@@ -563,6 +563,7 @@ def build_freestyle_walk_html(
       -webkit-font-smoothing: antialiased;
     }
     #stage { position: relative; width: 720px; height: 1280px; transform: scale(1.5); transform-origin: top left; overflow: hidden; background: __ROOT_BG__; }
+    #camera-rig { position: absolute; inset: 0; transform-origin: center center; will-change: transform; }
     #shots-layer { position: absolute; inset: 0; z-index: 1; display: __BG_DISP__; }
     .clip { position: absolute; inset: 0; overflow: hidden; }
     .scene-inner { position: absolute; inset: 0; opacity: 0; visibility: hidden; }
@@ -614,7 +615,18 @@ def build_freestyle_walk_html(
       display: flex; align-items: flex-end; justify-content: space-between;
       padding: 0 18px;
     }
-    .walk-actor { position: relative; width: 325px; height: 410px; transform-origin: center bottom; }
+    .walk-actor {
+      position: relative; width: 325px; height: 410px; transform-origin: center bottom;
+      transition: filter 0.22s ease;
+    }
+    .walk-actor.is-speaking {
+      z-index: 26;
+      filter: brightness(1.07) saturate(1.06) drop-shadow(0 0 16px rgba(250, 204, 21, 0.30));
+    }
+    .walk-actor.is-listening {
+      z-index: 16;
+      filter: brightness(0.68) saturate(0.82);
+    }
     .walk-actor.face-right .sprite-frame { transform: scaleX(-1); }
     .sprite-stack { position: relative; width: 100%; height: 100%; transform-origin: center bottom; }
     .sprite-frame {
@@ -657,17 +669,20 @@ def build_freestyle_walk_html(
 </head>
 <body>
   <div id="stage" data-composition-id="ep_stage" data-start="0" data-duration="__DUR__" data-width="1080" data-height="1920">
-    <div id="shots-layer"></div>
-    <div id="scrim"></div>
+    <div id="camera-rig">
+      <div id="shots-layer"></div>
+      <div id="scrim"></div>
+      <div id="walk-stage"></div>
+    </div>
     <div id="top-progress-track"><div id="top-progress-bar"></div></div>
     <div id="topic-pill">__BADGE__</div>
     <div id="cards-layer"></div>
-    <div id="walk-stage"></div>
     <div id="sub-layer"></div>
   </div>
   <script>
     const DATA = __PAYLOAD__;
     const CHAR_PNG_MAP = __CHARS__;
+    const cameraRig = document.getElementById("camera-rig");
     const shotsLayer = document.getElementById("shots-layer");
     const cardsLayer = document.getElementById("cards-layer");
     const subLayer = document.getElementById("sub-layer");
@@ -693,8 +708,32 @@ def build_freestyle_walk_html(
     walkStage.appendChild(leftActor);
     walkStage.appendChild(rightActor);
 
+    function applyOrganicCameraDrift(t) {
+      if (!cameraRig || DATA.is_green) return;
+      const total = Math.max(1, Number(DATA.total_dur || 1));
+      const p = Math.min(1, Math.max(0, t / total));
+      // Ported from Mode 12: multi-harmonic living drift + subtle speaker bias, zero HUD shake
+      let spkBiasX = 0;
+      for (const sc of (DATA.scenes || [])) {
+        const s0 = Number(sc.start || 0);
+        const s1 = s0 + Number(sc.dur || 0);
+        if (t >= s0 && t <= s1) {
+          spkBiasX = (sc.speaker === "friend") ? 5.5 : -5.5;
+          break;
+        }
+      }
+      const driftX = spkBiasX + Math.sin(t * 0.58) * 4.2 + Math.cos(t * 0.27) * 2.1;
+      const driftY = Math.cos(t * 0.46) * 3.0 + Math.sin(t * 0.21) * 1.6;
+      const breathScale = 1.012 + 0.014 * Math.sin(t * 0.34) + 0.012 * p;
+      cameraRig.style.transform =
+        "translate3d(" + driftX.toFixed(2) + "px," + driftY.toFixed(2) + "px,0) scale(" + breathScale.toFixed(4) + ")";
+    }
+
     window.__timelines = window.__timelines || {};
-    const tl = gsap.timeline({ paused: true });
+    const tl = gsap.timeline({
+      paused: true,
+      onUpdate: function () { applyOrganicCameraDrift(tl.time()); }
+    });
 
     if (!DATA.is_green) {
       tl.fromTo("#top-progress-bar", { scaleX: 0 }, { scaleX: 1, duration: DATA.total_dur, ease: "none" }, 0);
@@ -727,8 +766,15 @@ def build_freestyle_walk_html(
       const isLeftSpk = (sc.speaker === "friend");
       const isRightSpk = (sc.speaker === "ton");
 
-      tl.to(leftActor, { scale: isLeftSpk ? 1.07 : 0.90, opacity: isRightSpk ? 0.72 : 1.0, y: isLeftSpk ? -8 : 10, duration: 0.25, ease: "power2.out" }, scStart);
-      tl.to(rightActor, { scale: isRightSpk ? 1.07 : 0.90, opacity: isLeftSpk ? 0.72 : 1.0, y: isRightSpk ? -8 : 10, duration: 0.25, ease: "power2.out" }, scStart);
+      // Active Speaker Focus (ported from Mode 12): bright active pop + subtle listener dim
+      tl.call(() => {
+        leftActor.classList.toggle("is-speaking", isLeftSpk);
+        leftActor.classList.toggle("is-listening", isRightSpk);
+        rightActor.classList.toggle("is-speaking", isRightSpk);
+        rightActor.classList.toggle("is-listening", isLeftSpk);
+      }, null, scStart);
+      tl.to(leftActor, { scale: isLeftSpk ? 1.08 : 0.91, opacity: isRightSpk ? 0.86 : 1.0, y: isLeftSpk ? -10 : 12, duration: 0.24, ease: "back.out(1.4)" }, scStart);
+      tl.to(rightActor, { scale: isRightSpk ? 1.08 : 0.91, opacity: isLeftSpk ? 0.86 : 1.0, y: isRightSpk ? -10 : 12, duration: 0.24, ease: "back.out(1.4)" }, scStart);
 
       const talkAct = isLeftSpk ? leftActor : rightActor;
       const bobEl = talkAct.querySelector(".actor-bob");

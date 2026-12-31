@@ -17,20 +17,38 @@ def get_video_meta(video_path: str):
         cmd = [
             "ffprobe", "-v", "error",
             "-select_streams", "v:0",
-            "-show_entries", "stream=width,height,duration:format=duration",
+            "-show_entries", "stream=width,height,duration:stream_tags=rotate:stream_side_data=rotation:format=duration",
             "-of", "json",
             video_path,
         ]
         out = subprocess.check_output(cmd, text=True)
         info = json.loads(out)
         stream = (info.get("streams") or [{}])[0]
-        w = int(stream.get("width") or 1080)
-        h = int(stream.get("height") or 1920)
+        w = int(stream.get("width") or 0)
+        h = int(stream.get("height") or 0)
+        if w > 0 and h > 0:
+            rot = 0
+            tags = stream.get("tags") or {}
+            if isinstance(tags, dict) and tags.get("rotate") is not None:
+                try:
+                    rot = int(round(float(tags["rotate"])))
+                except (ValueError, TypeError):
+                    rot = 0
+            else:
+                for sd in stream.get("side_data_list") or []:
+                    if isinstance(sd, dict) and sd.get("rotation") is not None:
+                        try:
+                            rot = int(round(float(sd["rotation"])))
+                            break
+                        except (ValueError, TypeError):
+                            pass
+            if abs(rot) % 180 == 90:
+                w, h = h, w
         raw_dur = (info.get("format") or {}).get("duration") or stream.get("duration") or 0
         dur = max(1, int(round(float(raw_dur)))) if float(raw_dur or 0) > 0 else 1
         return w, h, dur
     except Exception:
-        return 1080, 1920, 1
+        return 0, 0, 1
 
 def send_video(video_path: str, caption: str):
     tok = os.getenv("TELEGRAM_BOT_TOKEN", TOKEN).strip()
@@ -41,12 +59,16 @@ def send_video(video_path: str, caption: str):
     import shared_media_core as smc
 
     w, h, dur = get_video_meta(video_path)
+    meta = {"total_duration": dur}
+    if w > 0 and h > 0:
+        meta["width"] = w
+        meta["height"] = h
     ok = smc.send_telegram_video(
         Path(video_path),
         caption,
         tok,
         cid,
-        meta={"width": w, "height": h, "total_duration": dur},
+        meta=meta,
         channel_label="TelegramBot",
     )
     if not ok:

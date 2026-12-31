@@ -54,6 +54,8 @@ jobs:
       ASPECT_RATIO: '9:16'
       FPS: "24"
       USE_GITHUB_CHARACTERS: 'true'
+      COMIC_ACTION_FX: 'false'
+      ENABLE_V92_MOTION_FX: 'false'
       CASTING_MODE_RAW: ${{ inputs.casting_mode || 'USE_EXISTING_ONLY' }}
       ENABLE_PRODUCTION_SUITE: 'true'
       USE_PAID_IMAGE: ${{ inputs.use_paid_image || 'false' }}

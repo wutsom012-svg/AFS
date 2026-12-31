@@ -60,29 +60,141 @@ TURN_GAP_NARRATION_BRIDGE_SEC = 0.20
 GEMINI_VOICE_CAST: Dict[str, Dict[str, str]] = {
     "narrator": {
         "voice": "Puck",
-        "persona": "engaging young Thai male YouTube webtoon storyteller like @lhoplay",
+        "gender": "male",
+        "persona": "engaging young Thai MALE YouTube webtoon storyteller like @lhoplay",
+        "voice_anchor": (
+            "STRICTLY natural young Thai MALE voice (steady warm mid-low male baritone-tenor chest register, "
+            "masculine Thai intonation, NEVER female, NEVER feminine timbre, NEVER high-pitched falsetto; "
+            "lock one consistent male voice from the very first syllable to the end)"
+        ),
     },
     "pete": {
         "voice": "Puck",
-        "persona": "sharp relatable young Thai high-school male protagonist speaking live dialogue",
+        "gender": "male",
+        "persona": "sharp relatable young Thai high-school MALE protagonist speaking live dialogue",
+        "voice_anchor": (
+            "STRICTLY natural young Thai teenage MALE voice (grounded mid-register male chest voice, "
+            "masculine Thai speech, NEVER female, NEVER feminine timbre, NEVER high-pitched falsetto; "
+            "keep rock-steady male timbre even on high-energy or shocked opening lines)"
+        ),
     },
     "may": {
         "voice": "Aoede",
-        "persona": "bright sharp young Thai female top-student classmate speaking live dialogue",
+        "gender": "female",
+        "persona": "bright sharp young Thai FEMALE top-student classmate speaking live dialogue",
+        "voice_anchor": (
+            "STRICTLY clear natural young Thai FEMALE high-school voice (steady feminine timbre, NEVER male)"
+        ),
     },
     "ton": {
         "voice": "Fenrir",
-        "persona": "lively playful Thai teenage male best friend with snappy humorous delivery",
+        "gender": "male",
+        "persona": "lively playful Thai teenage MALE best friend with snappy humorous delivery",
+        "voice_anchor": (
+            "STRICTLY energetic young Thai MALE voice (lively masculine teenage chest voice, "
+            "NEVER female, NEVER feminine pitch drift)"
+        ),
     },
     "kru_somchai": {
         "voice": "Charon",
-        "persona": "steady authoritative warm Thai male teacher with clear grounded delivery",
+        "gender": "male",
+        "persona": "steady authoritative warm Thai MALE teacher with clear grounded delivery",
+        "voice_anchor": (
+            "STRICTLY mature deep Thai MALE teacher voice (grounded authoritative male baritone, NEVER female)"
+        ),
     },
     "mom": {
         "voice": "Leda",
-        "persona": "warm gentle caring Thai mother speaking naturally with heartfelt warmth",
+        "gender": "female",
+        "persona": "warm gentle caring Thai FEMALE mother speaking naturally with heartfelt warmth",
+        "voice_anchor": (
+            "STRICTLY warm gentle mature Thai FEMALE mother voice (steady caring feminine timbre, NEVER male)"
+        ),
     },
 }
+
+_MODE12_PRON_CACHE: Optional[Dict[str, str]] = None
+_MODE12_CASE_INSENSITIVE_MAP: Tuple[Tuple[str, str], ...] = (
+    ("TGAT/TPAT", "ที-แกท ที-แพท"),
+    ("A-Level", "เอ-เลเวล"),
+    ("O-NET", "โอ-เน็ต"),
+    ("TGAT", "ที-แกท"),
+    ("TPAT", "ที-แพท"),
+    ("TCAS", "ที-แคส"),
+)
+_MODE12_THAI_PHONETIC_FALLBACK: Dict[str, str] = {
+    "แดงเถือก": "แดง-เถือก",
+    "ทีแคส": "ที-แคส",
+    "ทีแกท": "ที-แกท",
+    "ทีแพท": "ที-แพท",
+    "เอเลเวล": "เอ-เลเวล",
+    "ม.6": "มอ-หก",
+    "ม.5": "มอ-ห้า",
+    "ม.4": "มอ-สี่",
+}
+
+
+def _load_mode12_pronunciation_dict() -> Dict[str, str]:
+    global _MODE12_PRON_CACHE
+    if _MODE12_PRON_CACHE is not None:
+        return _MODE12_PRON_CACHE
+    merged: Dict[str, str] = dict(_MODE12_THAI_PHONETIC_FALLBACK)
+    dict_path = REPO_ROOT / "config" / "thai_pronunciation.json"
+    if dict_path.is_file():
+        try:
+            import json as _json
+
+            raw = _json.loads(dict_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if isinstance(k, str) and isinstance(v, str) and k.strip() and not k.startswith("_"):
+                        merged[k.strip()] = v.strip()
+        except Exception:
+            pass
+    _MODE12_PRON_CACHE = merged
+    return merged
+
+
+def normalize_mode12_tts_text(text: str) -> str:
+    """
+    Normalize Thai drama script text for clean TTS pronunciation via `config/thai_pronunciation.json`
+    and Mode 12 exam/slang phonetic rules (never mutating on-screen subtitles).
+    """
+    s = sanitize_thai_narration(text)
+    if not s:
+        return ""
+
+    # 1) Case-insensitive English exam acronyms (TGAT, TPAT, TCAS, A-Level, O-NET)
+    for en_term, th_phonetic in _MODE12_CASE_INSENSITIVE_MAP:
+        s = re.sub(
+            rf"(?<![A-Za-z]){re.escape(en_term)}(?![A-Za-z])",
+            lambda _m, _rep=th_phonetic: f" {_rep} ",
+            s,
+            flags=re.IGNORECASE,
+        )
+
+    # 2) Route through shared thai_tts_normalizer if available, plus config/thai_pronunciation.json
+    try:
+        import sys as _sys
+
+        _sc_dir = str(REPO_ROOT / "scripts")
+        if _sc_dir not in _sys.path:
+            _sys.path.insert(0, _sc_dir)
+        import thai_tts_normalizer as _ttn
+
+        s = _ttn.normalize_for_tts(s, mode="DHARMA")
+    except Exception:
+        pass
+
+    pron_map = _load_mode12_pronunciation_dict()
+    keys = sorted((k for k in pron_map if k), key=len, reverse=True)
+    if keys:
+        pat = re.compile("|".join(re.escape(k) for k in keys))
+        s = pat.sub(lambda m: pron_map[m.group(0)], s)
+
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    return s
+
 
 # Last-resort Edge-TTS fallback voices (used ONLY if all GEMINI_API_KEYS fail)
 VOICE_CAST: Dict[str, Dict[str, str]] = {
@@ -173,12 +285,14 @@ def build_gemini_tts_prompt(
     line_type: str = "narration",
 ) -> str:
     """
-    Build brisk, expressive Thai drama storytelling / dialogue direction for `gemini-2.5-flash-preview-tts`
-    (inspired by @lhoplay: crisp conversational momentum, clear emotion, ZERO slow dragging pauses or drawn-out vowels).
+    Build brisk, expressive, gender-locked Thai drama storytelling / dialogue direction for
+    `gemini-2.5-flash-preview-tts` (preventing male->female timbre drift on opening high-energy lines).
     """
     eff_speaker, _ = resolve_line_speaker_and_voice(speaker, line_type=line_type)
     cfg = GEMINI_VOICE_CAST.get(eff_speaker, GEMINI_VOICE_CAST["narrator"])
     persona = cfg["persona"]
+    voice_anchor = cfg.get("voice_anchor", "")
+    gender = cfg.get("gender", "male")
 
     emo_low = str(emotion or "neutral").strip().lower()
     mood_low = str(mood or "warm_nostalgic").strip().lower()
@@ -202,6 +316,17 @@ def build_gemini_tts_prompt(
     else:
         tone = "engaging, natural conversational Thai drama delivery with vivid emotion"
 
+    pitch_lock = ""
+    if gender == "male":
+        pitch_lock = (
+            " Keep vocal pitch grounded in the natural MALE chest register even when shocked, excited, or urgent — "
+            "express intensity via crisp pacing and firm breath, NEVER raising pitch into a female voice."
+        )
+    else:
+        pitch_lock = (
+            " Maintain a steady natural Thai FEMALE vocal register throughout without shifting voice mid-sentence."
+        )
+
     if is_dialogue:
         pace_rule = (
             "Speak briskly like real-life spoken Thai drama dialogue at a lively conversational speed: "
@@ -213,7 +338,12 @@ def build_gemini_tts_prompt(
             "smooth conversational momentum, clear emotion, NO overly slow dragging pauses between phrases and NO drawn-out vowels"
         )
 
-    return f"Speak in Thai as a {persona}, using {tone}. {pace_rule}:\n{clean_text}"
+    spoken_text = normalize_mode12_tts_text(clean_text) or clean_text
+    return (
+        f"Voice lock: {voice_anchor}. "
+        f"Speak in Thai as a {persona}, using {tone}.{pitch_lock} {pace_rule}:\n"
+        f"{spoken_text}"
+    )
 
 
 def _decode_gemini_audio_bytes(raw_bytes: bytes, mime_type: str, target_sr: int = SAMPLE_RATE) -> np.ndarray:
@@ -304,14 +434,17 @@ def _synthesize_gemini_tts_shot(
         return None
 
     eff_speaker, voice_name = resolve_line_speaker_and_voice(speaker, line_type=line_type)
+    tts_text = normalize_mode12_tts_text(clean_text) or clean_text
+    gender_upper = GEMINI_VOICE_CAST.get(eff_speaker, GEMINI_VOICE_CAST["narrator"]).get("gender", "male").upper()
     styled_prompt = build_gemini_tts_prompt(
-        clean_text,
+        tts_text,
         speaker=eff_speaker,
         mood=mood,
         emotion=emotion,
         template=template,
         line_type=line_type,
     )
+    fallback_locked_prompt = f"Speak in Thai in a steady natural {gender_upper} voice:\n{tts_text}"
 
     now_t = time.time()
     n_pool = len(pool)
@@ -322,16 +455,16 @@ def _synthesize_gemini_tts_shot(
     cooling = [k for k in rotated if _KEY_COOLDOWN_UNTIL.get(k, 0.0) > now_t]
     ordered = ready + cooling
 
-    max_expected_dur = max(4.8, len(clean_text) / 5.2 + 3.2)
+    max_expected_dur = max(4.8, len(tts_text) / 5.2 + 3.2)
 
-    for attempt_text in (styled_prompt, clean_text):
+    for attempt_text in (styled_prompt, fallback_locked_prompt):
         for k_idx, key in enumerate(ordered, start=1):
             k_tag = f"...{key[-4:]}" if len(key) >= 4 else f"#{k_idx}"
             url = f"{GEMINI_TTS_ENDPOINT}/{GEMINI_TTS_MODEL}:generateContent?key={key}"
             payload = {
                 "contents": [{"parts": [{"text": attempt_text}]}],
                 "generationConfig": {
-                    "temperature": 0.65,
+                    "temperature": 0.25,
                     "responseModalities": ["AUDIO"],
                     "speechConfig": {
                         "voiceConfig": {
@@ -601,8 +734,9 @@ def synthesize_shot_voice(
     # 2) Last-resort fallback: Edge-TTS
     tmp_mp3 = out_wav.with_suffix(".edge.mp3")
     engine = "edge_tts_fallback"
+    edge_tts_text = normalize_mode12_tts_text(clean) or clean
     try:
-        asyncio.run(_edge_tts_save(clean, tmp_mp3, eff_speaker))
+        asyncio.run(_edge_tts_save(edge_tts_text, tmp_mp3, eff_speaker))
         if tmp_mp3.exists() and tmp_mp3.stat().st_size > 1200:
             raw = _read_audio_mono_float(tmp_mp3, sr=SAMPLE_RATE)
             trimmed = _trim_silence_safe(raw, sr=SAMPLE_RATE)

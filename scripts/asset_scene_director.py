@@ -78,6 +78,227 @@ def _call_gemini_storyboard(prompt_text: str) -> Dict[str, Any]:
     raise RuntimeError(f"คิดบทไม่สำเร็จทุกคีย์: {meta.get('error')}")
 
 
+SHADIAN_VOICE_CAST: Dict[str, Dict[str, str]] = {
+    "narrator": {
+        "voice": "Puck",
+        "gender": "male",
+        "edge_voice": "th-TH-NiwatNeural",
+        "edge_rate": "+12%",
+        "edge_pitch": "+0Hz",
+        "label": "ผู้เล่าเรื่อง",
+        "anchor": "STRICTLY young Thai MALE storyteller voice (steady warm mid-register male chest voice, NEVER female)",
+    },
+    "ton": {
+        "voice": "Fenrir",
+        "gender": "male",
+        "edge_voice": "th-TH-NiwatNeural",
+        "edge_rate": "+14%",
+        "edge_pitch": "+4Hz",
+        "label": "ต้น",
+        "anchor": "STRICTLY lively playful Thai MALE voice (snappy humorous masculine tone, NEVER female)",
+    },
+    "friend": {
+        "voice": "Aoede",
+        "gender": "female",
+        "edge_voice": "th-TH-PremwadeeNeural",
+        "edge_rate": "+12%",
+        "edge_pitch": "+3Hz",
+        "label": "เมย์",
+        "anchor": "STRICTLY bright expressive young Thai FEMALE voice (clear feminine timbre, NEVER male)",
+    },
+    "dharma": {
+        "voice": "Charon",
+        "gender": "male",
+        "edge_voice": "th-TH-NiwatNeural",
+        "edge_rate": "+4%",
+        "edge_pitch": "-6Hz",
+        "label": "พี่ธรรม",
+        "anchor": "STRICTLY calm authoritative mature Thai MALE voice (deep grounded baritone, NEVER female)",
+    },
+    "nen": {
+        "voice": "Leda",
+        "gender": "female",
+        "edge_voice": "th-TH-PremwadeeNeural",
+        "edge_rate": "+14%",
+        "edge_pitch": "+6Hz",
+        "label": "เณรน้อย",
+        "anchor": "STRICTLY bright cheerful young Thai novice voice (crisp curious playful timbre)",
+    },
+}
+
+_FEMALE_ACTOR_HINTS = ("friend", "may", "mom", "girl", "woman", "heroine", "female", "sister", "wife", "lady", "nen")
+_DEEP_MALE_ACTOR_HINTS = ("dharma", "boss", "kru", "teacher", "father", "dad", "monk", "elder", "chief", "master")
+_DEFAULT_CAST_PRIORITY = ("ton", "friend", "dharma", "nen")
+
+
+def resolve_shadian_speaker_voice(speaker: str, *, scene_actors: Optional[List[Dict[str, Any]]] = None) -> Tuple[str, Dict[str, str]]:
+    """Resolve a Mode 07 scene speaker into a canonical voice profile (eliminating single-voice bleed)."""
+    raw = re.sub(r"[^a-z0-9_]+", "_", str(speaker or "").strip().lower()).strip("_")
+    if raw in SHADIAN_VOICE_CAST:
+        return raw, dict(SHADIAN_VOICE_CAST[raw])
+
+    # Map Thai speaker aliases if emitted by LLM
+    raw_str = str(speaker or "").strip()
+    if any(k in raw_str for k in ("ผู้เล่า", "narrator", "บรรยาย")):
+        return "narrator", dict(SHADIAN_VOICE_CAST["narrator"])
+    if any(k in raw_str for k in ("เมย์", "เพื่อน", "หญิง", "สาว")):
+        return "friend", dict(SHADIAN_VOICE_CAST["friend"])
+    if any(k in raw_str for k in ("พี่ธรรม", "ลุง", "ครู", "หัวหน้า")):
+        return "dharma", dict(SHADIAN_VOICE_CAST["dharma"])
+    if any(k in raw_str for k in ("เณร", "น้อง")):
+        return "nen", dict(SHADIAN_VOICE_CAST["nen"])
+    if any(k in raw_str for k in ("ต้น", "พระเอก")):
+        return "ton", dict(SHADIAN_VOICE_CAST["ton"])
+
+    # If speaker wasn't set, infer from the first actor on stage when present
+    if not raw and scene_actors:
+        for ac in scene_actors:
+            if isinstance(ac, dict) and ac.get("name"):
+                cand = re.sub(r"[^a-z0-9_]+", "_", str(ac["name"]).strip().lower()).strip("_")
+                if cand:
+                    raw = cand
+                    break
+
+    if not raw:
+        return "narrator", dict(SHADIAN_VOICE_CAST["narrator"])
+    if raw in SHADIAN_VOICE_CAST:
+        return raw, dict(SHADIAN_VOICE_CAST[raw])
+    if any(h in raw for h in _FEMALE_ACTOR_HINTS):
+        prof = dict(SHADIAN_VOICE_CAST["friend"])
+        prof["label"] = raw.replace("_", " ").title()
+        return raw, prof
+    if any(h in raw for h in _DEEP_MALE_ACTOR_HINTS):
+        prof = dict(SHADIAN_VOICE_CAST["dharma"])
+        prof["label"] = raw.replace("_", " ").title()
+        return raw, prof
+    prof = dict(SHADIAN_VOICE_CAST["ton"])
+    prof["label"] = raw.replace("_", " ").title()
+    return raw, prof
+
+
+def normalize_shadian_cast_and_scenes(
+    script: Dict[str, Any],
+    catalog: Dict[str, Any],
+    *,
+    casting_mode: str = "USE_EXISTING_ONLY",
+) -> Dict[str, Any]:
+    """
+    Enforce consistent character casting, multi-speaker separation, and clean scene composition:
+    - In USE_EXISTING_ONLY mode, locks all actors deterministically to real catalog characters
+      (preferring `ton`, `friend`, `dharma`, `nen`) so characters never vanish or morph mid-story.
+    - Caps on-screen actors to <= 2 per scene for uncluttered visual readability.
+    - Ensures each scene has an explicit `speaker` matching an active character or `narrator`,
+      and prevents multi-character stories from collapsing into one monolithic voice.
+    """
+    out = dict(script)
+    raw_scenes = [dict(sc) for sc in (script.get("scenes") or []) if isinstance(sc, dict)]
+    chars_in_cat = catalog.get("characters") or {}
+    available_actors = [a for a in _DEFAULT_CAST_PRIORITY if a in chars_in_cat and chars_in_cat[a]]
+    for a in sorted(chars_in_cat.keys()):
+        if a not in available_actors and chars_in_cat[a]:
+            available_actors.append(a)
+
+    # Deterministic alias map so a hallucinated actor name ALWAYS maps to the same real sprite
+    alias_map: Dict[str, str] = {}
+
+    def _map_actor_name(raw_name: str) -> str:
+        norm = re.sub(r"[^a-z0-9_]+", "_", str(raw_name or "").strip().lower()).strip("_")
+        if casting_mode != "USE_EXISTING_ONLY" or not available_actors:
+            return norm or (available_actors[0] if available_actors else "ton")
+        if norm in available_actors:
+            return norm
+        if norm in alias_map:
+            return alias_map[norm]
+        # Prefer gender-appropriate match from available_actors
+        if any(h in norm for h in _FEMALE_ACTOR_HINTS) and "friend" in available_actors:
+            chosen = "friend"
+        elif any(h in norm for h in _DEEP_MALE_ACTOR_HINTS) and "dharma" in available_actors:
+            chosen = "dharma"
+        else:
+            # Pick least-used available actor to preserve distinct 2-3 character cast
+            used_vals = list(alias_map.values())
+            chosen = min(available_actors, key=lambda c: used_vals.count(c))
+        alias_map[norm] = chosen
+        return chosen
+
+    normalized_scenes: List[Dict[str, Any]] = []
+    seen_speakers: set = set()
+    for idx, sc in enumerate(raw_scenes, start=1):
+        sc_copy = dict(sc)
+        sc_copy["id"] = int(sc_copy.get("id") or idx)
+        # Strip cluttered FX stickers / chaotic shake flags
+        sc_copy["fx_stickers"] = []
+        sc_copy["beat_fx"] = "clean"
+
+        cleaned_actors: List[Dict[str, Any]] = []
+        seen_in_scene: set = set()
+        for ac in sc_copy.get("actors") or []:
+            if not isinstance(ac, dict):
+                continue
+            mapped = _map_actor_name(str(ac.get("name") or ""))
+            if not mapped or mapped in seen_in_scene:
+                continue
+            seen_in_scene.add(mapped)
+            ac_copy = dict(ac)
+            ac_copy["name"] = mapped
+            ac_copy["pose"] = re.sub(r"[^a-z0-9_]+", "_", str(ac_copy.get("pose") or "idle").strip().lower()).strip("_") or "idle"
+            cleaned_actors.append(ac_copy)
+            if len(cleaned_actors) >= 2:
+                break
+
+        raw_spk = str(sc_copy.get("speaker") or "").strip()
+        if raw_spk:
+            spk_key, _ = resolve_shadian_speaker_voice(raw_spk, scene_actors=cleaned_actors)
+            if spk_key != "narrator" and casting_mode == "USE_EXISTING_ONLY" and available_actors and spk_key not in available_actors:
+                spk_key = _map_actor_name(spk_key)
+        else:
+            # Alternate cleanly between narrator hook/outro and on-stage characters if LLM omitted speaker
+            if idx == 1:
+                spk_key = "narrator"
+            elif cleaned_actors:
+                spk_key = cleaned_actors[(idx - 2) % len(cleaned_actors)]["name"]
+            elif available_actors:
+                spk_key = available_actors[(idx - 1) % min(2, len(available_actors))]
+            else:
+                spk_key = "narrator"
+
+        # If a character speaks but wasn't listed on stage, place them cleanly on stage
+        if spk_key != "narrator" and spk_key not in seen_in_scene and (casting_mode != "USE_EXISTING_ONLY" or spk_key in available_actors):
+            slot = "left_mid" if not cleaned_actors else "right_mid"
+            if len(cleaned_actors) >= 2:
+                cleaned_actors[-1]["name"] = spk_key
+            else:
+                cleaned_actors.append({"name": spk_key, "pose": "talk", "slot": slot, "motion": "pop"})
+
+        # Assign uncluttered left/right slots when 2 actors share a scene
+        if len(cleaned_actors) == 2:
+            cleaned_actors[0]["slot"] = "left_mid"
+            cleaned_actors[1]["slot"] = "right_mid"
+        elif len(cleaned_actors) == 1 and cleaned_actors[0].get("slot") not in ("center_mid", "closeup_center", "left_mid", "right_mid"):
+            cleaned_actors[0]["slot"] = "center_mid"
+
+        sc_copy["actors"] = cleaned_actors
+        sc_copy["speaker"] = spk_key
+        seen_speakers.add(spk_key)
+        normalized_scenes.append(sc_copy)
+
+    # Guard against single-voice monotony if LLM marked every single scene as narrator despite on-stage cast
+    if len(normalized_scenes) >= 4 and len(seen_speakers) == 1 and "narrator" in seen_speakers:
+        cast_pool = [a for a in ("ton", "friend") if a in available_actors] or available_actors[:2]
+        if cast_pool:
+            for sc_i, sc_obj in enumerate(normalized_scenes):
+                if 0 < sc_i < len(normalized_scenes) - 1:
+                    chosen_spk = cast_pool[(sc_i - 1) % len(cast_pool)]
+                    sc_obj["speaker"] = chosen_spk
+                    if not any(a["name"] == chosen_spk for a in sc_obj["actors"]):
+                        sc_obj["actors"] = [{"name": chosen_spk, "pose": "talk", "slot": "center_mid", "motion": "pop"}]
+
+    out["scenes"] = normalized_scenes
+    # Remove danmaku clutter so frames stay crisp and readable
+    out["danmaku"] = []
+    return out
+
+
 def build_director_prompt(catalog: Dict[str, Any], casting_mode: str, custom_prompt: str) -> str:
     from drive_asset_bank import format_catalog_for_prompt
 
@@ -86,51 +307,52 @@ def build_director_prompt(catalog: Dict[str, Any], casting_mode: str, custom_pro
 
     if casting_mode == "USE_EXISTING_ONLY":
         cast_rule = (
-            "โหมด CASTING = USE_EXISTING_ONLY: บังคับเลือกใช้เฉพาะตัวละคร (actor) และท่า (pose) "
-            "ที่มีอยู่ในรายการ [1. CHARACTERS & POSES] ด้านล่างเท่านั้น ห้ามสร้างตัวละครใหม่ที่ไม่มีในลิสต์"
+            "โหมด CASTING = USE_EXISTING_ONLY: บังคับล็อกนักแสดงหลัก 2-3 ตัวเดิมตลอดทั้งเรื่องจากรายการ "
+            "[1. CHARACTERS & POSES] ด้านล่างเท่านั้น (แนะนำใช้คู่ ton กับ friend และเสริม dharma หรือ nen ได้) "
+            "ห้ามเปลี่ยนชื่อตัวละครกลางเรื่องและห้ามแต่งตัวละครนอกลิสต์"
         )
     else:
         cast_rule = (
-            "โหมด CASTING = SCRIPT_FIRST_CASTING (Default): ให้คิดบทและคัดเลือกตัวละครให้สนุกที่สุดก่อน! "
-            "ถ้ามีตัวละคร/ท่าใน [1. CHARACTERS & POSES] ที่ตรงบทให้หยิบใช้ได้เลย "
-            "แต่ถ้าบทต้องการตัวละครใหม่หรือท่าสำคัญที่ยังไม่มี (เช่น redhair_heroine ท่า back_grab หรือ closeup_dark_eyes) "
-            "ให้ใส่ชื่อตัวละครภาษาอังกฤษตัวเล็ก + pose ที่ต้องการ และแนบคำอธิบายตัวละครไว้ในฟิลด์ character_specs "
-            "เพื่อให้ระบบส่งเข้าคิวปั้นตัวละครใน Tampermonkey อัตโนมัติก่อนเรนเดอร์"
+            "โหมด CASTING = SCRIPT_FIRST_CASTING (Default): ให้ล็อกนักแสดงหลัก 2-3 ตัวให้คงที่ตลอดทั้งเรื่อง "
+            "ถ้ามีตัวละคร/ท่าใน [1. CHARACTERS & POSES] ให้หยิบใช้ได้เลย หากต้องเพิ่มตัวละครใหม่ให้ระบุใน character_specs ให้ชัดเจน"
         )
 
     topic_line = custom_prompt.strip() or (
         "สุ่มเรื่องสั้นตลกร้าย/หักมุมแฝงข้อคิดชีวิตความยาว 45-55 วินาที (6-8 ซีน) "
-        "สไตล์เย่เสี่ยวเสวี่ยผมแดง หรือแนวออฟฟิศ/ชีวิตประจำวันที่มีจังหวะปะทะฮาๆ ตึกสั่น แล้วจบด้วยข้อคิดเฉียบๆ"
+        "แนวออฟฟิศหรือชีวิตประจำวันที่มีบทสนทนาสลับเสียงกันชัดเจนระหว่างตัวละคร 2-3 ตัว แล้วจบด้วยข้อคิดเฉียบๆ"
     )
 
     return (
         f"{skill_txt}\n\n"
         f"{cat_block}\n\n"
-        f"=== MISSION ===\n"
+        f"=== MISSION (CLEAN MULTI-VOICE SHADIAN 2D) ===\n"
         f"{cast_rule}\n"
+        "กฎเสียงพากย์หลายตัวละคร (ห้ามเสียงเดียวทั้งเรื่องเด็ดขาด!):\n"
+        "- ทุกซีนต้องระบุฟิลด์ \"speaker\" ให้ชัดเจน: ใช้ \"narrator\" เฉพาะซีนปูเรื่อง/สรุป และใช้ชื่อตัวละคร (เช่น \"ton\", \"friend\", \"dharma\", \"nen\") ในซีนบทพูดโต้ตอบ เพื่อให้ระบบแยกเสียงพากย์แต่ละตัวละครชัดเจน\n"
+        "- จัดฉากให้สะอาดตา อ่านง่าย: ใส่ตัวละครไม่เกิน 2 ตัวต่อซีน, ไม่ต้องใส่สติกเกอร์รกหน้าจอ, ไม่ต้องใส่ danmaku วิ่งกวนสายตา\n"
         f"โจทย์เรื่องตอนนี้: {topic_line}\n\n"
         "ตอบกลับเป็น JSON OBJECT เดียวตามโครงสร้างนี้เท่านั้น:\n"
         "{\n"
         '  "episode_id": "SHADIAN_EP01",\n'
         '  "title": "ชื่อตอนภาษาไทยสั้นๆ กระแทกใจ",\n'
-        '  "danmaku": ["คอมเมนต์วิ่งขำๆ 1", "คอมเมนต์วิ่ง 2", "คอมเมนต์วิ่ง 3", "คอมเมนต์วิ่ง 4", "คอมเมนต์วิ่ง 5"],\n'
         '  "character_specs": {\n'
-        '    "redhair_heroine": "cool deadpan girl with messy crimson-red hair, dark under-eye circles, oversized black hoodie"\n'
+        '    "ton": "playful expressive Thai male lead",\n'
+        '    "friend": "sharp witty Thai female best friend"\n'
         "  },\n"
         '  "scenes": [\n'
         "    {\n"
         '      "id": 1,\n'
-        '      "shot_type": "closeup_hook | confront_over_shoulder | action_whip_spin | building_shake_climax | aftermath_ko",\n'
-        '      "narration": "บทพากย์ภาษาไทยธรรมชาติสั้นกระชับ (1-2 ประโยค)",\n'
+        '      "speaker": "narrator | ton | friend | dharma | nen",\n'
+        '      "shot_type": "closeup_hook | dialogue_two_shot | reaction_cut | aftermath_twist",\n'
+        '      "narration": "บทพูดหรือบทเล่าภาษาไทยธรรมชาติสั้นกระชับ (1-2 ประโยค)",\n'
         '      "bg": "ชื่อไฟล์จากคลัง หรือ NEW",\n'
-        '      "bg_prompt": "English empty background prompt (no humans, 2D anime comic background) เมื่อ bg==NEW",\n'
+        '      "bg_prompt": "English empty background prompt (no humans, clean 2D anime comic background) เมื่อ bg==NEW",\n'
         '      "bg_save_name": "bg_office_night.png",\n'
-        '      "fg_prop": "prop_office_desk.png หรือ null",\n'
+        '      "fg_prop": null,\n'
         '      "actors": [\n'
-        '        {"name": "redhair_heroine", "pose": "closeup_dark_eyes", "slot": "closeup_center | left_fg | right_mid | center_mid", "motion": "pop | whip_in | shake_hit | spin_launch | idle"}\n'
-        "      ],\n"
-        '      "fx_stickers": ["anger", "collision"],\n'
-        '      "beat_fx": "normal | building_shake_lightning"\n'
+        '        {"name": "ton", "pose": "idle", "slot": "left_mid", "motion": "pop"},\n'
+        '        {"name": "friend", "pose": "shock", "slot": "right_mid", "motion": "pop"}\n'
+        "      ]\n"
         "    }\n"
         "  ]\n"
         "}\n"
@@ -374,55 +596,110 @@ def _log_shadian_to_sheet(script: Dict[str, Any]) -> None:
         pass
 
 
-def _fallback_scene_tts_mp3(text: str, out_mp3: Path, gender: str = "MALE") -> bool:
+def _synthesize_scene_voice_mp3(text: str, out_mp3: Path, speaker: str = "narrator") -> Tuple[bool, str]:
+    """
+    Synthesize a single Mode 07 scene line using the speaker's dedicated voice (NO single-voice bleed):
+    1) Primary: Gemini 2.5 TTS with strict speaker voice & gender anchor (`Puck`/`Fenrir`/`Aoede`/`Charon`/`Leda`).
+    2) Fallback: Edge-TTS with distinct per-speaker voice, rate, and pitch.
+    """
     txt = str(text or "").strip()
     if not txt:
-        return False
+        return False, "empty"
     try:
         from thai_tts_normalizer import normalize_for_tts
 
         txt = normalize_for_tts(txt, mode="ANIME")
     except Exception:
         pass
-    is_fem = str(gender or "MALE").strip().upper().startswith("F")
-    gem_voice = "Aoede" if is_fem else "Puck"
+
+    spk_key, prof = resolve_shadian_speaker_voice(speaker)
+    gem_voice = prof["voice"]
+    styled_prompt = (
+        f"Voice lock: {prof['anchor']}. "
+        f"Speak briskly and naturally in Thai dialogue/storytelling style with clear emotion, "
+        f"NO slow dragging pauses:\n{txt}"
+    )
     tmp_wav = out_mp3.with_suffix(".fb.wav")
     try:
         from shared_media_core import gemini_tts_with_cooldown
-        if gemini_tts_with_cooldown(txt, gem_voice, tmp_wav) and tmp_wav.exists() and tmp_wav.stat().st_size > 2000:
+
+        if gemini_tts_with_cooldown(styled_prompt, gem_voice, tmp_wav) and tmp_wav.exists() and tmp_wav.stat().st_size > 2000:
             r = subprocess.run(
                 ["ffmpeg", "-y", "-v", "error", "-i", str(tmp_wav), "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "160k", str(out_mp3)],
                 capture_output=True, text=True, timeout=30,
             )
             tmp_wav.unlink(missing_ok=True)
             if r.returncode == 0 and out_mp3.exists() and out_mp3.stat().st_size > 2000:
-                return True
+                print(f"  🎙️ [Shadian Multi-Voice] speaker={spk_key} -> Gemini({gem_voice})", flush=True)
+                return True, f"gemini:{gem_voice}"
     except Exception as ex:
-        print(f"  ⚠️ [Shadian Fallback Gemini TTS] {str(ex)[:90]}", flush=True)
+        print(f"  ⚠️ [Shadian Gemini TTS {spk_key}] {str(ex)[:90]}", flush=True)
         tmp_wav.unlink(missing_ok=True)
 
-    edge_voice = "th-TH-PremwadeeNeural" if is_fem else "th-TH-NiwatNeural"
     try:
         from shared_media_core import synthesize_edge_tts_safe
 
-        return synthesize_edge_tts_safe(
+        ok_e = synthesize_edge_tts_safe(
             txt,
             out_mp3,
-            voice=edge_voice,
-            rate="+12%",
+            voice=prof["edge_voice"],
+            rate=prof["edge_rate"],
+            pitch=prof["edge_pitch"],
             timeout=40,
             min_bytes=2000,
             run_fn=subprocess.run,
         )
+        if ok_e:
+            print(f"  🎙️ [Shadian Multi-Voice Fallback] speaker={spk_key} -> Edge({prof['edge_voice']} {prof['edge_pitch']})", flush=True)
+            return True, f"edge:{prof['edge_voice']}"
     except Exception as ex:
-        print(f"  ⚠️ [Shadian Fallback Edge TTS] {str(ex)[:90]}", flush=True)
-    return False
+        print(f"  ⚠️ [Shadian Edge TTS {spk_key}] {str(ex)[:90]}", flush=True)
+    return False, "failed"
+
+
+def _fallback_scene_tts_mp3(text: str, out_mp3: Path, gender: str = "MALE") -> bool:
+    spk = "friend" if str(gender or "MALE").strip().upper().startswith("F") else "narrator"
+    ok, _ = _synthesize_scene_voice_mp3(text, out_mp3, speaker=spk)
+    return ok
+
+
+def _concat_scene_mp3s_with_gaps(audio_paths: List[Path], master_mp3: Path, gap_sec: float = 0.18) -> bool:
+    """Concatenate distinct per-scene speaker MP3s into episode_voice_master.mp3 with crisp turn gaps."""
+    valid = [p for p in audio_paths if p.is_file() and p.stat().st_size > 500]
+    if not valid:
+        return False
+    gap_mp3 = master_mp3.with_name("_turn_gap.mp3")
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+            "-t", f"{max(0.05, float(gap_sec)):.2f}",
+            "-c:a", "libmp3lame", "-b:a", "160k", str(gap_mp3),
+        ],
+        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    list_lines: List[str] = []
+    for idx, p in enumerate(valid):
+        list_lines.append(f"file '{p.resolve()}'")
+        if idx < len(valid) - 1 and gap_mp3.is_file():
+            list_lines.append(f"file '{gap_mp3.resolve()}'")
+    lst_path = master_mp3.with_name("_multivoice_concat.txt")
+    lst_path.write_text("\n".join(list_lines) + "\n", encoding="utf-8")
+    r = subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst_path), "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "160k", str(master_mp3)],
+        capture_output=True, text=True, timeout=90,
+    )
+    gap_mp3.unlink(missing_ok=True)
+    return r.returncode == 0 and master_mp3.is_file() and master_mp3.stat().st_size > 2000
 
 
 def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any], out_dir: Path) -> Path:
     from drive_asset_bank import resolve_asset_to_local, register_new_background
-    from single_shot_tts import generate_single_shot_episode_audio, build_karaoke_map_for_scenes, _probe_duration
+    from single_shot_tts import build_karaoke_map_for_scenes, build_and_embed_karaoke, _probe_duration
     from beat_analyzer import pick_and_lock_episode_bgm
+
+    casting_mode = os.environ.get("CASTING_MODE", "USE_EXISTING_ONLY").strip().upper()
+    script = normalize_shadian_cast_and_scenes(script, catalog, casting_mode=casting_mode)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     audio_dir = out_dir / "audio"
@@ -431,53 +708,46 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     scenes = script.get("scenes") or []
     texts = [str(sc.get("narration") or "").strip() for sc in scenes]
 
-    gender = os.environ.get("VOICE_GENDER", "MALE")
-    ss_ok = generate_single_shot_episode_audio(texts, audio_dir, gender=gender, mode="ANIME")
-
+    # Per-scene multi-voice synthesis (strict speaker separation, zero single-voice bleed)
+    turn_gap_sec = 0.18
     timings: List[Dict[str, Any]] = []
     audio_paths: List[Path] = []
-    manifest_p = audio_dir / "single_shot_manifest.json"
-    master_mp3_p = audio_dir / "episode_voice_master.mp3"
-    ss_manifest: Dict[str, Any] = {}
-    master_dur = 0.0
-    if ss_ok and manifest_p.is_file() and master_mp3_p.is_file():
-        try:
-            ss_manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
-            master_dur = _probe_duration(master_mp3_p)
-        except Exception:
-            ss_manifest = {}
-            master_dur = 0.0
-
     t_cur = 0.0
-    for i, txt in enumerate(texts, start=1):
+    voices_summary: Dict[str, str] = {}
+    for i, (sc, txt) in enumerate(zip(scenes, texts), start=1):
         fname = f"s{i:02d}.mp3"
         ap = audio_dir / fname
-        if not (ss_ok and ap.exists() and ap.stat().st_size > 2000):
-            if not (ap.exists() and ap.stat().st_size > 2000):
-                _fallback_scene_tts_mp3(txt, ap, gender=gender)
-        m_entry = ss_manifest.get(fname) if isinstance(ss_manifest, dict) else None
-        if isinstance(m_entry, dict) and "start" in m_entry and "end" in m_entry:
-            st_m = max(0.0, float(m_entry["start"]))
-            en_m = max(st_m + 0.05, float(m_entry["end"]))
-            if master_dur > 0.5:
-                st_m = min(st_m, max(0.0, master_dur - 0.05))
-                en_m = min(en_m, master_dur)
-            dur = max(0.05, en_m - st_m)
-            timings.append({"id": i, "start": round(st_m, 3), "end": round(en_m, 3), "dur": round(dur, 3), "audio": f"audio/{fname}"})
-            t_cur = max(t_cur, en_m)
-        else:
-            has_audio = ap.exists() and ap.stat().st_size > 2000
-            dur = _probe_duration(ap) if has_audio else max(2.6, len(txt) / 12.5)
-            timings.append({"id": i, "start": round(t_cur, 3), "end": round(t_cur + dur, 3), "dur": round(dur, 3), "audio": f"audio/{fname}"})
-            t_cur += dur
+        spk_key, spk_prof = resolve_shadian_speaker_voice(
+            str(sc.get("speaker") or ""),
+            scene_actors=sc.get("actors") or [],
+        )
+        ok_tts, eng_lbl = _synthesize_scene_voice_mp3(txt, ap, speaker=spk_key)
+        voices_summary[spk_key] = spk_prof["voice"]
+        has_audio = ok_tts and ap.exists() and ap.stat().st_size > 500
+        dur = _probe_duration(ap) if has_audio else max(2.4, len(txt) / 13.0)
+        timings.append(
+            {
+                "id": i,
+                "speaker": spk_key,
+                "speaker_label": spk_prof["label"],
+                "voice_name": spk_prof["voice"],
+                "tts_engine": eng_lbl,
+                "start": round(t_cur, 3),
+                "end": round(t_cur + dur, 3),
+                "dur": round(dur, 3),
+                "audio": f"audio/{fname}",
+            }
+        )
         audio_paths.append(ap)
+        t_cur += dur + (turn_gap_sec if i < len(scenes) else 0.0)
 
-    if timings and master_dur > 0.5:
-        timings[-1]["end"] = round(master_dur, 3)
-        timings[-1]["dur"] = round(max(0.05, master_dur - timings[-1]["start"]), 3)
-        total_dur = round(master_dur, 3)
-    else:
-        total_dur = round(t_cur, 3)
+    master_mp3_p = audio_dir / "episode_voice_master.mp3"
+    _concat_scene_mp3s_with_gaps(audio_paths, master_mp3_p, gap_sec=turn_gap_sec)
+    master_dur = _probe_duration(master_mp3_p) if master_mp3_p.is_file() else 0.0
+    total_dur = round(max(t_cur, master_dur), 3) if master_dur > 0.5 else round(t_cur, 3)
+    if timings and total_dur > timings[-1]["start"] + 0.1:
+        timings[-1]["end"] = round(total_dur, 3)
+        timings[-1]["dur"] = round(max(0.05, total_dur - timings[-1]["start"]), 3)
 
     rendered_scenes_html = []
     scene_bg_paths: List[str] = []
@@ -502,23 +772,35 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         bg_uri = _img_to_data_uri(bg_path)
         bg_style = f"background-image:url('{bg_uri}');" if bg_uri else "background:linear-gradient(180deg,#1e293b,#0f172a);"
 
+        active_spk = str(tm.get("speaker") or "narrator")
+        spk_badge_lbl = str(tm.get("speaker_label") or "")
+
         mid_html, fg_html = [], []
         for ac in sc.get("actors") or []:
             if not isinstance(ac, dict):
                 continue
             a_name = str(ac.get("name") or "").strip().lower()
-            a_pose = str(ac.get("pose") or "front_calm").strip().lower()
+            a_pose = str(ac.get("pose") or "idle").strip().lower()
             slot = str(ac.get("slot") or "center_mid").strip().lower()
             motion = str(ac.get("motion") or "pop").strip().lower()
 
-            ap_img = resolve_asset_to_local(a_pose, catalog, category="characters", actor=a_name)
+            # Active speaker uses talk/emotion sprite when available; listener dims cleanly
+            is_active = (active_spk == a_name)
+            pose_try = a_pose
+            ap_img = resolve_asset_to_local(pose_try, catalog, category="characters", actor=a_name)
+            if not ap_img and is_active:
+                ap_img = resolve_asset_to_local("talk", catalog, category="characters", actor=a_name)
             if not ap_img:
                 ap_img = resolve_asset_to_local("idle", catalog, category="characters", actor=a_name)
             a_uri = _img_to_data_uri(ap_img)
             if not a_uri:
                 continue
 
-            tag = f'<img class="actor-sprite slot-{slot} motion-{motion}" data-actor="{a_name}" data-pose="{a_pose}" src="{a_uri}" />'
+            focus_cls = "is-speaking" if is_active else ("is-listening" if active_spk != "narrator" else "is-neutral")
+            tag = (
+                f'<img class="actor-sprite slot-{slot} motion-{motion} {focus_cls}" '
+                f'data-actor="{a_name}" data-pose="{a_pose}" src="{a_uri}" />'
+            )
             if "fg" in slot or "closeup" in slot:
                 fg_html.append(tag)
             else:
@@ -532,17 +814,25 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             if p_uri:
                 fg_prop_html = f'<img class="fg-prop" src="{p_uri}" />'
 
-        beat_cls = "is-building-shake" if str(sc.get("beat_fx") or "") == "building_shake_lightning" else ""
+        badge_html = (
+            f'  <div class="speaker-pill speaker-{active_spk}">{spk_badge_lbl}</div>\n'
+            if spk_badge_lbl and active_spk != "narrator"
+            else ""
+        )
         rendered_scenes_html.append(
-            f'<section class="shadian-scene {beat_cls}" id="scene-{idx}" data-start="{tm["start"]}" data-end="{tm["end"]}">\n'
-            f'  <div class="bg-layer" style="{bg_style}"></div>\n'
-            f'  <div class="mid-actors">{"".join(mid_html)}</div>\n'
-            f'  {fg_prop_html}\n'
-            f'  <div class="fg-actors">{"".join(fg_html)}</div>\n'
+            f'<section class="shadian-scene" id="scene-{idx}" data-speaker="{active_spk}" data-start="{tm["start"]}" data-end="{tm["end"]}">\n'
+            f'  <div class="camera-world">\n'
+            f'    <div class="bg-layer" style="{bg_style}"></div>\n'
+            f'    <div class="scene-scrim"></div>\n'
+            f'    <div class="mid-actors">{"".join(mid_html)}</div>\n'
+            f'    {fg_prop_html}\n'
+            f'    <div class="fg-actors">{"".join(fg_html)}</div>\n'
+            f'  </div>\n'
+            f'{badge_html}'
             f'</section>'
         )
 
-    title_txt = str(script.get("title") or "Shadian Comic Episode")
+    title_txt = str(script.get("title") or "Shadian 2D Story")
     html_str = f"""<!doctype html>
 <html lang="th">
 <head>
@@ -552,20 +842,33 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 <style>
   * {{ box-sizing:border-box; margin:0; padding:0; }}
-  html, body {{ width:1080px; height:1920px; overflow:hidden; background:#090d16; font-family:'Loma','Kanit',sans-serif; }}
+  html, body {{ width:1080px; height:1920px; overflow:hidden; background:#090d16; font-family:'Kanit','Loma',sans-serif; }}
   .shadian-scene {{ position:fixed; inset:0; width:1080px; height:1920px; opacity:0; visibility:hidden; }}
   .shadian-scene.active {{ opacity:1; visibility:visible; }}
-  .bg-layer {{ position:absolute; inset:-40px; background-size:cover; background-position:center; z-index:10; }}
+  .camera-world {{ position:absolute; inset:0; transform-origin:center center; will-change:transform; }}
+  .bg-layer {{ position:absolute; inset:-48px; background-size:cover; background-position:center; z-index:10; }}
+  .scene-scrim {{ position:absolute; inset:0; z-index:14; pointer-events:none; background:linear-gradient(to top, rgba(8,12,22,0.88) 0%, rgba(8,12,22,0.38) 24%, rgba(8,12,22,0.0) 48%); }}
   .mid-actors {{ position:absolute; inset:0; z-index:20; pointer-events:none; }}
-  .fg-prop {{ position:absolute; left:50%; bottom:12%; transform:translateX(-50%); width:94%; max-height:42%; object-fit:contain; z-index:28; filter:drop-shadow(0 12px 24px rgba(0,0,0,0.45)); }}
+  .fg-prop {{ position:absolute; left:50%; bottom:12%; transform:translateX(-50%); width:90%; max-height:36%; object-fit:contain; z-index:28; filter:drop-shadow(0 12px 24px rgba(0,0,0,0.42)); }}
   .fg-actors {{ position:absolute; inset:0; z-index:35; pointer-events:none; }}
-  .actor-sprite {{ position:absolute; bottom:26%; object-fit:contain; filter:drop-shadow(0 14px 20px rgba(0,0,0,0.42)); }}
-  .slot-center_mid {{ left:50%; transform:translateX(-50%); height:54%; }}
-  .slot-right_mid {{ right:6%; height:52%; }}
-  .slot-left_mid {{ left:6%; height:52%; }}
-  .slot-left_fg {{ left:-4%; bottom:8%; height:64%; }}
-  .slot-right_fg {{ right:-4%; bottom:8%; height:64%; }}
-  .slot-closeup_center {{ left:50%; bottom:10%; transform:translateX(-50%); height:76%; }}
+  .actor-sprite {{ position:absolute; bottom:27%; object-fit:contain; transform-origin:center bottom; transition:filter 0.2s ease, opacity 0.2s ease; }}
+  .actor-sprite.is-speaking {{ z-index:32; opacity:1; filter:brightness(1.06) saturate(1.05) drop-shadow(0 16px 24px rgba(0,0,0,0.52)) drop-shadow(0 0 18px rgba(250,204,21,0.28)); }}
+  .actor-sprite.is-listening {{ z-index:18; opacity:0.84; filter:brightness(0.68) saturate(0.84) drop-shadow(0 10px 16px rgba(0,0,0,0.38)); }}
+  .actor-sprite.is-neutral {{ z-index:24; opacity:1; filter:drop-shadow(0 14px 20px rgba(0,0,0,0.45)); }}
+  .slot-center_mid {{ left:50%; transform:translateX(-50%); height:52%; }}
+  .slot-right_mid {{ right:4%; height:50%; }}
+  .slot-left_mid {{ left:4%; height:50%; }}
+  .slot-left_fg {{ left:-2%; bottom:12%; height:60%; }}
+  .slot-right_fg {{ right:-2%; bottom:12%; height:60%; }}
+  .slot-closeup_center {{ left:50%; bottom:14%; transform:translateX(-50%); height:68%; }}
+  .speaker-pill {{
+    position:absolute; left:56px; bottom:33%; z-index:48;
+    padding:8px 24px; border-radius:999px;
+    background:rgba(15,23,42,0.88); color:#fde047;
+    border:2px solid rgba(250,204,21,0.72);
+    font-size:28px; font-weight:700; letter-spacing:0.4px;
+    box-shadow:0 8px 20px rgba(0,0,0,0.45);
+  }}
 </style>
 </head>
 <body>
@@ -577,13 +880,36 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
       function syncScene(t) {{
         window.__HF_TIME__ = t;
         for (var i = 0; i < scenes.length; i++) {{
-          var s = Number(scenes[i].dataset.start || 0);
-          var e = Number(scenes[i].dataset.end || 0);
+          var sc = scenes[i];
+          var s = Number(sc.dataset.start || 0);
+          var e = Number(sc.dataset.end || 0);
           var on = (t >= s && t < e) || (i === scenes.length - 1 && t >= s);
-          scenes[i].classList.toggle("active", on);
+          sc.classList.toggle("active", on);
+          if (on) {{
+            var localT = Math.max(0, t - s);
+            var dur = Math.max(0.5, e - s);
+            var p = Math.min(1, localT / dur);
+            var world = sc.querySelector(".camera-world");
+            if (world) {{
+              // Subtle, organic camera drift (no chaotic screen shake)
+              var camScale = 1.0 + 0.028 * p;
+              var camX = Math.sin(t * 0.65) * 6.0;
+              var camY = Math.cos(t * 0.48) * 4.0;
+              world.style.transform = "translate3d(" + camX.toFixed(2) + "px," + camY.toFixed(2) + "px,0) scale(" + camScale.toFixed(4) + ")";
+            }}
+            var spkSprites = sc.querySelectorAll(".actor-sprite.is-speaking");
+            for (var k = 0; k < spkSprites.length; k++) {{
+              var bob = Math.sin(localT * 7.5) * 5.0;
+              var isCenter = spkSprites[k].className.indexOf("center") !== -1;
+              spkSprites[k].style.transform = (isCenter ? "translateX(-50%) " : "") + "translateY(" + (-6 + bob).toFixed(2) + "px) scale(1.06)";
+            }}
+            var lstSprites = sc.querySelectorAll(".actor-sprite.is-listening");
+            for (var m = 0; m < lstSprites.length; m++) {{
+              var isCenterL = lstSprites[m].className.indexOf("center") !== -1;
+              lstSprites[m].style.transform = (isCenterL ? "translateX(-50%) " : "") + "translateY(8px) scale(0.92)";
+            }}
+          }}
         }}
-        if (typeof window.__V92_RENDER_AT__ === "function") window.__V92_RENDER_AT__(t);
-        if (typeof window.__V92_COMIC_KIT_AT__ === "function") window.__V92_COMIC_KIT_AT__(t);
         if (typeof window.__V92_KARAOKE_AT__ === "function") window.__V92_KARAOKE_AT__(t);
       }}
       window.__timelines = window.__timelines || {{}};
@@ -624,20 +950,28 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     kmap = build_karaoke_map_for_scenes(
         texts,
         audio_paths,
-        category="anime",
+        category="dharma",
         enabled=show_subs,
         scene_bounds=[(float(tm["start"]), float(tm["end"])) for tm in timings],
     )
     (out_dir / "karaoke_map.json").write_text(json.dumps(kmap, ensure_ascii=False), encoding="utf-8")
 
-    os.environ["COMIC_ACTION_FX"] = "true"
+    # Keep visual FX clean (NO comic lightning / speedline / danmaku clutter) while locking local BGM + karaoke
+    os.environ["COMIC_ACTION_FX"] = "false"
+    os.environ["ENABLE_V92_MOTION_FX"] = "false"
     try:
-        pick_and_lock_episode_bgm(out_dir, category="dharma", html_path=html_path, fx_mode="comic")
+        pick_and_lock_episode_bgm(out_dir, category="dharma", html_path=html_path, fx_mode="clean")
     except Exception as _be:
         print(f"⚠️ [Shadian BGM] skip: {str(_be)[:80]}", flush=True)
-    master_wav_path = _build_master_audio_wav(out_dir, audio_dir, total_dur, bgm_vol=0.18)
+    if show_subs:
+        try:
+            build_and_embed_karaoke(out_dir, html_path, category="dharma")
+        except Exception as _ke:
+            print(f"⚠️ [Shadian Karaoke] skip: {str(_ke)[:80]}", flush=True)
+
+    master_wav_path = _build_master_audio_wav(out_dir, audio_dir, total_dur, bgm_vol=0.14)
     ep_code = str(script.get("episode_id") or "SHADIAN_EP").strip()
-    fps_val = int(os.environ.get("FPS", "30") or "30")
+    fps_val = int(os.environ.get("FPS", "24") or "24")
     safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", ep_code).strip("_.") or "episode"
     script_json_path = out_dir / f"{safe_ep}_script.json"
     try:
@@ -660,7 +994,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         import thai_tts_normalizer as _norm
 
         safe_ep = _sc.safe_episode_slug(ep_code)
-        for idx, (txt, tm, ap) in enumerate(zip(texts, timings, audio_paths), start=1):
+        for idx, (sc, txt, tm, ap) in enumerate(zip(scenes, texts, timings, audio_paths), start=1):
             try:
                 tts_t = _norm.normalize_for_tts(txt, mode="ANIME")
             except Exception:
@@ -669,10 +1003,13 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             cache_segs.append(
                 {
                     "line_id": idx,
+                    "speaker": str(tm.get("speaker") or "narrator"),
+                    "voice_name": str(tm.get("voice_name") or "Puck"),
                     "text_display": str(txt).strip(),
                     "text_tts": str(tts_t).strip(),
                     "audio_path": str(ap) if ap.is_file() else "",
                     "scene_image_path": bg_p,
+                    "image_prompt": str(sc.get("bg_prompt") or ""),
                     "start_sec": float(tm["start"]),
                     "end_sec": max(float(tm["start"]) + 0.05, float(tm["end"])),
                 }
@@ -691,8 +1028,8 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             width=1080,
             height=1920,
             fps=fps_val,
-            voice_name="Aoede" if str(gender).upper().startswith("F") else "Puck",
-            voice_gender=str(gender).upper(),
+            voice_name="Puck",
+            voice_gender="MULTI",
         )
     except Exception as _sc_ex:
         print(f"⚠️ [SegmentCache] Mode 07 บันทึกแคชข้าม (ไม่กระทบเรนเดอร์): {str(_sc_ex)[:120]}", flush=True)
@@ -707,6 +1044,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         "duration": total_dur,
         "total_duration": total_dur,
         "fps": fps_val,
+        "voices_cast": voices_summary,
         "audio_wav": str(master_wav_path.resolve()),
         "final_mp4": str((REPO_ROOT / "dharma_hf_out.mp4").resolve()),
         "srt_path": srt_path_str,
@@ -732,15 +1070,8 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         except OSError:
             pass
 
-    dm_list = script.get("danmaku") or []
-    if isinstance(dm_list, list) and dm_list:
-        htxt = html_path.read_text(encoding="utf-8")
-        htxt = htxt.replace('"fx_mode": "comic"', f'"fx_mode": "comic", "danmaku": {json.dumps(dm_list, ensure_ascii=False)}', 1)
-        html_path.write_text(htxt, encoding="utf-8")
-
-
     _log_shadian_to_sheet(script)
-    print(f"🎬✨ [Shadian Asset Director] ประกอบ _hf_project/index.html สำเร็จ ({len(scenes)} ซีน, {total_dur:.1f}s)!", flush=True)
+    print(f"🎬✨ [Shadian Asset Director] ประกอบ _hf_project/index.html สำเร็จ ({len(scenes)} ซีน, {len(voices_summary)} เสียง, {total_dur:.1f}s)!", flush=True)
     return html_path
 
 

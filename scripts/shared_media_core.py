@@ -555,16 +555,35 @@ def generate_flux_image_failfast(
     return False
 
 
+def _extract_video_rotation(stream: Dict[str, Any]) -> int:
+    """Return display rotation degrees from ffprobe stream tags or side_data_list."""
+    if not isinstance(stream, dict):
+        return 0
+    tags = stream.get("tags") or {}
+    if isinstance(tags, dict) and tags.get("rotate") is not None:
+        try:
+            return int(round(float(tags["rotate"])))
+        except (ValueError, TypeError):
+            pass
+    for sd in stream.get("side_data_list") or []:
+        if isinstance(sd, dict) and sd.get("rotation") is not None:
+            try:
+                return int(round(float(sd["rotation"])))
+            except (ValueError, TypeError):
+                pass
+    return 0
+
+
 def ffprobe_video_meta(mp4_path: Path, meta: Optional[dict] = None) -> Tuple[int, int, int]:
     meta = meta or {}
-    w = int(meta.get("width") or 720)
-    h = int(meta.get("height") or 1280)
+    w = int(meta.get("width") or 0)
+    h = int(meta.get("height") or 0)
     dur = int(round(float(meta.get("total_duration") or 0)))
     try:
         r = subprocess.run(
             [
                 "ffprobe", "-v", "error", "-select_streams", "v:0",
-                "-show_entries", "stream=width,height,duration:format=duration",
+                "-show_entries", "stream=width,height,duration:stream_tags=rotate:stream_side_data=rotation:format=duration",
                 "-of", "json", str(mp4_path),
             ],
             capture_output=True, text=True, timeout=20,
@@ -578,6 +597,9 @@ def ffprobe_video_meta(mp4_path: Path, meta: Optional[dict] = None) -> Tuple[int
                 pw = int(st0.get("width") or 0)
                 ph = int(st0.get("height") or 0)
                 if pw > 0 and ph > 0:
+                    rot = _extract_video_rotation(st0)
+                    if abs(rot) % 180 == 90:
+                        pw, ph = ph, pw
                     w, h = pw, ph
                 sdur = st0.get("duration")
             fdur = (info.get("format") or {}).get("duration")
@@ -779,17 +801,18 @@ def send_telegram_video(
     send_mp4 = compress_for_telegram(mp4_path, vdur)
     if send_mp4 != mp4_path:
         vw, vh, vdur = ffprobe_video_meta(send_mp4, {"width": vw, "height": vh, "total_duration": vdur})
-    thumb_path = make_tg_thumbnail(send_mp4, vw, vh)
+    thumb_path = make_tg_thumbnail(send_mp4, vw, vh) if (vw > 0 and vh > 0) else None
     fname = filename or mp4_path.name
     print(f"📐 [Core TG Meta] {vw}x{vh} | {vdur}s | supports_streaming=true | thumb={'OK' if thumb_path else 'none'} -> {channel_label}", flush=True)
     payload_data = {
         "chat_id": chat_id,
         "caption": str(caption or "")[:1000],
         "supports_streaming": "true",
-        "width": str(vw),
-        "height": str(vh),
-        "duration": str(vdur),
+        "duration": str(int(vdur)),
     }
+    if vw > 0 and vh > 0:
+        payload_data["width"] = str(int(vw))
+        payload_data["height"] = str(int(vh))
     tid = _parse_thread_id(message_thread_id)
     if tid is not None:
         payload_data["message_thread_id"] = str(tid)

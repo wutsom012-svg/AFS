@@ -90,6 +90,173 @@ def parse_line_patch_spec(line_numbers: str, new_texts: str) -> List[Tuple[int, 
     return patches
 
 
+def parse_fix_scenes_spec(fix_scenes: str) -> List[int]:
+    """Parse comma-separated 1-based scene numbers (e.g. ``'2,5'``) into validated unique positive ints."""
+    raw = str(fix_scenes or "").strip()
+    if not raw:
+        return []
+    out: List[int] = []
+    seen = set()
+    for tok in raw.split(","):
+        t = tok.strip()
+        if not t:
+            continue
+        if not re.fullmatch(r"\d+", t) or int(t) < 1:
+            raise ValueError(f"Invalid scene number in fix_scenes: {t!r} (expected positive integer)")
+        sid = int(t)
+        if sid in seen:
+            raise ValueError(f"Duplicate scene number in fix_scenes: {sid}")
+        seen.add(sid)
+        out.append(sid)
+    return out
+
+
+def parse_scene_prompt_overrides(scene_ids: Sequence[int], scene_prompts: str = "") -> Dict[int, str]:
+    """Parse optional ``'||'``-delimited prompt overrides aligned with ``scene_ids``."""
+    raw = str(scene_prompts or "").strip()
+    if not raw or not scene_ids:
+        return {}
+    parts = [p.strip() for p in raw.split("||")]
+    if len(parts) == 1 and len(scene_ids) > 1:
+        return {int(sid): parts[0] for sid in scene_ids if parts[0]}
+    if len(parts) != len(scene_ids):
+        raise ValueError(
+            f"Mismatch between fix_scenes count ({len(scene_ids)}) and scene_prompts count ({len(parts)})"
+        )
+    return {int(sid): txt for sid, txt in zip(scene_ids, parts) if txt}
+
+
+def regenerate_scene_image(
+    prompt: str,
+    out_path: Path,
+    *,
+    width: int,
+    height: int,
+    mode_code: str,
+    scene_index: int,
+) -> Path:
+    """Regenerate a single scene image using the 100% Free Stack (CF FLUX pool -> Visual Bank, zero HF/paid)."""
+    out_p = Path(out_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    style_prefix = (
+        "Cinematic Solo Leveling manhwa anime film still, rich lighting, crisp composition"
+        if segment_cache.normalize_mode_code(mode_code) == "09"
+        else "Cinematic 35mm documentary film still, warm golden light, rich atmospheric depth"
+    )
+    clean_body = re.sub(r"[\u0E00-\u0E7F]+", " ", str(prompt or "")).strip()
+    if len(clean_body) < 12:
+        clean_body = f"dramatic atmospheric storytelling scene {scene_index}, clear focal subject, clean framing"
+    full_prompt = shared_media_core.compose_flux_prompt(style_prefix, clean_body)
+    ar = "16:9" if int(width) >= int(height) else "9:16"
+    ok = shared_media_core.generate_flux_image_failfast(
+        full_prompt,
+        out_p,
+        target_size=(int(width), int(height)),
+        shot_idx=int(scene_index),
+        mode=mode_code,
+        aspect_ratio=ar,
+    )
+    if not ok or not out_p.is_file():
+        raise RuntimeError(f"Failed to regenerate scene #{scene_index} image via Free FLUX / Visual Bank")
+    return out_p
+
+
+def apply_scene_fixes(
+    manifest: Dict[str, Any],
+    cache_dir: Union[str, Path],
+    scene_ids: Sequence[int],
+    *,
+    scene_prompts: str = "",
+    image_gen_fn: Optional[Callable[..., Path]] = None,
+) -> Dict[str, Any]:
+    """
+    Regenerate ONLY the specified 1-based scene numbers (`fix_scenes`) while keeping all untouched
+    scene images and audio WAVs byte-identical.
+    """
+    segment_cache.validate_manifest(manifest)
+    c_dir = Path(cache_dir)
+    mode_code = segment_cache.normalize_mode_code(manifest["mode"])
+    width = int(manifest.get("width") or 1280)
+    height = int(manifest.get("height") or 720)
+
+    ordered = sorted((dict(s) for s in manifest["segments"]), key=lambda s: int(s["line_id"]))
+    by_id: Dict[int, Dict[str, Any]] = {int(s["line_id"]): s for s in ordered}
+
+    # Validate every target scene index BEFORE generating any image.
+    missing_ids = [int(sid) for sid in scene_ids if int(sid) not in by_id]
+    if missing_ids:
+        raise ValueError(
+            f"Target scene_id(s) not found in manifest: {missing_ids} "
+            f"(available: {sorted(by_id.keys())})"
+        )
+
+    prompt_overrides = parse_scene_prompt_overrides(scene_ids, scene_prompts)
+
+    # Track how many segments reference each image path so fixing one scene never clobbers shared scenes.
+    img_ref_counts: Dict[str, int] = {}
+    for seg in ordered:
+        rel = str(seg.get("scene_image_path") or "").strip()
+        if rel:
+            img_ref_counts[rel] = img_ref_counts.get(rel, 0) + 1
+
+    gen_fn = image_gen_fn or regenerate_scene_image
+    fixed_records: List[Dict[str, Any]] = []
+    images_dir = c_dir / "images"
+    images_dir.mkdir(parents=True, exist_ok=True)
+
+    for sid in scene_ids:
+        sid_i = int(sid)
+        seg = by_id[sid_i]
+        old_rel = str(seg.get("scene_image_path") or "").strip()
+        if old_rel and img_ref_counts.get(old_rel, 0) == 1:
+            target_rel = old_rel
+        else:
+            target_rel = f"images/scene_{sid_i:03d}_fixed.jpg"
+
+        out_img = c_dir / target_rel
+        out_img.parent.mkdir(parents=True, exist_ok=True)
+
+        base_prompt = (
+            prompt_overrides.get(sid_i)
+            or str(seg.get("image_prompt") or seg.get("prompt") or "").strip()
+            or str(seg.get("text_display") or f"scene {sid_i}").strip()
+        )
+        produced = gen_fn(
+            base_prompt,
+            out_img,
+            width=width,
+            height=height,
+            mode_code=mode_code,
+            scene_index=sid_i,
+        )
+        produced_p = Path(produced)
+        if produced_p.resolve() != out_img.resolve() and produced_p.is_file():
+            shutil.copy2(produced_p, out_img)
+        if not out_img.is_file() or out_img.stat().st_size == 0:
+            raise RuntimeError(f"Regenerated image for scene {sid_i} is missing or empty: {out_img}")
+
+        seg["scene_image_path"] = target_rel
+        if prompt_overrides.get(sid_i):
+            seg["image_prompt"] = prompt_overrides[sid_i]
+        fixed_records.append(
+            {
+                "scene_index": sid_i,
+                "old_image_path": old_rel,
+                "new_image_path": target_rel,
+                "prompt_used": base_prompt,
+            }
+        )
+
+    updated_manifest = dict(manifest)
+    updated_manifest["segments"] = ordered
+    segment_cache.save_manifest(c_dir, updated_manifest)
+    return {
+        "manifest": updated_manifest,
+        "fixed_scenes": fixed_records,
+        "updated_segments": ordered,
+    }
+
+
 def synthesize_patched_line_wav(
     text_tts: str,
     out_wav: Path,
@@ -511,6 +678,7 @@ def deliver_patched_video(
     qc_result: qc_gate.QCResult,
     *,
     title: str = "",
+    fixed_scenes: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Upload patched video to Google Drive and send to Telegram gracefully."""
     mc = segment_cache.normalize_mode_code(mode_code)
@@ -524,9 +692,15 @@ def deliver_patched_video(
         print(f"⚠️ [LinePatch Drive] อัปโหลดไม่สำเร็จ: {str(ex)[:120]}", flush=True)
 
     line_list = ", ".join(str(rec["line_id"]) for rec in patched_lines)
+    scene_list = ", ".join(str(rec["scene_index"]) for rec in (fixed_scenes or []))
+    detail_parts = []
+    if line_list:
+        detail_parts.append(f"บรรทัดที่แก้: {line_list}")
+    if scene_list:
+        detail_parts.append(f"ซีนที่เจนใหม่: {scene_list}")
     lines = [
-        f"🔧 แก้ไขเฉพาะประโยคสำเร็จ | {title or episode_id}",
-        f"โหมด {mc} | บรรทัดที่แก้: {line_list}",
+        f"🔧 แก้ไขเฉพาะจุดสำเร็จ | {title or episode_id}",
+        f"โหมด {mc} | {' | '.join(detail_parts) if detail_parts else 're-stitch'}",
     ]
     if qc_result.passed:
         dur = (qc_result.metrics or {}).get("duration_sec")
@@ -559,21 +733,29 @@ def patch_episode(
     mode: str,
     episode_id: str,
     cache_path: Union[str, Path],
-    line_numbers: str,
-    new_texts: str,
+    line_numbers: str = "",
+    new_texts: str = "",
+    fix_scenes: str = "",
+    scene_prompts: str = "",
     output_dir: Union[str, Path] = "_patch_out",
     deliver: bool = True,
     ignore_qc_fail: bool = False,
     tts_fn: Optional[Callable[..., float]] = None,
+    image_gen_fn: Optional[Callable[..., Path]] = None,
     dict_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
-    """Run full surgical line patch pipeline from cache load to QC-gated delivery."""
+    """Run full surgical line/scene patch pipeline with Checkpoint Pack + numbered Contact Sheet."""
     mode_code = segment_cache.normalize_mode_code(mode)
     if mode_code not in SUPPORTED_PATCH_MODES:
         raise ValueError(
             f"Unsupported mode for line patch: {mode!r} (expected {', '.join(sorted(SUPPORTED_PATCH_MODES))})"
         )
-    patches = parse_line_patch_spec(line_numbers, new_texts)
+
+    has_lines = bool(str(line_numbers or "").strip() or str(new_texts or "").strip())
+    patches = parse_line_patch_spec(line_numbers, new_texts) if has_lines else []
+    scene_ids = parse_fix_scenes_spec(fix_scenes)
+    if not patches and not scene_ids:
+        raise ValueError("Must specify at least one of (line_numbers + new_texts) or fix_scenes")
 
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -594,16 +776,53 @@ def patch_episode(
     else:
         work_cache = loaded_dir
 
-    patch_res = apply_line_patches(
-        manifest,
+    updated_manifest = dict(manifest)
+    patched_lines: List[Dict[str, Any]] = []
+    fixed_scenes: List[Dict[str, Any]] = []
+
+    if patches:
+        patch_res = apply_line_patches(
+            updated_manifest,
+            work_cache,
+            patches,
+            tts_fn=tts_fn,
+            dict_path=dict_path,
+        )
+        updated_manifest = patch_res["manifest"]
+        patched_lines = patch_res["patched_lines"]
+        src_srt = patch_res["srt_path"]
+    else:
+        srt_rel = str(updated_manifest.get("srt_path") or "subtitles.srt").strip() or "subtitles.srt"
+        src_srt = segment_cache.write_srt_from_manifest(updated_manifest, work_cache / srt_rel)
+
+    if scene_ids:
+        scene_res = apply_scene_fixes(
+            updated_manifest,
+            work_cache,
+            scene_ids,
+            scene_prompts=scene_prompts,
+            image_gen_fn=image_gen_fn,
+        )
+        updated_manifest = scene_res["manifest"]
+        fixed_scenes = scene_res["fixed_scenes"]
+
+    # Always refresh per-run Checkpoint Pack + numbered visual Contact Sheet PNG
+    checkpoint_info = segment_cache.save_checkpoint_pack(
         work_cache,
-        patches,
-        tts_fn=tts_fn,
-        dict_path=dict_path,
+        updated_manifest,
+        out_dir=out_dir / "checkpoint_pack",
     )
-    updated_manifest = patch_res["manifest"]
+    # Also mirror checkpoint pack inside work_cache so refreshed 14d cache carries it forward
+    segment_cache.save_checkpoint_pack(
+        work_cache,
+        updated_manifest,
+        out_dir=work_cache / "checkpoint_pack",
+    )
+    contact_sheet_top = out_dir / f"{safe_ep}_contact_sheet.png"
+    shutil.copy2(checkpoint_info["contact_sheet_png"], contact_sheet_top)
+
     patched_srt = out_dir / f"{safe_ep}_patched.srt"
-    shutil.copy2(patch_res["srt_path"], patched_srt)
+    shutil.copy2(src_srt, patched_srt)
 
     output_mp4 = out_dir / f"{safe_ep}_patched.mp4"
     remux_res = remux_and_master_patched_video(
@@ -628,9 +847,10 @@ def patch_episode(
                 mode_code,
                 episode_id,
                 output_mp4,
-                patch_res["patched_lines"],
+                patched_lines,
                 qc_res,
                 title=str(updated_manifest.get("title") or episode_id),
+                fixed_scenes=fixed_scenes,
             )
             delivered = True
     else:
@@ -645,7 +865,15 @@ def patch_episode(
         "cache_dir": str(work_cache),
         "output_mp4": str(output_mp4),
         "patched_srt": str(patched_srt),
-        "patched_lines": patch_res["patched_lines"],
+        "patched_lines": patched_lines,
+        "fixed_scenes": fixed_scenes,
+        "checkpoint_pack": {
+            "dir": str(checkpoint_info["checkpoint_dir"]),
+            "manifest": str(checkpoint_info["checkpoint_manifest"]),
+            "contact_sheet_png": str(contact_sheet_top),
+            "scene_count": checkpoint_info["scene_count"],
+        },
+        "contact_sheet_png": str(contact_sheet_top),
         "qc_passed": qc_res.passed,
         "qc_issues": qc_res.issues,
         "qc_metrics": qc_res.metrics,
@@ -664,13 +892,15 @@ def patch_episode(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Surgically patch specific episode lines without full re-render.")
+    parser = argparse.ArgumentParser(description="Surgically patch specific episode lines and/or scenes without full re-render.")
     parser.add_argument("--mode", required=True, help="Channel mode code: 01, 02, 03, 05, 07, 09, or 92.")
     parser.add_argument("--episode-id", required=True, help="Target episode ID (e.g. EP01).")
     parser.add_argument("--cache-dir", required=True, help="Path to segment cache folder, zip, or downloaded artifact dir.")
-    parser.add_argument("--line-numbers", required=True, help='Comma-separated 1-based line numbers (e.g. "3,7").')
-    parser.add_argument("--new-texts", required=True, help='Replacement texts separated by "||".')
-    parser.add_argument("--output-dir", default="_patch_out", help="Output directory for patched MP4, SRT, and refreshed cache.")
+    parser.add_argument("--line-numbers", default="", help='Optional comma-separated 1-based line numbers (e.g. "3,7").')
+    parser.add_argument("--new-texts", default="", help='Optional replacement texts separated by "||".')
+    parser.add_argument("--fix-scenes", default="", help='Optional comma-separated 1-based scene numbers to regenerate (e.g. "2,5").')
+    parser.add_argument("--scene-prompts", default="", help='Optional replacement image prompts separated by "||" for fix_scenes.')
+    parser.add_argument("--output-dir", default="_patch_out", help="Output directory for patched MP4, SRT, Contact Sheet, and refreshed cache.")
     parser.add_argument("--no-deliver", action="store_true", help="Skip Google Drive and Telegram delivery.")
     parser.add_argument("--ignore-qc-fail", action="store_true", help="Deliver even if QC gate reports issues.")
     args = parser.parse_args(argv)
@@ -681,6 +911,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         cache_path=args.cache_dir,
         line_numbers=args.line_numbers,
         new_texts=args.new_texts,
+        fix_scenes=args.fix_scenes,
+        scene_prompts=args.scene_prompts,
         output_dir=args.output_dir,
         deliver=not args.no_deliver,
         ignore_qc_fail=args.ignore_qc_fail,

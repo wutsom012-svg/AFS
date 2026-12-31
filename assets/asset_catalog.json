@@ -1,10 +1,10 @@
 {
   "version": "v9.3-asset-bank",
-  "generated_at": "2026-12-31T06:56:31Z",
+  "generated_at": "2026-12-31T11:56:03Z",
   "summary": {
-    "total_assets": 50,
+    "total_assets": 55,
     "actors": 10,
-    "character_poses": 32,
+    "character_poses": 37,
     "backgrounds": 0,
     "props": 0,
     "comic_fx": 10,
@@ -29,6 +29,44 @@
         "local_path": "assets/characters/dharma.png",
         "drive_id": "",
         "size_bytes": 199543
+      },
+      "angry": {
+        "name": "dharma_angry.png",
+        "stem": "dharma_angry",
+        "category": "characters",
+        "tags": [
+          "dharma",
+          "angry"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "dharma",
+        "pose": "angry",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/dharma_angry.png",
+        "drive_id": "",
+        "size_bytes": 28600
+      },
+      "laugh": {
+        "name": "dharma_laugh.png",
+        "stem": "dharma_laugh",
+        "category": "characters",
+        "tags": [
+          "dharma",
+          "laugh"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "dharma",
+        "pose": "laugh",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/dharma_laugh.png",
+        "drive_id": "",
+        "size_bytes": 30217
       },
       "step": {
         "name": "dharma_step.png",
@@ -259,6 +297,44 @@
         "drive_id": "",
         "size_bytes": 243088
       },
+      "angry": {
+        "name": "nen_angry.png",
+        "stem": "nen_angry",
+        "category": "characters",
+        "tags": [
+          "nen",
+          "angry"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "nen",
+        "pose": "angry",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/nen_angry.png",
+        "drive_id": "",
+        "size_bytes": 33290
+      },
+      "laugh": {
+        "name": "nen_laugh.png",
+        "stem": "nen_laugh",
+        "category": "characters",
+        "tags": [
+          "nen",
+          "laugh"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "nen",
+        "pose": "laugh",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/nen_laugh.png",
+        "drive_id": "",
+        "size_bytes": 36107
+      },
       "shock": {
         "name": "nen_shock.png",
         "stem": "nen_shock",
@@ -315,6 +391,25 @@
         "local_path": "assets/characters/nen_talk.png",
         "drive_id": "",
         "size_bytes": 226468
+      },
+      "think": {
+        "name": "nen_think.png",
+        "stem": "nen_think",
+        "category": "characters",
+        "tags": [
+          "nen",
+          "think"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "nen",
+        "pose": "think",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/nen_think.png",
+        "drive_id": "",
+        "size_bytes": 34463
       },
       "ref": {
         "name": "nen.png",

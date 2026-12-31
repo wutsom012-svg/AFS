@@ -182,34 +182,343 @@ def join_lines_text(lines: List[Dict[str, Any]]) -> str:
     return sanitize_thai_narration(" ".join(str(ln.get("text") or "").strip() for ln in lines if ln.get("text")))
 
 
+_PROTECTED_THAI_UNITS: Tuple[str, ...] = tuple(
+    sorted(
+        {
+            "TGAT/TPAT",
+            "A-Level",
+            "O-NET",
+            "TGAT",
+            "TPAT",
+            "TCAS",
+            "ทีแกท",
+            "ทีแพท",
+            "ทีแคส",
+            "เอเลเวล",
+            "ม.6",
+            "ม.5",
+            "ม.4",
+            "ครูสมชาย",
+            "ครู สมชาย",
+            "อาจารย์สมชาย",
+            "พี่เมย์",
+            "พี่พีท",
+            "ไอ้ต้น",
+            "แม่พีท",
+            "น้องเมย์",
+            "สามสิบวัน",
+            "สามสิบ",
+            "ยี่สิบ",
+            "สี่สิบ",
+            "ห้าสิบ",
+            "หกสิบ",
+            "เจ็ดสิบ",
+            "แปดสิบ",
+            "เก้าสิบ",
+            "แดงเถือก",
+            "โดนแดด",
+            "โดน แดด",
+            "ห้องสอบ",
+            "ห้องเรียน",
+            "โต๊ะเรียน",
+            "กระดาษคำตอบ",
+            "ข้อสอบ",
+            "คะแนนสอบ",
+            "ป้ายแขวน",
+            "ย้อนเวลา",
+            "ปฏิทิน",
+            "อนาคต",
+            "ความฝัน",
+            "ตั้งใจ",
+            "สอบติด",
+            "สอบตก",
+            "เพื่อนสนิท",
+            "นักเรียน",
+            "โรงเรียน",
+            "มหาวิทยาลัย",
+            "ตารางอ่านหนังสือ",
+            "สมุดโน้ต",
+            "หน้าต่าง",
+            "แสงแดด",
+            "วันแรก",
+            "วันสุดท้าย",
+            "ทั้งห้อง",
+            "ทุกคน",
+        },
+        key=len,
+        reverse=True,
+    )
+)
+
+_PROTECTED_UNIT_RE = re.compile(
+    "("
+    + "|".join(re.escape(u) for u in _PROTECTED_THAI_UNITS)
+    + r"|[A-Za-z0-9][A-Za-z0-9/._-]*"
+    + ")"
+)
+
+_THAI_NON_BREAK_PREFIXES = {
+    "ครู",
+    "อาจารย์",
+    "พี่",
+    "น้อง",
+    "คุณ",
+    "แม่",
+    "พ่อ",
+    "ไอ้",
+    "โดน",
+    "ถูก",
+    "ความ",
+    "การ",
+    "ที่",
+    "สาม",
+    "ยี่",
+    "สี่",
+    "ห้า",
+    "หก",
+    "เจ็ด",
+    "แปด",
+    "เก้า",
+    "ไม่",
+    "ยัง",
+    "กำลัง",
+    "ต้อง",
+    "อยาก",
+    "เคย",
+}
+
+_THAI_CLAUSE_STARTERS: Tuple[str, ...] = (
+    "เพราะว่า",
+    "สำหรับ",
+    "เหมือน",
+    "แต่ว่า",
+    "ตั้งแต่",
+    "จนถึง",
+    "ก่อนที่",
+    "หลังจาก",
+    "ระหว่าง",
+    "เพราะ",
+    "เมื่อ",
+    "ถ้า",
+    "แต่",
+    "และ",
+    "หรือ",
+    "เพื่อ",
+    "จาก",
+    "กับ",
+    "ของ",
+    "ใน",
+    "ที่",
+    "ว่า",
+    "ให้",
+    "จะ",
+    "ก็",
+    "แล้ว",
+    "อยู่",
+    "เป็น",
+    "มี",
+    "ตอน",
+    "จน",
+    "เลย",
+    "จึง",
+    "คือ",
+    "ด้วย",
+    "ไป",
+    "มา",
+)
+
+_THAI_COMBINING_RE = re.compile(r"^[\u0E30-\u0E3A\u0E47-\u0E4E]+$")
+_THAI_CHAR_RE = re.compile(r"[\u0E00-\u0E7F]")
+
+
+def _split_unprotected_thai_fallback(span: str) -> List[str]:
+    """Rule-based Thai word/clause splitter used when pythainlp is unavailable."""
+    if not span:
+        return []
+    parts: List[str] = []
+    for chunk in re.findall(r"\s+|\S+", span):
+        if chunk.isspace() or len(chunk) <= 10 or not _THAI_CHAR_RE.search(chunk):
+            parts.append(chunk)
+            continue
+        # Split long spaceless Thai runs only BEFORE recognized clause/word starters
+        # and never leave a 1-3 char orphan fragment.
+        n = len(chunk)
+        cut_points: List[int] = [0]
+        i = 4
+        while i < n - 3:
+            matched_starter = False
+            for st in _THAI_CLAUSE_STARTERS:
+                if chunk.startswith(st, i):
+                    prev_seg = chunk[cut_points[-1] : i]
+                    # Do not split right after a non-breaking prefix or combining mark
+                    if prev_seg and prev_seg not in _THAI_NON_BREAK_PREFIXES and not prev_seg.endswith(("ที่", "โดน", "ครู", "สาม", "ความ", "การ")):
+                        cut_points.append(i)
+                        i += max(len(st), 3)
+                        matched_starter = True
+                        break
+            if not matched_starter:
+                i += 1
+        cut_points.append(n)
+        for a, b in zip(cut_points, cut_points[1:]):
+            seg = chunk[a:b]
+            if seg:
+                parts.append(seg)
+    return parts
+
+
+def _tokenize_thai_atomic(clean: str) -> List[str]:
+    """
+    Tokenize Thai subtitle text into indivisible word/phrase units:
+    - Preserves protected terms (`ทีแกท`, `สามสิบ`, `ครูสมชาย`, `โดนแดด`, `TGAT/TPAT`, etc.)
+    - Uses `pythainlp.word_tokenize(engine="newmm")` when installed, else clause-boundary rules
+    - Merges any dangling 1-char Thai consonant/combining-mark fragment back into its word
+    - Binds non-breaking prefixes (`ครู`, `โดน`, `สาม`, `ที่`, etc.) to their immediately following word
+    """
+    raw_tokens: List[str] = []
+    pos = 0
+    for m in _PROTECTED_UNIT_RE.finditer(clean):
+        if m.start() > pos:
+            sub = clean[pos : m.start()]
+            if _thai_tokenize is not None:
+                raw_tokens.extend(_thai_tokenize(sub, engine="newmm", keep_whitespace=True))
+            else:
+                raw_tokens.extend(_split_unprotected_thai_fallback(sub))
+        raw_tokens.append(m.group(0))
+        pos = m.end()
+    if pos < len(clean):
+        sub = clean[pos:]
+        if _thai_tokenize is not None:
+            raw_tokens.extend(_thai_tokenize(sub, engine="newmm", keep_whitespace=True))
+        else:
+            raw_tokens.extend(_split_unprotected_thai_fallback(sub))
+
+    # Merge any dangling 1-char Thai fragment or combining mark back into the preceding non-space token
+    merged_frags: List[str] = []
+    for tok in raw_tokens:
+        if not tok:
+            continue
+        if tok.isspace():
+            merged_frags.append(" ")
+            continue
+        is_tiny_thai = (
+            _THAI_COMBINING_RE.match(tok) is not None
+            or (len(tok) == 1 and _THAI_CHAR_RE.match(tok) is not None and tok not in ("ณ", "ๆ"))
+        )
+        if is_tiny_thai and merged_frags and not merged_frags[-1].isspace():
+            merged_frags[-1] += tok
+        else:
+            merged_frags.append(tok)
+
+    # Bind tight non-breaking prefixes (e.g. `ครู` + `สมชาย`, `โดน` + `แดด`, `สาม` + `สิบ`,
+    # even across a single space like `ครู สมชาย` or `โดน แดด`) into indivisible subtitle units
+    units: List[str] = []
+    idx = 0
+    n = len(merged_frags)
+    while idx < n:
+        cur = merged_frags[idx]
+        if cur.isspace():
+            if units and not units[-1].endswith(" "):
+                units[-1] += " "
+            idx += 1
+            continue
+        while cur in _THAI_NON_BREAK_PREFIXES and idx + 1 < n:
+            if not merged_frags[idx + 1].isspace():
+                cur = cur + merged_frags[idx + 1]
+                idx += 1
+            elif idx + 2 < n and not merged_frags[idx + 2].isspace() and cur in ("ครู", "อาจารย์", "พี่", "น้อง", "แม่", "พ่อ", "โดน", "ถูก"):
+                cur = cur + " " + merged_frags[idx + 2]
+                idx += 2
+            else:
+                break
+        units.append(cur)
+        idx += 1
+
+    return [u for u in units if u.strip()]
+
+
 def split_thai_subtitle_lines(text: str, max_chars: int = 44) -> List[str]:
-    """Split Thai narration into clean 1-line subtitle chunks without breaking mid-word."""
+    """
+    Split Thai narration into balanced 1-line subtitle chunks on word/phrase boundaries:
+    - Never splits mid-word (protects `ทีแกท`, `สามสิบ`, `ครูสมชาย`, `โดนแดด`, etc.)
+    - Never leaves a 1-word orphan line when rebalancing is possible
+    """
     clean = sanitize_thai_narration(text)
     if not clean:
         return []
     if len(clean) <= max_chars:
         return [clean]
 
-    if _thai_tokenize is not None:
-        tokens = _thai_tokenize(clean, engine="newmm", keep_whitespace=True)
-    else:
-        tokens = re.findall(r"\S+\s*", clean)
+    units = _tokenize_thai_atomic(clean)
+    if len(units) <= 1:
+        return [clean]
+
+    n = len(units)
+    hard_cap = max_chars + 6
+
+    def _join_range(a: int, b: int) -> str:
+        return "".join(units[a:b]).strip()
+
+    # Dynamic programming over word-boundary units to find balanced lines with zero 1-word orphans
+    # dp[i] = (min_cost, split_index) for units[i:]
+    inf = 10**12
+    dp_cost: List[float] = [inf] * (n + 1)
+    dp_next: List[int] = [n] * (n + 1)
+    dp_cost[n] = 0.0
+
+    target_ideal = max(14.0, float(max_chars) * 0.78)
+
+    for i in range(n - 1, -1, -1):
+        for j in range(i + 1, n + 1):
+            seg = _join_range(i, j)
+            seg_len = len(seg)
+            if j > i + 1 and seg_len > hard_cap:
+                break
+            word_count = j - i
+            is_last = j == n
+
+            cost = 0.0
+            if seg_len > max_chars:
+                # Allow tiny overflow only if unavoidable
+                cost += (seg_len - max_chars) ** 2 * 40.0 + 120.0
+            else:
+                # Prefer balanced lines rather than greedy long + tiny orphan
+                diff = target_ideal - seg_len
+                if diff > 0:
+                    cost += (diff ** 2) * (1.2 if not is_last else 0.75)
+
+            # Strong orphan guard: avoid 1-unit or very short lines (< 9 chars) when multi-line
+            if not (i == 0 and is_last):
+                if word_count == 1 and seg_len < 12:
+                    cost += 2200.0
+                elif seg_len < 8:
+                    cost += 1400.0
+
+            # Prefer breaking right after explicit space / punctuation
+            if not is_last and units[j - 1].endswith((" ", ",", "…")):
+                cost -= 25.0
+
+            total = cost + dp_cost[j]
+            if total < dp_cost[i]:
+                dp_cost[i] = total
+                dp_next[i] = j
 
     lines: List[str] = []
-    cur = ""
-    for tok in tokens:
-        if cur and len(cur.strip() + tok) > max_chars:
-            lines.append(cur.strip())
-            cur = tok.lstrip()
-        else:
-            cur += tok
-    if cur.strip():
-        lines.append(cur.strip())
+    cur = 0
+    while cur < n:
+        nxt = dp_next[cur]
+        if nxt <= cur:
+            nxt = cur + 1
+        seg = _join_range(cur, nxt)
+        if seg:
+            lines.append(seg)
+        cur = nxt
 
-    # Merge a tiny orphan tail into the previous line if it fits comfortably
-    if len(lines) >= 2 and len(lines[-1]) <= 10 and len(lines[-2]) + 1 + len(lines[-1]) <= max_chars + 6:
-        lines[-2] = f"{lines[-2]} {lines[-1]}".strip()
+    # Final safety orphan merge if last line is tiny and fits comfortably on previous line
+    if len(lines) >= 2 and len(lines[-1]) <= 10 and len(lines[-2]) + 1 + len(lines[-1]) <= hard_cap:
+        sep = "" if (lines[-2][-1:] in _THAI_NON_BREAK_PREFIXES) else " "
+        lines[-2] = f"{lines[-2]}{sep}{lines[-1]}".strip()
         lines.pop()
+
     return lines
 
 

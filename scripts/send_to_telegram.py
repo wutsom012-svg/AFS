@@ -65,13 +65,31 @@ def ffprobe_duration(p: Path) -> float:
 
 
 
+def _extract_video_rotation(stream: dict) -> int:
+    if not isinstance(stream, dict):
+        return 0
+    tags = stream.get("tags") or {}
+    if isinstance(tags, dict) and tags.get("rotate") is not None:
+        try:
+            return int(round(float(tags["rotate"])))
+        except (ValueError, TypeError):
+            pass
+    for sd in stream.get("side_data_list") or []:
+        if isinstance(sd, dict) and sd.get("rotation") is not None:
+            try:
+                return int(round(float(sd["rotation"])))
+            except (ValueError, TypeError):
+                pass
+    return 0
+
+
 def ffprobe_video_meta(p: Path):
     w, h, dur = 0, 0, 0
     try:
         r = subprocess.run(
             [
                 "ffprobe", "-v", "error", "-select_streams", "v:0",
-                "-show_entries", "stream=width,height,duration:format=duration",
+                "-show_entries", "stream=width,height,duration:stream_tags=rotate:stream_side_data=rotation:format=duration",
                 "-of", "json", str(p),
             ],
             capture_output=True, text=True, timeout=20,
@@ -84,6 +102,10 @@ def ffprobe_video_meta(p: Path):
                 st0 = streams[0]
                 w = int(st0.get("width") or 0)
                 h = int(st0.get("height") or 0)
+                if w > 0 and h > 0:
+                    rot = _extract_video_rotation(st0)
+                    if abs(rot) % 180 == 90:
+                        w, h = h, w
                 sdur = st0.get("duration")
             fdur = (info.get("format") or {}).get("duration")
             raw_dur = fdur if fdur is not None else sdur
@@ -285,7 +307,7 @@ def main():
 
     vw, vh, vdur = ffprobe_video_meta(send_path)
     if vw <= 0 or vh <= 0:
-        vw, vh = (1280, 720) if "16:9" in ASPECT_RATIO else (1080, 1920)
+        vw, vh = (1920, 1080) if "16:9" in ASPECT_RATIO else (1080, 1920)
         print(f"⚠️ คำเตือน: ffprobe อ่านขนาดวิดีโอไม่ได้ -> ใช้ค่าตาม ASPECT_RATIO ({vw}x{vh})", flush=True)
     vdur = max(1, int(vdur))
     thumb_path = make_tg_thumbnail(send_path, vw, vh)

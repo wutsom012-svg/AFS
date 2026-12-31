@@ -488,7 +488,7 @@ def save_segment_cache(
             "start_sec": round(st_sec, 3),
             "end_sec": round(en_sec, 3),
         }
-        for opt_k in ("speaker", "voice_name"):
+        for opt_k in ("speaker", "voice_name", "image_prompt", "prompt", "mood"):
             if raw_seg.get(opt_k):
                 seg_entry[opt_k] = str(raw_seg[opt_k]).strip()
         built_segments.append(seg_entry)
@@ -516,7 +516,171 @@ def save_segment_cache(
     save_manifest(c_dir, manifest)
     if write_srt:
         write_srt_from_manifest(manifest, c_dir / srt_rel)
+    try:
+        save_checkpoint_pack(c_dir, manifest)
+    except Exception:
+        pass
     return manifest
+
+
+def generate_numbered_contact_sheet(
+    manifest: Dict[str, Any],
+    cache_dir: Union[str, Path],
+    out_path: Union[str, Path],
+    *,
+    cols: int = 4,
+    thumb_w: int = 360,
+) -> Path:
+    """
+    Render a numbered visual Contact Sheet PNG clearly labeling each scene index (`1`, `2`, `3`, ...)
+    in a dedicated header bar above each thumbnail so nothing obscures the scene artwork.
+    """
+    from PIL import Image, ImageDraw, ImageFont
+
+    c_dir = Path(cache_dir)
+    out_p = Path(out_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+
+    segments = sorted(manifest.get("segments") or [], key=lambda s: int(s.get("line_id", 0)))
+    n = max(1, len(segments))
+    eff_cols = max(1, min(int(cols), n))
+    rows = int(math.ceil(n / float(eff_cols)))
+
+    mw = int(manifest.get("width") or 1280)
+    mh = int(manifest.get("height") or 720)
+    aspect = float(mh) / float(max(1, mw))
+    thumb_w = max(180, int(thumb_w))
+    thumb_h = max(120, min(420, int(round(thumb_w * aspect))))
+
+    header_bar_h = 38
+    cell_pad = 14
+    top_banner_h = 56
+    cell_w = thumb_w + cell_pad * 2
+    cell_h = header_bar_h + thumb_h + cell_pad * 2
+    canvas_w = eff_cols * cell_w + cell_pad * 2
+    canvas_h = top_banner_h + rows * cell_h + cell_pad * 2
+
+    canvas = Image.new("RGB", (canvas_w, canvas_h), (15, 19, 28))
+    draw = ImageDraw.Draw(canvas)
+
+    def _load_font(size: int):
+        for cand in (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ):
+            if Path(cand).is_file():
+                try:
+                    return ImageFont.truetype(cand, size)
+                except Exception:
+                    pass
+        return ImageFont.load_default()
+
+    font_title = _load_font(22)
+    font_badge = _load_font(20)
+    font_sub = _load_font(13)
+
+    ep_id = str(manifest.get("episode_id") or "EP").strip()
+    mode_code = normalize_mode_code(str(manifest.get("mode") or ""))
+    banner_txt = f"CONTACT SHEET | Mode {mode_code} | {ep_id} | {len(segments)} scenes (use fix_scenes=1,2...)"
+    draw.rectangle([(0, 0), (canvas_w, top_banner_h)], fill=(22, 30, 46))
+    draw.text((18, 15), banner_txt, fill=(248, 224, 142), font=font_title)
+
+    for idx, seg in enumerate(segments):
+        scene_num = int(seg.get("line_id") or (idx + 1))
+        r_idx, c_idx = divmod(idx, eff_cols)
+        x0 = cell_pad + c_idx * cell_w + cell_pad
+        y0 = top_banner_h + cell_pad + r_idx * cell_h + cell_pad
+
+        # Dedicated header strip above thumbnail (never obscures artwork)
+        draw.rectangle([(x0, y0), (x0 + thumb_w, y0 + header_bar_h)], fill=(31, 41, 61))
+        # High-contrast gold badge box with explicit scene index number
+        draw.rectangle([(x0 + 4, y0 + 4), (x0 + 68, y0 + header_bar_h - 4)], fill=(245, 197, 66))
+        draw.text((x0 + 14, y0 + 8), f"#{scene_num}", fill=(16, 20, 28), font=font_badge)
+
+        dur_s = max(0.0, float(seg.get("end_sec", 0.0)) - float(seg.get("start_sec", 0.0)))
+        meta_lbl = f"Scene {scene_num} ({dur_s:.1f}s)"
+        draw.text((x0 + 78, y0 + 12), meta_lbl, fill=(230, 236, 245), font=font_sub)
+
+        img_y0 = y0 + header_bar_h
+        draw.rectangle([(x0, img_y0), (x0 + thumb_w, img_y0 + thumb_h)], fill=(24, 30, 44), outline=(66, 82, 110), width=2)
+
+        img_p = resolve_asset_path(c_dir, str(seg.get("scene_image_path") or ""))
+        loaded = False
+        if img_p is not None and img_p.is_file():
+            try:
+                with Image.open(img_p) as im:
+                    rgb = im.convert("RGB")
+                    rgb.thumbnail((thumb_w - 4, thumb_h - 4), Image.Resampling.LANCZOS)
+                    px = x0 + (thumb_w - rgb.width) // 2
+                    py = img_y0 + (thumb_h - rgb.height) // 2
+                    canvas.paste(rgb, (px, py))
+                    loaded = True
+            except Exception:
+                loaded = False
+        if not loaded:
+            draw.text((x0 + 20, img_y0 + thumb_h // 2 - 10), f"Scene {scene_num} (image pending)", fill=(160, 174, 196), font=font_sub)
+
+    canvas.save(out_p, format="PNG", optimize=True)
+    return out_p
+
+
+def save_checkpoint_pack(
+    cache_dir: Union[str, Path],
+    manifest: Dict[str, Any],
+    *,
+    out_dir: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """
+    Save a per-run Checkpoint Pack (`checkpoint_manifest.json` + numbered `contact_sheet.png`)
+    capturing scene-level metadata and asset references for fast `fix_scenes` regeneration.
+    """
+    c_dir = Path(cache_dir)
+    pack_dir = Path(out_dir) if out_dir is not None else (c_dir / "checkpoint_pack")
+    pack_dir.mkdir(parents=True, exist_ok=True)
+
+    contact_sheet_path = pack_dir / "contact_sheet.png"
+    generate_numbered_contact_sheet(manifest, c_dir, contact_sheet_path)
+
+    segments = sorted(manifest.get("segments") or [], key=lambda s: int(s.get("line_id", 0)))
+    scenes_meta: List[Dict[str, Any]] = []
+    for idx, seg in enumerate(segments, start=1):
+        lid = int(seg.get("line_id") or idx)
+        scenes_meta.append(
+            {
+                "scene_index": lid,
+                "line_id": lid,
+                "text_display": str(seg.get("text_display") or ""),
+                "text_tts": str(seg.get("text_tts") or ""),
+                "audio_path": str(seg.get("audio_path") or ""),
+                "scene_image_path": str(seg.get("scene_image_path") or ""),
+                "image_prompt": str(seg.get("image_prompt") or seg.get("prompt") or ""),
+                "start_sec": float(seg.get("start_sec", 0.0)),
+                "end_sec": float(seg.get("end_sec", 0.0)),
+            }
+        )
+
+    pack_manifest: Dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "mode": normalize_mode_code(str(manifest.get("mode") or "")),
+        "episode_id": str(manifest.get("episode_id") or ""),
+        "title": str(manifest.get("title") or ""),
+        "aspect_ratio": str(manifest.get("aspect_ratio") or "16:9"),
+        "width": int(manifest.get("width") or 1280),
+        "height": int(manifest.get("height") or 720),
+        "fps": int(manifest.get("fps") or 24),
+        "total_scenes": len(scenes_meta),
+        "contact_sheet": contact_sheet_path.name,
+        "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "scenes": scenes_meta,
+    }
+    manifest_path = pack_dir / "checkpoint_manifest.json"
+    manifest_path.write_text(json.dumps(pack_manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "checkpoint_dir": pack_dir,
+        "checkpoint_manifest": manifest_path,
+        "contact_sheet_png": contact_sheet_path,
+        "scene_count": len(scenes_meta),
+    }
 
 
 def unpack_segment_cache(zip_path: Union[str, Path], extract_dir: Union[str, Path]) -> Path:

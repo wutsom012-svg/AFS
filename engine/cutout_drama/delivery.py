@@ -161,6 +161,107 @@ def upload_file_to_drive_gas(
     return None
 
 
+def _extract_video_rotation(stream: Dict[str, Any]) -> int:
+    """Return display rotation degrees from ffprobe stream tags or side_data_list."""
+    if not isinstance(stream, dict):
+        return 0
+    tags = stream.get("tags") or {}
+    if isinstance(tags, dict) and tags.get("rotate") is not None:
+        try:
+            return int(round(float(tags["rotate"])))
+        except (ValueError, TypeError):
+            pass
+    for sd in stream.get("side_data_list") or []:
+        if isinstance(sd, dict) and sd.get("rotation") is not None:
+            try:
+                return int(round(float(sd["rotation"])))
+            except (ValueError, TypeError):
+                pass
+    return 0
+
+
+def ffprobe_video_meta(video_path: Path) -> Tuple[int, int, int]:
+    """Probe exact integer (width, height, duration_sec) from video via ffprobe, respecting rotation tags."""
+    import subprocess
+
+    w, h, dur = 0, 0, 1
+    try:
+        r = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height,duration:stream_tags=rotate:stream_side_data=rotation:format=duration",
+                "-of",
+                "json",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            info = json.loads(r.stdout)
+            streams = info.get("streams") or []
+            sdur = None
+            if streams:
+                st0 = streams[0]
+                pw = int(st0.get("width") or 0)
+                ph = int(st0.get("height") or 0)
+                if pw > 0 and ph > 0:
+                    rot = _extract_video_rotation(st0)
+                    if abs(rot) % 180 == 90:
+                        pw, ph = ph, pw
+                    w, h = pw, ph
+                sdur = st0.get("duration")
+            fdur = (info.get("format") or {}).get("duration")
+            raw_dur = fdur if fdur is not None else sdur
+            if raw_dur is not None:
+                dur = max(1, int(round(float(raw_dur))))
+    except Exception:
+        pass
+    return w, h, max(1, dur)
+
+
+def _prepare_tg_video_thumb(thumb_jpg: Optional[Path], video_mp4: Path, w: int, h: int) -> Optional[Path]:
+    """Build a Telegram-compliant <=320px JPEG thumbnail (<200 KB) preserving video aspect ratio."""
+    out_thumb = video_mp4.with_name(video_mp4.stem + "_tgthumb.jpg")
+    if thumb_jpg and thumb_jpg.exists():
+        try:
+            from PIL import Image
+
+            with Image.open(thumb_jpg) as im:
+                rgb = im.convert("RGB")
+                rgb.thumbnail((320, 320), Image.Resampling.LANCZOS)
+                rgb.save(out_thumb, format="JPEG", quality=82, optimize=True)
+            if out_thumb.exists() and 500 < out_thumb.stat().st_size <= 195_000:
+                return out_thumb
+        except Exception:
+            pass
+    try:
+        import subprocess
+
+        scale_expr = "scale=-2:320,setsar=1" if (h > 0 and w > 0 and h >= w) else "scale=320:-2,setsar=1"
+        r = subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error", "-ss", "1.0",
+                "-i", str(video_mp4), "-vframes", "1",
+                "-vf", scale_expr, "-q:v", "4", str(out_thumb),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        if r.returncode == 0 and out_thumb.exists() and 500 < out_thumb.stat().st_size <= 195_000:
+            return out_thumb
+    except Exception:
+        pass
+    return None
+
+
 def send_telegram_mode12_notification(
     caption: str,
     thumb_jpg: Optional[Path] = None,
@@ -181,18 +282,44 @@ def send_telegram_mode12_notification(
     if thread_id is not None:
         base_data["message_thread_id"] = thread_id
 
-    # If video <= 48 MB, send full MP4 directly; otherwise send crisp thumbnail + Drive link/summary
+    # If video <= 48 MB, send full MP4 directly with ffprobe width/height/duration so 16:9 never squishes
     if video_mp4 and video_mp4.exists() and video_mp4.stat().st_size <= 48 * 1024 * 1024:
         url = f"https://api.telegram.org/bot{token}/sendVideo"
-        data = dict(base_data, caption=caption[:1024], supports_streaming="true")
+        vw, vh, vdur = ffprobe_video_meta(video_mp4)
+        data: Dict[str, Any] = dict(
+            base_data,
+            caption=caption[:1024],
+            supports_streaming="true",
+            duration=int(vdur),
+        )
+        if vw > 0 and vh > 0:
+            data["width"] = int(vw)
+            data["height"] = int(vh)
+        tg_thumb = _prepare_tg_video_thumb(thumb_jpg, video_mp4, vw, vh)
+        print(
+            f"📐 [Mode 12 TG Meta] {vw}x{vh} | {vdur}s | supports_streaming=true | thumb={'OK' if tg_thumb else 'none'}",
+            flush=True,
+        )
         try:
             with video_mp4.open("rb") as vf:
-                r = requests.post(url, data=data, files={"video": (video_mp4.name, vf, "video/mp4")}, timeout=120)
+                files: Dict[str, Any] = {"video": (video_mp4.name, vf, "video/mp4")}
+                tf_handle = None
+                try:
+                    if tg_thumb and tg_thumb.exists():
+                        tf_handle = tg_thumb.open("rb")
+                        files["thumbnail"] = (tg_thumb.name, tf_handle, "image/jpeg")
+                    r = requests.post(url, data=data, files=files, timeout=120)
+                finally:
+                    if tf_handle:
+                        tf_handle.close()
             if r.status_code == 200:
                 print("✅ [Telegram] Sent Mode 12 video preview to Topic 12.", flush=True)
                 return True
         except Exception as exc:
             print(f"⚠️ [Telegram] Video upload fallback to photo: {exc}", flush=True)
+        finally:
+            if tg_thumb and tg_thumb.exists():
+                tg_thumb.unlink(missing_ok=True)
 
     if thumb_jpg and thumb_jpg.exists():
         url = f"https://api.telegram.org/bot{token}/sendPhoto"
