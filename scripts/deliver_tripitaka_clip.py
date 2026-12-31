@@ -80,8 +80,56 @@ def main() -> None:
         else:
             mode_code = "02"
 
+    def _trim_final_srt_pad_tail_for_longform(srt_raw: str, video_p: Path, mc: str) -> None:
+        """Trim trailing TTS pad_tail (<= 1.8s) off the final SRT cue for Mode 02/03 only (01/04 untouched)."""
+        if mc not in ("02", "03") or not srt_raw or not video_p.is_file():
+            return
+        sp = Path(srt_raw)
+        if not sp.is_file():
+            return
+        try:
+            import qc_gate as _qg
+
+            raw_txt = sp.read_text(encoding="utf-8")
+            cues = _qg.parse_srt_cues(raw_txt)
+            if not cues:
+                return
+            vid_dur = _qg.probe_video_duration(video_p) if hasattr(_qg, "probe_video_duration") else None
+            speech_end = _qg.detect_actual_speech_end_sec(
+                video_p,
+                intro_duration=0.0,
+                outro_duration=0.0,
+                total_duration=vid_dur,
+            )
+            if speech_end is None or speech_end <= 0.0:
+                return
+            last_idx, last_st, last_en, _ = cues[-1]
+            diff = last_en - float(speech_end)
+            if 0.15 < diff <= 1.80:
+                new_en = round(max(last_st + 0.20, float(speech_end)), 3)
+
+                def _fmt_ts(sec: float) -> str:
+                    ms = max(0, int(round(sec * 1000.0)))
+                    hh, rem = divmod(ms, 3600000)
+                    mm, rem = divmod(rem, 60000)
+                    ss, mmm = divmod(rem, 1000)
+                    return f"{hh:02d}:{mm:02d}:{ss:02d},{mmm:03d}"
+
+                lines_out: list[str] = []
+                for idx_c, st_c, en_c, txt_c in cues:
+                    eff_en = new_en if idx_c == last_idx else en_c
+                    lines_out.append(f"{idx_c}\n{_fmt_ts(st_c)} --> {_fmt_ts(eff_en)}\n{txt_c}\n")
+                sp.write_text("\n".join(lines_out), encoding="utf-8")
+                print(
+                    f"🔧 [Mode {mc} SRT Sync] Trimmed final cue #{last_idx} pad_tail: {last_en:.3f}s -> {new_en:.3f}s (speech_end={speech_end:.3f}s)",
+                    flush=True,
+                )
+        except Exception as _st_ex:
+            print(f"⚠️ [Mode {mc} SRT Sync] skip: {str(_st_ex)[:100]}", flush=True)
+
     prod_bundle: dict = {}
     if not is_draft:
+        _trim_final_srt_pad_tail_for_longform(str(meta.get("srt_path") or ""), mp4_cand, mode_code)
         try:
             import production_delivery as _pd
 
