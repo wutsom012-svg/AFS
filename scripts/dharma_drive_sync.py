@@ -56,6 +56,10 @@ MODE_TO_DRIVE_SUBFOLDER = {
     "THAI_MV_2D": "11_MVเพลงไทย_2D",
     "THAI_MV_SHORTS": "11_MVเพลงไทย_2D",
     "MV11": "11_MVเพลงไทย_2D",
+    # 12: ละครยาว 2.5D Paper-Cutout
+    "12": "12_ละครยาว_25D",
+    "MODE12": "12_ละครยาว_25D",
+    "CUTOUT_LONGFORM_DRAMA": "12_ละครยาว_25D",
     # 92: รวมคลิปรายสัปดาห์
     "AUTO_COMPILATION": "92_รวมคลิปรายสัปดาห์",
 }
@@ -71,6 +75,7 @@ _PREFIX_TO_MODE = (
     ("PHYSICS", "PHYSICS_ASMR"),
     ("ANIME", "AUTO_ANIME"),
     ("MV11", "THAI_MV_2D"),
+    ("MODE12", "CUTOUT_LONGFORM_DRAMA"),
     ("COMPILATION", "AUTO_COMPILATION"),
 )
 

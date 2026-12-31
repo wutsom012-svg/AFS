@@ -330,6 +330,9 @@ function inferDriveSubfolderFromFilename_(filename, storyMode) {
     'THAI_MV_2D': '11_MVเพลงไทย_2D',
     'THAI_MV_SHORTS': '11_MVเพลงไทย_2D',
     'MV11': '11_MVเพลงไทย_2D',
+    '12': '12_ละครยาว_25D',
+    'MODE12': '12_ละครยาว_25D',
+    'CUTOUT_LONGFORM_DRAMA': '12_ละครยาว_25D',
     'AUTO_COMPILATION': '92_รวมคลิปรายสัปดาห์'
   };
 
@@ -363,6 +366,8 @@ function inferDriveSubfolderFromFilename_(filename, storyMode) {
     baseFolder = '08_เกมฟิสิกส์_ASMR';
   } else if (nameUp.indexOf('MV11') === 0 || nameUp.indexOf('THAI_MV') === 0) {
     baseFolder = '11_MVเพลงไทย_2D';
+  } else if (nameUp.indexOf('MODE12') === 0 || nameUp.indexOf('CUTOUT_') === 0) {
+    baseFolder = '12_ละครยาว_25D';
   } else if (nameUp.indexOf('COMPILATION') === 0) {
     baseFolder = '92_รวมคลิปรายสัปดาห์';
   } else if (

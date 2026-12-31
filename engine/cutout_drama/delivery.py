@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 DRIVE_SUBFOLDER_DEFAULT = "12_ละครยาว_25D"
+MODE12_STORY_MODE = "CUTOUT_LONGFORM_DRAMA"
 
 
 def resolve_telegram_route(topic_key: str = "12") -> Tuple[str, str, Optional[int]]:
@@ -52,40 +53,111 @@ def resolve_telegram_route(topic_key: str = "12") -> Tuple[str, str, Optional[in
     return token, chat_id, thread_id
 
 
+def build_gas_upload_payload(
+    file_path: Path,
+    subfolder: str = DRIVE_SUBFOLDER_DEFAULT,
+    mime_type: str = "video/mp4",
+    *,
+    episode_code: str = "",
+    story_mode: str = MODE12_STORY_MODE,
+) -> Dict[str, Any]:
+    """
+    Build a GAS V7.6 organizer-compatible upload payload for `DHARMA_GAS_URL`:
+    - MP4 files use `action: "upload_episode_video"` -> saved directly to `Dharma_Finished_Videos/<subfolder>/<filename>`.
+    - Companion files (`_thumb.jpg`, `_chapters.txt`, `script.md`) use `action: "upload_episode_image"`
+      with `episode_code: ""` so GAS saves them directly inside `Dharma_Finished_Videos/<subfolder>/<filename>`
+      right alongside the MP4.
+    """
+    p = Path(file_path)
+    target_sub = str(subfolder or DRIVE_SUBFOLDER_DEFAULT).strip() or DRIVE_SUBFOLDER_DEFAULT
+    b64_data = base64.b64encode(p.read_bytes()).decode("ascii")
+    is_video = p.suffix.lower() == ".mp4" or str(mime_type).lower().startswith("video/")
+
+    if is_video:
+        return {
+            "action": "upload_episode_video",
+            "episode_code": episode_code or p.stem,
+            "story_mode": story_mode,
+            "subfolder": target_sub,
+            "filename": p.name,
+            "base64": b64_data,
+            "replace_existing": True,
+            "dedupe_policy": "archive_or_replace",
+        }
+
+    return {
+        "action": "upload_episode_image",
+        "episode_code": episode_code,
+        "story_mode": story_mode,
+        "subfolder": target_sub,
+        "filename": p.name,
+        "mime_type": mime_type,
+        "base64": b64_data,
+        "replace_existing": True,
+        "dedupe_policy": "archive_or_replace",
+    }
+
+
 def upload_file_to_drive_gas(
     file_path: Path,
     subfolder: str = DRIVE_SUBFOLDER_DEFAULT,
     mime_type: str = "video/mp4",
+    *,
+    episode_code: str = "",
+    story_mode: str = MODE12_STORY_MODE,
 ) -> Optional[str]:
-    """Upload file to Google Drive via DHARMA_GAS_URL webhook if configured."""
+    """Upload file to Google Drive (`Dharma_Finished_Videos/<subfolder>/`) via GAS V7.6 `DHARMA_GAS_URL`."""
     gas_url = os.getenv("DHARMA_GAS_URL", "").strip()
-    if not gas_url or not file_path.exists():
+    p = Path(file_path)
+    if not gas_url or not p.exists():
         return None
     try:
         import requests
     except Exception:
         return None
 
-    size_mb = file_path.stat().st_size / (1024 * 1024)
+    size_mb = p.stat().st_size / (1024 * 1024)
     if size_mb > 38.0:
-        # GAS base64 POST limit safety; still upload metadata/script/thumb and skip giant raw blob if over GAS cap
-        print(f"⚠️ [Drive] {file_path.name} is {size_mb:.1f} MB (>38 MB GAS limit); upload via Actions artifact.", flush=True)
+        # GAS base64 POST limit safety; still upload thumbnail/chapters/script and skip oversized raw blob
+        print(f"⚠️ [Drive] {p.name} is {size_mb:.1f} MB (>38 MB GAS limit); upload via Actions artifact.", flush=True)
         return None
 
-    payload = {
-        "action": "upload_file",
-        "subfolder": subfolder,
-        "filename": file_path.name,
-        "mimeType": mime_type,
-        "content_b64": base64.b64encode(file_path.read_bytes()).decode("ascii"),
-    }
-    try:
-        r = requests.post(gas_url, json=payload, timeout=120)
-        if r.status_code == 200:
-            data = r.json() if "json" in r.headers.get("content-type", "") else {"raw": r.text}
-            return str(data.get("url") or data.get("fileUrl") or data.get("id") or "uploaded")
-    except Exception as exc:
-        print(f"⚠️ [Drive] Upload warning for {file_path.name}: {exc}", flush=True)
+    payload = build_gas_upload_payload(
+        p,
+        subfolder=subfolder,
+        mime_type=mime_type,
+        episode_code=episode_code,
+        story_mode=story_mode,
+    )
+    timeout_pair = (30, 240) if payload["action"] == "upload_episode_video" else (20, 90)
+    for attempt in (1, 2):
+        try:
+            r = requests.post(gas_url, json=payload, timeout=timeout_pair)
+            if r.status_code != 200:
+                print(f"⚠️ [Drive] HTTP {r.status_code} for {p.name}: {r.text[:140]}", flush=True)
+                return None
+            data = r.json() if "json" in r.headers.get("content-type", "").lower() else json.loads(r.text)
+            if isinstance(data, dict) and data.get("ok") is False:
+                print(f"⚠️ [Drive] GAS rejected {p.name} ({payload['action']}): {data.get('error')}", flush=True)
+                return None
+            if isinstance(data, dict):
+                url = str(
+                    data.get("file_url")
+                    or data.get("folder_url")
+                    or data.get("url")
+                    or data.get("fileUrl")
+                    or data.get("file_id")
+                    or data.get("id")
+                    or ""
+                ).strip()
+                if url:
+                    print(f"☁️ [Drive] Uploaded {p.name} -> {subfolder}/ ({url})", flush=True)
+                    return url
+            return None
+        except Exception as exc:
+            print(f"⚠️ [Drive] Upload attempt {attempt}/2 warning for {p.name}: {exc}", flush=True)
+            if attempt == 2:
+                return None
     return None
 
 
@@ -146,9 +218,10 @@ def deliver_mode12_outputs(
     summary: Dict[str, Any],
     drive_subfolder: str = DRIVE_SUBFOLDER_DEFAULT,
 ) -> Dict[str, Any]:
-    """Upload deliverables to Google Drive (`12_ละครยาว_25D`) and notify Telegram Topic 12."""
+    """Upload MP4, _thumb.jpg, _chapters.txt, and script.md to Google Drive (`12_ละครยาว_25D`) & notify Topic 12."""
     mp4 = Path(summary["final_mp4"]) if summary.get("final_mp4") else None
     thumb = Path(summary["thumbnail_jpg"]) if summary.get("thumbnail_jpg") else None
+    chapters_txt = Path(summary["chapters_txt"]) if summary.get("chapters_txt") else None
     script_md = Path(summary["script_md"]) if summary.get("script_md") else None
 
     drive_links: Dict[str, Optional[str]] = {}
@@ -156,8 +229,14 @@ def deliver_mode12_outputs(
         drive_links["video"] = upload_file_to_drive_gas(mp4, subfolder=drive_subfolder, mime_type="video/mp4")
     if thumb and thumb.exists():
         drive_links["thumbnail"] = upload_file_to_drive_gas(thumb, subfolder=drive_subfolder, mime_type="image/jpeg")
+    if chapters_txt and chapters_txt.exists():
+        drive_links["chapters_txt"] = upload_file_to_drive_gas(
+            chapters_txt, subfolder=drive_subfolder, mime_type="text/plain; charset=utf-8"
+        )
     if script_md and script_md.exists():
-        drive_links["script_md"] = upload_file_to_drive_gas(script_md, subfolder=drive_subfolder, mime_type="text/markdown")
+        drive_links["script_md"] = upload_file_to_drive_gas(
+            script_md, subfolder=drive_subfolder, mime_type="text/markdown; charset=utf-8"
+        )
 
     title = summary.get("title", "Mode 12 Cutout Drama")
     mode = summary.get("mode", "auto_full")
@@ -170,6 +249,8 @@ def deliver_mode12_outputs(
         lines.append(f"⏱️ ความยาว: {dur:.1f} วินาที | 1920x1080 24fps")
     if drive_links.get("video"):
         lines.append(f"☁️ Drive ({drive_subfolder}): {drive_links['video']}")
+    elif drive_links.get("thumbnail"):
+        lines.append(f"🖼️ Drive Thumb ({drive_subfolder}): {drive_links['thumbnail']}")
     elif drive_links.get("script_md"):
         lines.append(f"📝 Script on Drive ({drive_subfolder}): {drive_links['script_md']}")
 

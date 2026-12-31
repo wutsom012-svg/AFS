@@ -1076,14 +1076,159 @@
     return { dx, dy, rot, op };
   }
 
+  // Crisp 0.18s reaction pop (scale 0.96 -> 1.03 -> 1.0) ONLY when starting speech or changing emotion
+  function computeReactionPop(dt) {
+    if (dt < 0 || dt > 0.18) return 1.0;
+    const p = dt / 0.18;
+    if (p < 0.45) {
+      return lerp(0.96, 1.03, easeOutCubic(p / 0.45));
+    }
+    return lerp(1.03, 1.0, easeInOutSine((p - 0.45) / 0.55));
+  }
+
+  // Subtle organic breathing (replaces stiff continuous up-down talking bob)
+  function computeOrganicBreathing(localT, phase = 0) {
+    const wave = Math.sin(localT * 1.85 + phase);
+    return {
+      scaleY: 1.0 + wave * 0.0055,
+      dy: wave * 1.4,
+    };
+  }
+
+  // Per-line Active Speaker Focus + emotion override + 0.18s reaction pop resolver
+  function resolveActiveSpeakerState(shot, tGlobal) {
+    const cues = (shot.speaker_cues && shot.speaker_cues.length)
+      ? shot.speaker_cues
+      : (shot.lines || []);
+    const baseEmotions = {};
+    for (const ch of shot.characters || []) {
+      baseEmotions[ch.id] = ch.emotion || 'neutral';
+    }
+
+    const currentEmotions = Object.assign({}, baseEmotions);
+    const lastPopTimeByChar = {};
+
+    let activeCue = null;
+    let activeSpeaker = 'narrator';
+    let activeType = 'narration';
+    let activeDialogueWeight = 0;
+
+    for (let i = 0; i < cues.length; i++) {
+      const cue = cues[i];
+      const spk = cue.active_speaker || cue.speaker || 'narrator';
+      const cType = cue.type || (spk === 'narrator' ? 'narration' : 'dialogue');
+      const cStart = Number(cue.start_sec ?? shot.voice_start_sec ?? shot.start_sec);
+      const cEnd = Number(cue.end_sec ?? shot.voice_end_sec ?? shot.end_sec);
+
+      if (tGlobal >= cStart && cType === 'dialogue' && spk !== 'narrator') {
+        const prevEmo = currentEmotions[spk];
+        const nextEmo = cue.emotion || prevEmo || 'neutral';
+        const emoChanged = prevEmo !== nextEmo;
+        currentEmotions[spk] = nextEmo;
+        // Trigger 0.18s reaction pop ONLY when character starts speaking or changes emotion
+        if (lastPopTimeByChar[spk] === undefined || cStart >= lastPopTimeByChar[spk] || emoChanged) {
+          lastPopTimeByChar[spk] = cStart;
+        }
+      }
+
+      if (tGlobal >= cStart - 0.03 && tGlobal <= cEnd + 0.08) {
+        activeCue = cue;
+        activeSpeaker = spk;
+        activeType = cType;
+        if (cType === 'dialogue' && spk !== 'narrator') {
+          const fadeIn = easeOutCubic(clamp01((tGlobal - cStart) / 0.22));
+          const fadeOut = tGlobal > cEnd ? 1.0 - easeOutCubic(clamp01((tGlobal - cEnd) / 0.16)) : 1.0;
+          activeDialogueWeight = clamp01(Math.min(fadeIn, fadeOut));
+        }
+      }
+    }
+
+    function getCharFocus(cid) {
+      const emo = currentEmotions[cid] || baseEmotions[cid] || 'neutral';
+      const isDialogueSpeaker = activeType === 'dialogue' && activeSpeaker === cid && activeDialogueWeight > 0.001;
+      const isListening = activeType === 'dialogue' && activeSpeaker !== 'narrator' && activeSpeaker !== cid && activeDialogueWeight > 0.001;
+      const popStart = lastPopTimeByChar[cid];
+      const popScale = popStart !== undefined ? computeReactionPop(tGlobal - popStart) : 1.0;
+
+      const focusW = isDialogueSpeaker ? activeDialogueWeight : 0;
+      const dimW = isListening ? activeDialogueWeight : 0;
+
+      const brightness = isDialogueSpeaker
+        ? lerp(1.0, 1.05, focusW)
+        : (isListening ? lerp(1.0, 0.75, dimW) : 1.0);
+      const saturate = isListening
+        ? lerp(1.0, 0.86, dimW)
+        : (isDialogueSpeaker ? lerp(1.0, 1.04, focusW) : 1.0);
+      const focusScale = isDialogueSpeaker
+        ? lerp(1.0, 1.04, focusW)
+        : (isListening ? lerp(1.0, 0.985, dimW) : 1.0);
+
+      return {
+        emotion: emo,
+        isDialogueSpeaker,
+        isListening,
+        focusW,
+        dimW,
+        brightness,
+        saturate,
+        focusScale,
+        popScale,
+      };
+    }
+
+    return {
+      activeCue,
+      activeSpeaker,
+      activeType,
+      activeDialogueWeight,
+      currentEmotions,
+      getCharFocus,
+    };
+  }
+
+  // Smooth deterministic camera focus push onto the active dialogue speaker
+  function computeSmoothFocusCamera(shot, tGlobal, slotBiasLookup) {
+    const cues = (shot.speaker_cues && shot.speaker_cues.length)
+      ? shot.speaker_cues
+      : (shot.lines || []);
+    let prevBias = 0;
+    let prevZoom = 0;
+    let curBias = 0;
+    let curZoom = 0;
+    let transStart = shot.start_sec;
+    const transDur = 0.28;
+
+    for (let i = 0; i < cues.length; i++) {
+      const cue = cues[i];
+      const cStart = Number(cue.start_sec ?? shot.start_sec);
+      const spk = cue.active_speaker || cue.speaker || 'narrator';
+      const cType = cue.type || (spk === 'narrator' ? 'narration' : 'dialogue');
+      const targetBias = (cType === 'dialogue' && spk !== 'narrator') ? (slotBiasLookup[spk] ?? 0) : 0;
+      const targetZoom = (cType === 'dialogue' && spk !== 'narrator') ? 0.045 : 0;
+
+      if (tGlobal >= cStart) {
+        prevBias = curBias;
+        prevZoom = curZoom;
+        curBias = targetBias;
+        curZoom = targetZoom;
+        transStart = cStart;
+      } else {
+        break;
+      }
+    }
+    const p = easeInOutSine(clamp01((tGlobal - transStart) / transDur));
+    return {
+      biasX: lerp(prevBias, curBias, p),
+      pushZoom: lerp(prevZoom, curZoom, p),
+    };
+  }
+
   function renderShot(shot, shotIndex, tGlobal) {
     resetAllLayers();
     const localT = Math.max(0, tGlobal - shot.start_sec);
     const dur = Math.max(0.5, shot.end_sec - shot.start_sec);
     const prog = clamp01(localT / dur);
-    const isSpeaking = tGlobal >= shot.voice_start_sec && tGlobal <= shot.voice_end_sec;
-    const talkBob = isSpeaking ? Math.sin(localT * 11.2) * 5.0 : Math.sin(localT * 2.1) * 1.8;
-    const breathScale = 1.0 + Math.sin(localT * 2.3) * 0.007;
+    const speakerState = resolveActiveSpeakerState(shot, tGlobal);
 
     const bgId = shot.bg || 'classroom_day';
     const bgSrc = STATE.bgMap[bgId] || Object.values(STATE.bgMap)[0];
@@ -1099,42 +1244,62 @@
     if (tpl === 'spotlight_monologue') {
       // Dramatic Zoom-In (1.0x -> 1.35x) with smooth BG Depth-of-Field blur increase
       const zoomP = easeInOutSine(prog);
-      const rigScale = lerp(1.02, 1.34, zoomP);
+      const hero = chars.find((c) => c.slot === 'center') || chars[0];
+      const bgLeft = chars.find((c) => c.slot === 'bg_left');
+      const bgRight = chars.find((c) => c.slot === 'bg_right');
+      const spotBiasMap = {};
+      if (bgLeft) spotBiasMap[bgLeft.id] = -0.55;
+      if (bgRight) spotBiasMap[bgRight.id] = 0.55;
+      if (hero) spotBiasMap[hero.id] = 0;
+      const focusCam = computeSmoothFocusCamera(shot, tGlobal, spotBiasMap);
+
+      const rigScale = lerp(1.02, 1.34, zoomP) + focusCam.pushZoom;
       const bgBlur = lerp(2.6, 8.8, zoomP);
-      dom.camRig.style.transformOrigin = '50% 38%';
-      dom.camRig.style.transform = `translate3d(0px, ${lerp(0, 26, zoomP).toFixed(2)}px, 0) scale(${rigScale.toFixed(4)})`;
+      dom.camRig.style.transformOrigin = `${(50 + focusCam.biasX * 14).toFixed(1)}% 38%`;
+      dom.camRig.style.transform = `translate3d(${(-focusCam.biasX * 22).toFixed(2)}px, ${lerp(0, 26, zoomP).toFixed(2)}px, 0) scale(${rigScale.toFixed(4)})`;
 
       dom.bgImg.style.transform = `translate3d(0px, 0px, 0) scale(${lerp(1.02, 1.12, zoomP).toFixed(4)})`;
       dom.bgImg.style.filter = `blur(${bgBlur.toFixed(2)}px) brightness(${lerp(0.62, 0.44, zoomP).toFixed(3)}) saturate(0.84)`;
       dom.bgDimmer.style.background = `rgba(12, 8, 6, ${lerp(0.24, 0.42, zoomP).toFixed(3)})`;
 
-      const bgLeft = chars.find((c) => c.slot === 'bg_left');
-      const bgRight = chars.find((c) => c.slot === 'bg_right');
       const midScale = lerp(0.95, 1.03, prog);
       if (bgLeft) {
-        setImgSrc(dom.midLeft, resolveChar(bgLeft.id, bgLeft.emotion));
+        const fL = speakerState.getCharFocus(bgLeft.id);
+        setImgSrc(dom.midLeft, resolveChar(bgLeft.id, fL.emotion));
         dom.midLeft.style.left = '240px';
-        dom.midLeft.style.opacity = '0.68';
-        dom.midLeft.style.transform = `translate3d(${(-24 * prog).toFixed(2)}px, 14px, 0) scale(${midScale.toFixed(4)})`;
+        dom.midLeft.style.opacity = fL.isDialogueSpeaker ? '0.96' : '0.68';
+        dom.midLeft.style.filter = fL.isDialogueSpeaker
+          ? `blur(0.6px) brightness(${fL.brightness.toFixed(3)}) saturate(${fL.saturate.toFixed(3)}) drop-shadow(0 16px 24px rgba(18,12,8,0.4))`
+          : 'blur(3.5px) brightness(0.68) saturate(0.86)';
+        dom.midLeft.style.transform = `translate3d(${(-24 * prog).toFixed(2)}px, 14px, 0) scale(${(midScale * fL.focusScale * fL.popScale).toFixed(4)})`;
       }
       if (bgRight) {
-        setImgSrc(dom.midRight, resolveChar(bgRight.id, bgRight.emotion));
+        const fR = speakerState.getCharFocus(bgRight.id);
+        setImgSrc(dom.midRight, resolveChar(bgRight.id, fR.emotion));
         dom.midRight.style.right = '240px';
-        dom.midRight.style.opacity = '0.68';
-        dom.midRight.style.transform = `translate3d(${(24 * prog).toFixed(2)}px, 14px, 0) scale(${midScale.toFixed(4)})`;
+        dom.midRight.style.opacity = fR.isDialogueSpeaker ? '0.96' : '0.68';
+        dom.midRight.style.filter = fR.isDialogueSpeaker
+          ? `blur(0.6px) brightness(${fR.brightness.toFixed(3)}) saturate(${fR.saturate.toFixed(3)}) drop-shadow(0 16px 24px rgba(18,12,8,0.4))`
+          : 'blur(3.5px) brightness(0.68) saturate(0.86)';
+        dom.midRight.style.transform = `translate3d(${(24 * prog).toFixed(2)}px, 14px, 0) scale(${(midScale * fR.focusScale * fR.popScale).toFixed(4)})`;
       }
 
       // Hero sits behind foreground desk inside room, framed waist-up as camera pushes in
-      const hero = chars.find((c) => c.slot === 'center') || chars[0];
       if (hero) {
         const el = dom.heroChars[0];
         const w = computePuppetWalk(localT, dur, -1, true);
-        setImgSrc(el, resolveChar(hero.id, hero.emotion));
+        const fH = speakerState.getCharFocus(hero.id);
+        const br = computeOrganicBreathing(localT, 0.2);
+        const scX = fH.focusScale * fH.popScale;
+        const scY = scX * br.scaleY;
+        setImgSrc(el, resolveChar(hero.id, fH.emotion));
         el.style.left = '50%';
         el.style.bottom = '-115px';
         el.style.height = '960px';
+        el.style.zIndex = fH.isDialogueSpeaker ? '32' : '30';
         el.style.opacity = w.op.toFixed(3);
-        el.style.transform = `translate3d(calc(-50% + ${w.dx.toFixed(2)}px), ${(w.dy - talkBob).toFixed(2)}px, 0) scale(${breathScale.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
+        el.style.filter = `brightness(${fH.brightness.toFixed(3)}) saturate(${fH.saturate.toFixed(3)}) drop-shadow(0 18px 26px rgba(18, 12, 8, 0.36))`;
+        el.style.transform = `translate3d(calc(-50% + ${w.dx.toFixed(2)}px), ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       }
 
       applyForegroundDesk(bgId, hasDeskBg, camX, 250);
@@ -1152,8 +1317,9 @@
       } else {
         openAmt = lerp(0.18, 1.0, easeOutQuart((localT - 1.25) / 1.05));
       }
+      const focusCam = computeSmoothFocusCamera(shot, tGlobal, {});
       const blurPx = lerp(18.0, 1.4, clamp01(openAmt * 1.05));
-      const rigScale = lerp(1.52, 1.26, easeOutCubic(prog));
+      const rigScale = lerp(1.52, 1.26, easeOutCubic(prog)) + focusCam.pushZoom;
       dom.camRig.style.transformOrigin = '50% 42%';
       dom.camRig.style.transform = `translate3d(0px, ${(18 * (1 - openAmt)).toFixed(2)}px, 0) scale(${rigScale.toFixed(4)})`;
 
@@ -1163,14 +1329,18 @@
       const hero = chars[0];
       if (hero) {
         const el = dom.heroChars[0];
-        setImgSrc(el, resolveChar(hero.id, hero.emotion));
-        const riseY = lerp(120, 0, easeOutCubic(openAmt)) - talkBob;
+        const fH = speakerState.getCharFocus(hero.id);
+        const br = computeOrganicBreathing(localT, 0.0);
+        const scX = fH.focusScale * fH.popScale;
+        const scY = scX * br.scaleY;
+        setImgSrc(el, resolveChar(hero.id, fH.emotion));
+        const riseY = lerp(120, 0, easeOutCubic(openAmt)) - br.dy;
         el.style.left = '50%';
         el.style.bottom = '-120px';
         el.style.height = '940px';
         el.style.opacity = `${clamp01(openAmt * 1.3).toFixed(3)}`;
-        el.style.filter = `blur(${(Math.max(0, blurPx - 1.4) * 0.65).toFixed(2)}px) drop-shadow(0 18px 26px rgba(22,14,8,0.34))`;
-        el.style.transform = `translate3d(-50%, ${riseY.toFixed(2)}px, 0) scale(${breathScale.toFixed(4)})`;
+        el.style.filter = `blur(${(Math.max(0, blurPx - 1.4) * 0.65).toFixed(2)}px) brightness(${fH.brightness.toFixed(3)}) drop-shadow(0 18px 26px rgba(22,14,8,0.34))`;
+        el.style.transform = `translate3d(-50%, ${riseY.toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)})`;
       }
 
       // Crisp foreground classroom desk IN FRONT OF hero
@@ -1193,8 +1363,9 @@
       dom.eyelidBottom.style.transform = `translate3d(0px, ${lidOffset.toFixed(2)}px, 0)`;
     } else if (tpl === 'paper_slam_montage') {
       const zoomP = easeInOutSine(prog);
+      const focusCam = computeSmoothFocusCamera(shot, tGlobal, {});
       dom.camRig.style.transformOrigin = '54% 48%';
-      dom.camRig.style.transform = `scale(${lerp(1.02, 1.12, zoomP).toFixed(4)})`;
+      dom.camRig.style.transform = `scale(${(lerp(1.02, 1.12, zoomP) + focusCam.pushZoom).toFixed(4)})`;
 
       dom.bgImg.style.transform = `scale(${lerp(1.06, 1.14, prog).toFixed(4)})`;
       dom.bgImg.style.filter = 'blur(5.2px) brightness(0.64)';
@@ -1205,12 +1376,17 @@
       if (hero) {
         const el = dom.heroChars[0];
         const w = computePuppetWalk(localT, dur, -1, true);
-        setImgSrc(el, resolveChar(hero.id, hero.emotion));
+        const fH = speakerState.getCharFocus(hero.id);
+        const br = computeOrganicBreathing(localT, 0.4);
+        const scX = fH.focusScale * fH.popScale;
+        const scY = scX * br.scaleY;
+        setImgSrc(el, resolveChar(hero.id, fH.emotion));
         el.style.left = '110px';
         el.style.bottom = '-120px';
         el.style.height = '960px';
         el.style.opacity = w.op.toFixed(3);
-        el.style.transform = `translate3d(${w.dx.toFixed(2)}px, ${(w.dy - talkBob).toFixed(2)}px, 0) scale(${breathScale.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
+        el.style.filter = `brightness(${fH.brightness.toFixed(3)}) saturate(${fH.saturate.toFixed(3)}) drop-shadow(0 18px 26px rgba(18, 12, 8, 0.36))`;
+        el.style.transform = `translate3d(${w.dx.toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       }
 
       applyForegroundDesk(bgId, true, 0, 240);
@@ -1259,8 +1435,9 @@
     } else if (tpl === 'hanging_profile_card') {
       // Medium Close-Up framing on hero left + Kraft string profile tag swaying right
       camX = lerp(-26, 26, easeInOutSine(prog));
+      const focusCam = computeSmoothFocusCamera(shot, tGlobal, {});
       dom.camRig.style.transformOrigin = '40% 42%';
-      dom.camRig.style.transform = `translate3d(${(-camX * 0.25).toFixed(2)}px, 0px, 0) scale(${lerp(1.16, 1.28, easeInOutSine(prog)).toFixed(4)})`;
+      dom.camRig.style.transform = `translate3d(${(-camX * 0.25).toFixed(2)}px, 0px, 0) scale(${(lerp(1.16, 1.28, easeInOutSine(prog)) + focusCam.pushZoom).toFixed(4)})`;
 
       dom.bgImg.style.transform = `translate3d(${(-camX * 0.30).toFixed(2)}px, 0px, 0) scale(${lerp(1.04, 1.11, prog).toFixed(4)})`;
       dom.bgImg.style.filter = 'blur(3.6px) brightness(0.88)';
@@ -1269,12 +1446,17 @@
       if (hero) {
         const el = dom.heroChars[0];
         const w = computePuppetWalk(localT, dur, -1, true);
-        setImgSrc(el, resolveChar(hero.id, hero.emotion));
+        const fH = speakerState.getCharFocus(hero.id);
+        const br = computeOrganicBreathing(localT, 0.7);
+        const scX = fH.focusScale * fH.popScale;
+        const scY = scX * br.scaleY;
+        setImgSrc(el, resolveChar(hero.id, fH.emotion));
         el.style.left = '300px';
         el.style.bottom = '-140px';
         el.style.height = '980px';
         el.style.opacity = w.op.toFixed(3);
-        el.style.transform = `translate3d(${(w.dx - camX * 0.22).toFixed(2)}px, ${(w.dy - talkBob).toFixed(2)}px, 0) scale(${breathScale.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
+        el.style.filter = `brightness(${fH.brightness.toFixed(3)}) saturate(${fH.saturate.toFixed(3)}) drop-shadow(0 18px 26px rgba(18, 12, 8, 0.36))`;
+        el.style.transform = `translate3d(${(w.dx - camX * 0.22).toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       }
 
       applyForegroundDesk(bgId, hasDeskBg, camX, 200);
@@ -1297,104 +1479,108 @@
       dom.tagWrap.style.opacity = `${clamp01(localT / 0.2).toFixed(3)}`;
       dom.tagWrap.style.transform = `translate3d(0px, ${dropY.toFixed(2)}px, 0) rotate(${swayDeg.toFixed(2)}deg)`;
     } else if (tpl === 'two_shot_dialogue') {
-      // Alternate cleanly between Medium Close-Up (1.45x-1.65x waist-up on speaker!) and Slow 2.5D Parallax Push
+      // Dynamic Active Speaker Focus two-shot: smooth camera push, brightness(1.05)+scale(1.04) on speaker, brightness(0.75) on listener, dynamic emotion swap
       const leftChar = chars.find((c) => c.slot === 'left') || chars[0];
       const rightChar = chars.find((c) => c.slot === 'right') || chars[1];
-      const speakerId = shot.speaker || (leftChar && leftChar.id);
-      const speakerIsRight = Boolean(rightChar && rightChar.id === speakerId && (!leftChar || leftChar.id !== speakerId));
-      const useMediumCloseup = (shotIndex % 2 === 0) || chars.length === 1;
+      const slotBias = {};
+      if (leftChar) slotBias[leftChar.id] = chars.length === 1 ? 0 : -1;
+      if (rightChar) slotBias[rightChar.id] = 1;
+      const focusCam = computeSmoothFocusCamera(shot, tGlobal, slotBias);
 
-      if (useMediumCloseup) {
-        // Medium Close-Up (1.45x -> 1.62x waist-up framing biased toward active speaker)
-        const cuScale = lerp(1.45, 1.60, easeInOutSine(prog));
-        const originX = chars.length === 1 ? '50%' : (speakerIsRight ? '69%' : '31%');
-        camX = lerp(speakerIsRight ? -18 : 18, speakerIsRight ? 26 : -26, easeInOutSine(prog));
-        dom.camRig.style.transformOrigin = `${originX} 36%`;
-        dom.camRig.style.transform = `translate3d(${(-camX * 0.4).toFixed(2)}px, 14px, 0) scale(${cuScale.toFixed(4)})`;
-        dom.bgImg.style.transform = `translate3d(${(-camX * 0.30).toFixed(2)}px, 0px, 0) scale(${lerp(1.03, 1.09, prog).toFixed(4)})`;
-        dom.bgImg.style.filter = 'blur(4.6px) brightness(0.86)';
-      } else {
-        // Dynamic Two-Shot Dramatic Zoom-In (1.06x -> 1.24x with foreground desk depth)
-        const zScale = lerp(1.06, 1.24, easeInOutSine(prog));
-        camX = lerp(-24, 24, easeInOutSine(prog));
-        dom.camRig.style.transformOrigin = speakerIsRight ? '56% 42%' : '44% 42%';
-        dom.camRig.style.transform = `translate3d(${(-camX * 0.3).toFixed(2)}px, 0px, 0) scale(${zScale.toFixed(4)})`;
-        dom.bgImg.style.transform = `translate3d(${(-camX * 0.30).toFixed(2)}px, 0px, 0) scale(${lerp(1.03, 1.09, prog).toFixed(4)})`;
-        dom.bgImg.style.filter = 'blur(2.8px) brightness(0.92)';
-      }
+      const baseScale = lerp(1.08, 1.22, easeInOutSine(prog));
+      const rigScale = baseScale + focusCam.pushZoom;
+      const originX = 50 + focusCam.biasX * 14;
+      camX = lerp(-18, 18, easeInOutSine(prog)) + focusCam.biasX * 36;
+      dom.camRig.style.transformOrigin = `${originX.toFixed(1)}% 40%`;
+      dom.camRig.style.transform = `translate3d(${(-focusCam.biasX * 26).toFixed(2)}px, ${(focusCam.pushZoom * 180).toFixed(2)}px, 0) scale(${rigScale.toFixed(4)})`;
+      dom.bgImg.style.transform = `translate3d(${(-camX * 0.30).toFixed(2)}px, 0px, 0) scale(${lerp(1.03, 1.09, prog).toFixed(4)})`;
+      dom.bgImg.style.filter = 'blur(3.2px) brightness(0.90)';
 
       if (leftChar) {
         const el = dom.heroChars[0];
-        const active = leftChar.id === speakerId;
+        const fL = speakerState.getCharFocus(leftChar.id);
         const w = computePuppetWalk(localT, dur, -1, true);
-        setImgSrc(el, resolveChar(leftChar.id, leftChar.emotion));
-        const bob = active ? talkBob : Math.sin(localT * 2.0 + 1.0) * 1.6;
-        const sc = (active ? 1.04 : 0.96) * breathScale;
+        const br = computeOrganicBreathing(localT, 0.3);
+        const scX = fL.focusScale * fL.popScale;
+        const scY = scX * br.scaleY;
+        setImgSrc(el, resolveChar(leftChar.id, fL.emotion));
         el.style.left = chars.length === 1 ? '50%' : '310px';
         el.style.bottom = '-125px';
         el.style.height = '940px';
+        el.style.zIndex = fL.isDialogueSpeaker ? '32' : '30';
         el.style.opacity = w.op.toFixed(3);
-        el.style.filter = active
-          ? 'brightness(1.04) drop-shadow(0 18px 28px rgba(20,12,6,0.40))'
-          : 'brightness(0.80) saturate(0.88) blur(1.0px) drop-shadow(0 14px 20px rgba(20,12,6,0.28))';
-        const baseX = chars.length === 1 ? `calc(-50% + ${w.dx.toFixed(2)}px)` : `${(w.dx + 12 * prog).toFixed(2)}px`;
-        el.style.transform = `translate3d(${baseX}, ${(w.dy - bob).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
+        el.style.filter = fL.isListening
+          ? `brightness(${fL.brightness.toFixed(3)}) saturate(${fL.saturate.toFixed(3)}) drop-shadow(0 14px 20px rgba(20,12,6,0.28))`
+          : `brightness(${fL.brightness.toFixed(3)}) saturate(${fL.saturate.toFixed(3)}) drop-shadow(0 18px 28px rgba(20,12,6,0.42))`;
+        const baseX = chars.length === 1 ? `calc(-50% + ${w.dx.toFixed(2)}px)` : `${(w.dx + 10 * prog).toFixed(2)}px`;
+        el.style.transform = `translate3d(${baseX}, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       }
 
       if (rightChar) {
         const el = dom.heroChars[1];
-        const active = rightChar.id === speakerId;
+        const fR = speakerState.getCharFocus(rightChar.id);
         const w = computePuppetWalk(localT, dur, 1, true);
-        setImgSrc(el, resolveChar(rightChar.id, rightChar.emotion));
-        const bob = active ? talkBob : Math.sin(localT * 2.0 + 2.2) * 1.6;
-        const sc = (active ? 1.04 : 0.96) * breathScale;
+        const br = computeOrganicBreathing(localT, 2.1);
+        const scX = fR.focusScale * fR.popScale;
+        const scY = scX * br.scaleY;
+        setImgSrc(el, resolveChar(rightChar.id, fR.emotion));
         el.style.left = '1120px';
         el.style.bottom = '-125px';
         el.style.height = '940px';
+        el.style.zIndex = fR.isDialogueSpeaker ? '32' : '30';
         el.style.opacity = w.op.toFixed(3);
-        el.style.filter = active
-          ? 'brightness(1.04) drop-shadow(0 18px 28px rgba(20,12,6,0.40))'
-          : 'brightness(0.80) saturate(0.88) blur(1.0px) drop-shadow(0 14px 20px rgba(20,12,6,0.28))';
-        el.style.transform = `translate3d(${(w.dx - 12 * prog).toFixed(2)}px, ${(w.dy - bob).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
+        el.style.filter = fR.isListening
+          ? `brightness(${fR.brightness.toFixed(3)}) saturate(${fR.saturate.toFixed(3)}) drop-shadow(0 14px 20px rgba(20,12,6,0.28))`
+          : `brightness(${fR.brightness.toFixed(3)}) saturate(${fR.saturate.toFixed(3)}) drop-shadow(0 18px 28px rgba(20,12,6,0.42))`;
+        el.style.transform = `translate3d(${(w.dx - 10 * prog).toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       }
 
-      // Foreground desk/table/railing in front of characters (taller during 1.45-1.60x Medium Close-Up so desk edge stays visible!)
-      applyForegroundDesk(bgId, hasDeskBg, camX, useMediumCloseup ? 320 : 240);
+      applyForegroundDesk(bgId, hasDeskBg, camX, 240);
 
       // Center desk prop sits ON TOP of foreground desk above subtitle pill
       if (props[0] && STATE.propMap[props[0]]) {
         const pEl = dom.heroProps[0];
         setImgSrc(pEl, STATE.propMap[props[0]]);
         pEl.style.left = '50%';
-        pEl.style.bottom = useMediumCloseup ? '210px' : '155px';
-        pEl.style.height = useMediumCloseup ? '195px' : '220px';
+        pEl.style.bottom = '155px';
+        pEl.style.height = '220px';
         pEl.style.opacity = '0.96';
         pEl.style.transform = `translate3d(calc(-50% + ${(-camX * 1.12).toFixed(2)}px), 0px, 0)`;
       }
     } else if (tpl === 'group_classroom_pan') {
-      // Slow 2.5D Parallax Pan across classroom cast behind foreground desk
+      // Slow 2.5D Parallax Pan across classroom cast with smooth Active Speaker Focus
       const panEase = easeInOutSine(prog);
-      camX = lerp(-135, 135, panEase);
-      dom.camRig.style.transformOrigin = '50% 45%';
-      dom.camRig.style.transform = `scale(${lerp(1.06, 1.14, panEase).toFixed(4)})`;
+      const slotsX = [170, 610, 1050, 1460];
+      const panBiasLookup = {};
+      chars.slice(0, 4).forEach((ch, idx) => {
+        panBiasLookup[ch.id] = lerp(-1, 1, idx / Math.max(1, Math.min(4, chars.length) - 1));
+      });
+      const focusCam = computeSmoothFocusCamera(shot, tGlobal, panBiasLookup);
+
+      camX = lerp(-115, 115, panEase) + focusCam.biasX * 42;
+      dom.camRig.style.transformOrigin = `${(50 + focusCam.biasX * 18).toFixed(1)}% 44%`;
+      dom.camRig.style.transform = `translate3d(${(-focusCam.biasX * 22).toFixed(2)}px, 0px, 0) scale(${(lerp(1.06, 1.13, panEase) + focusCam.pushZoom).toFixed(4)})`;
 
       dom.bgImg.style.transform = `translate3d(${(-camX * 0.35).toFixed(2)}px, 0px, 0) scale(1.12)`;
       dom.bgImg.style.filter = 'blur(2.0px) brightness(0.94)';
 
-      const slotsX = [170, 610, 1050, 1460];
       chars.slice(0, 4).forEach((ch, idx) => {
         const el = dom.heroChars[idx];
+        const fC = speakerState.getCharFocus(ch.id);
         const w = computePuppetWalk(localT, dur, idx < 2 ? -1 : 1, idx === 0 || idx === 3);
-        setImgSrc(el, resolveChar(ch.id, ch.emotion));
-        const active = ch.id === shot.speaker;
-        const bob = active ? talkBob : Math.sin(localT * 2.3 + idx * 1.4) * 2.0;
+        const br = computeOrganicBreathing(localT, idx * 1.45);
+        const scX = fC.focusScale * fC.popScale;
+        const scY = scX * br.scaleY;
+        setImgSrc(el, resolveChar(ch.id, fC.emotion));
         const depthFactor = idx % 2 === 0 ? 0.78 : 1.04;
         const x = slotsX[idx] - camX * depthFactor * 0.58 + w.dx;
         el.style.left = `${x.toFixed(2)}px`;
         el.style.bottom = '-110px';
         el.style.height = idx % 2 === 0 ? '860px' : '900px';
+        el.style.zIndex = fC.isDialogueSpeaker ? '32' : '30';
         el.style.opacity = w.op.toFixed(3);
-        el.style.transform = `translate3d(0px, ${(w.dy - bob).toFixed(2)}px, 0) scale(${breathScale.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
+        el.style.filter = `brightness(${fC.brightness.toFixed(3)}) saturate(${fC.saturate.toFixed(3)}) drop-shadow(0 18px 26px rgba(18, 12, 8, 0.36))`;
+        el.style.transform = `translate3d(0px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
       });
 
       applyForegroundDesk(bgId, hasDeskBg, camX, 225);
@@ -1447,16 +1633,16 @@
     // 1-line bottom Thai subtitle synced to active cue
     let activeSub = null;
     for (const cue of shot.subtitles || []) {
-      if (tGlobal >= cue.start_sec - 0.04 && tGlobal <= cue.end_sec + 0.12) {
+      if (tGlobal >= cue.start_sec - 0.04 && tGlobal <= cue.end_sec + 0.10) {
         activeSub = cue;
         break;
       }
     }
     if (activeSub && activeSub.text) {
       dom.subPill.textContent = activeSub.text;
-      const fadeIn = clamp01((tGlobal - (activeSub.start_sec - 0.04)) / 0.14);
+      const fadeIn = clamp01((tGlobal - (activeSub.start_sec - 0.04)) / 0.12);
       dom.subWrap.style.opacity = fadeIn.toFixed(3);
-      dom.subWrap.style.transform = `translate3d(0px, ${(lerp(8, 0, fadeIn)).toFixed(2)}px, 0)`;
+      dom.subWrap.style.transform = `translate3d(0px, ${(lerp(6, 0, fadeIn)).toFixed(2)}px, 0)`;
     } else {
       dom.subWrap.style.opacity = '0';
     }

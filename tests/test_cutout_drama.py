@@ -385,8 +385,310 @@ class TestCutoutDramaMode12(unittest.TestCase):
             "computePuppetWalk",
             "applyForegroundDesk",
             "applyLivingAtmosphereAndMood",
+            "computeReactionPop",
+            "computeOrganicBreathing",
+            "resolveActiveSpeakerState",
+            "computeSmoothFocusCamera",
         ):
             self.assertIn(token, tpl, f"Missing living 2.5D cinema feature {token} in template.html")
+        # Stiff continuous talking bob must be removed
+        self.assertNotIn("localT * 11.2", tpl, "Stiff continuous up-down talkBob should be replaced with organic breathing + 0.18s reaction pop")
+
+    def test_strict_narrator_vs_dialogue_separation(self) -> None:
+        from engine.cutout_drama import audio_mixer as am12
+        from engine.cutout_drama.story_writer import (
+            enforce_narrator_speaker_rule,
+            looks_like_narration,
+        )
+
+        manifest = load_manifest()
+
+        # Exact requested voice mapping
+        self.assertEqual(am12.GEMINI_VOICE_CAST["narrator"]["voice"], "Puck")
+        self.assertEqual(am12.GEMINI_VOICE_CAST["pete"]["voice"], "Puck")
+        self.assertEqual(am12.GEMINI_VOICE_CAST["may"]["voice"], "Aoede")
+        self.assertEqual(am12.GEMINI_VOICE_CAST["ton"]["voice"], "Fenrir")
+        self.assertEqual(am12.GEMINI_VOICE_CAST["kru_somchai"]["voice"], "Charon")
+        self.assertEqual(am12.GEMINI_VOICE_CAST["mom"]["voice"], "Leda")
+
+        # (a) Narration lines MUST NEVER be assigned to non-narrator voices
+        bad_narration_cases = [
+            {"speaker": "may", "type": "narration", "text": "เมย์มองโจทย์ที่ผมทำเสร็จในสองนาที", "emotion": "shock"},
+            {"speaker": "may", "type": "dialogue", "text": "เมย์มองโจทย์ที่ผมทำเสร็จในสองนาที แล้วถามเสียงหลงว่านายไปซุ่มอ่านมาจากไหน", "emotion": "shock"},
+            {"speaker": "ton", "type": "dialogue", "text": "ผมสะดุ้งตื่นกลางห้องเรียน ม.6", "emotion": "shock"},
+            {"speaker": "kru_somchai", "type": "narration", "text": "ทั้งห้องเริ่มฮึดตามกันหมด", "emotion": "proud"},
+            {"speaker": "mom", "type": "dialogue", "text": "แม่เปิดประตูห้องเบาๆ พร้อมแก้วนมอุ่น", "emotion": "worried"},
+        ]
+        for bad_line in bad_narration_cases:
+            fixed = enforce_narrator_speaker_rule(bad_line)
+            self.assertEqual(fixed["speaker"], "narrator", f"Expected narrator for {bad_line}")
+            self.assertEqual(fixed["type"], "narration", f"Expected narration type for {bad_line}")
+            spk, voice = am12.resolve_line_speaker_and_voice(bad_line["speaker"], line_type="narration")
+            self.assertEqual((spk, voice), ("narrator", "Puck"))
+
+        # Validation rejects narration assigned to non-narrator
+        invalid_shot = {
+            "shot_id": "ch01_bad_narr",
+            "template": "two_shot_dialogue",
+            "bg": "library_tutor",
+            "speaker": "may",
+            "characters": [{"id": "pete", "emotion": "neutral", "slot": "left"}, {"id": "may", "emotion": "shock", "slot": "right"}],
+            "props": [],
+            "bgm": "study_focus",
+            "sfx": "none",
+            "lines": [
+                {"speaker": "may", "type": "narration", "text": "เมย์มองโจทย์ที่ผมทำเสร็จ", "emotion": "shock"},
+            ],
+            "narration": "เมย์มองโจทย์ที่ผมทำเสร็จ",
+        }
+        errs = validate_shot(invalid_shot, manifest)
+        self.assertTrue(any("narrator" in e for e in errs), f"Expected narrator validation error, got {errs}")
+
+        # Actual spoken dialogue keeps character speaker & voice
+        may_dialogue = enforce_narrator_speaker_rule(
+            {"speaker": "may", "type": "dialogue", "text": "นายไปซุ่มอ่านมาจากไหน!?", "emotion": "shock"}
+        )
+        self.assertEqual(may_dialogue["speaker"], "may")
+        self.assertEqual(may_dialogue["type"], "dialogue")
+        self.assertFalse(looks_like_narration(may_dialogue["text"], "may"))
+        self.assertEqual(am12.resolve_line_speaker_and_voice("may", line_type="dialogue"), ("may", "Aoede"))
+
+        # Every generated script (1-min smoke & 25-min full) strictly separates narrator vs dialogue
+        for mins in (1, 25):
+            bible = generate_story_bible(topic=DEFAULT_TOPIC, target_minutes=mins, use_llm=False)
+            dialogue_speakers = set()
+            for ch in bible["chapters"]:
+                for sh in ch["shots"]:
+                    self.assertTrue(sh.get("lines"), f"Shot {sh['shot_id']} missing lines list")
+                    for ln in sh["lines"]:
+                        if ln["type"] == "narration":
+                            self.assertEqual(ln["speaker"], "narrator")
+                        else:
+                            self.assertNotEqual(ln["speaker"], "narrator")
+                            dialogue_speakers.add(ln["speaker"])
+            self.assertIn("pete", dialogue_speakers)
+            self.assertIn("may", dialogue_speakers)
+
+        # Brisk pacing prompt check (no dragging pauses)
+        prompt = am12.build_gemini_tts_prompt(
+            "เดี๋ยวนะพีท นายไปซุ่มอ่านโจทย์ข้อนี้มาจากไหน",
+            speaker="may",
+            mood="study_focus",
+            emotion="shock",
+            line_type="dialogue",
+        )
+        self.assertIn("brisk", prompt.lower())
+        self.assertIn("NO drawn-out vowels", prompt)
+        self.assertNotIn("subtle suspenseful pauses", prompt)
+        self.assertNotIn("gentle breathing pauses", prompt)
+
+    def test_multiline_shot_audio_and_active_speaker_timeline(self) -> None:
+        import base64
+        import numpy as np
+        from engine.cutout_drama import audio_mixer as am12
+        from engine.cutout_drama.scene_renderer import (
+            _collect_chapter_asset_urls,
+            prepare_stage_chapter_payload,
+        )
+
+        manifest = load_manifest()
+        chapter = {
+            "chapter_id": 2,
+            "title": "บทที่ 2 เดิมพันห้องติวกับตัวท็อป",
+            "bgm": "study_focus",
+            "shots": [
+                {
+                    "shot_id": "ch02_s01",
+                    "template": "two_shot_dialogue",
+                    "bg": "library_tutor",
+                    "speaker": "narrator",
+                    "characters": [
+                        {"id": "pete", "emotion": "smirk", "slot": "left"},
+                        {"id": "may", "emotion": "shock", "slot": "right"},
+                    ],
+                    "props": ["stack_books"],
+                    "bgm": "study_focus",
+                    "sfx": "pen_write",
+                    "lines": [
+                        {"speaker": "narrator", "type": "narration", "text": "เมย์จ้องกระดาษทดที่ผมเพิ่งเขียนเสร็จจนตาค้าง", "emotion": "neutral"},
+                        {"speaker": "may", "type": "dialogue", "text": "เดี๋ยวนะพีท นายไปซุ่มอ่านมาจากไหน", "emotion": "shock"},
+                        {"speaker": "pete", "type": "dialogue", "text": "แค่จับทางข้อสอบได้นิดหน่อย ลองดูบรรทัดที่สามสิ", "emotion": "smirk"},
+                        {"speaker": "may", "type": "dialogue", "text": "บ้าไปแล้ว นี่มันวิธีคิดระดับค่ายโอลิมปิกเลยนะ", "emotion": "serious"},
+                    ],
+                    "narration": "เมย์จ้องกระดาษทดที่ผมเพิ่งเขียนเสร็จจนตาค้าง เดี๋ยวนะพีท นายไปซุ่มอ่านมาจากไหน",
+                }
+            ],
+        }
+
+        sr_in = 24000
+        t_arr = np.linspace(0.0, 1.0, sr_in, dtype=np.float32)
+        pcm_bytes = (np.sin(2.0 * np.pi * 240.0 * t_arr) * 16000.0).astype("<i2").tobytes()
+        b64_pcm = base64.b64encode(pcm_bytes).decode("ascii")
+
+        requested_voices: list[str] = []
+
+        class _FakeResp:
+            status_code = 200
+
+            def json(self):
+                return {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "inlineData": {
+                                            "mimeType": "audio/L16;rate=24000",
+                                            "data": b64_pcm,
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+
+        def fake_post(url, json=None, timeout=None):
+            voice_name = json["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"]
+            requested_voices.append(voice_name)
+            return _FakeResp()
+
+        am12._KEY_COOLDOWN_UNTIL.clear()
+        am12._KEY_RR_INDEX = 0
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(
+            os.environ, {"GEMINI_API_KEYS": "KEY_TEST_1", "GEMINI_API_KEY": ""}, clear=False
+        ), mock.patch.object(am12.requests, "post", side_effect=fake_post):
+            tl = am12.mix_chapter_audio(chapter, work_dir=Path(td), allow_offline_fallback=False)
+
+        self.assertEqual(requested_voices, ["Puck", "Aoede", "Puck", "Aoede"])
+        timed_shot = tl["shots"][0]
+        self.assertEqual(len(timed_shot["lines"]), 4)
+        self.assertEqual(len(timed_shot["speaker_cues"]), 4)
+
+        # Verify crisp natural turn-taking gaps (strictly within 0.15s–0.22s)
+        lines = timed_shot["lines"]
+        for prev_ln, next_ln in zip(lines, lines[1:]):
+            gap = round(next_ln["start_sec"] - prev_ln["end_sec"], 3)
+            self.assertGreaterEqual(gap, 0.15, f"Turn gap too short: {gap}s")
+            self.assertLessEqual(gap, 0.22, f"Turn gap too long: {gap}s")
+
+        # Verify exact active_speaker + emotion cues & subtitle alignment
+        self.assertEqual(
+            [(c["active_speaker"], c["type"], c["emotion"]) for c in timed_shot["speaker_cues"]],
+            [
+                ("narrator", "narration", "neutral"),
+                ("may", "dialogue", "shock"),
+                ("pete", "dialogue", "smirk"),
+                ("may", "dialogue", "serious"),
+            ],
+        )
+        self.assertGreaterEqual(len(timed_shot["subtitles"]), 4)
+        self.assertEqual(timed_shot["subtitles"][0]["active_speaker"], "narrator")
+        self.assertEqual(timed_shot["subtitles"][-1]["active_speaker"], "may")
+
+        # Verify scene_renderer preloads mid-shot emotion sprite (`may/serious.png`)
+        stage_payload = prepare_stage_chapter_payload(tl)
+        urls = _collect_chapter_asset_urls(stage_payload, manifest, "file:///assets")
+        self.assertTrue(any(u.endswith("characters/may/serious.png") for u in urls))
+        self.assertTrue(any(u.endswith("characters/may/shock.png") for u in urls))
+
+    def test_drive_gas_v76_upload_payload_and_delivery(self) -> None:
+        import base64
+        from engine.cutout_drama.delivery import (
+            DRIVE_SUBFOLDER_DEFAULT,
+            build_gas_upload_payload,
+            deliver_mode12_outputs,
+        )
+
+        self.assertEqual(DRIVE_SUBFOLDER_DEFAULT, "12_ละครยาว_25D")
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            mp4 = tmp / "mode12_demo.mp4"
+            thumb = tmp / "mode12_demo_thumb.jpg"
+            chapters_txt = tmp / "mode12_demo_chapters.txt"
+            script_md = tmp / "script.md"
+
+            mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 64)
+            thumb.write_bytes(b"\xff\xd8\xff\xe0" + b"1" * 64)
+            chapters_txt.write_text("00:00 บทที่ 1\n00:25 บทที่ 2\n", encoding="utf-8")
+            script_md.write_text("# Demo\n", encoding="utf-8")
+
+            # Verify exact GAS V7.6 organizer payloads
+            vid_payload = build_gas_upload_payload(mp4, subfolder=DRIVE_SUBFOLDER_DEFAULT, mime_type="video/mp4")
+            self.assertEqual(vid_payload["action"], "upload_episode_video")
+            self.assertEqual(vid_payload["subfolder"], "12_ละครยาว_25D")
+            self.assertEqual(vid_payload["filename"], "mode12_demo.mp4")
+            self.assertEqual(base64.b64decode(vid_payload["base64"]), mp4.read_bytes())
+            self.assertTrue(vid_payload["replace_existing"])
+
+            thumb_payload = build_gas_upload_payload(thumb, subfolder=DRIVE_SUBFOLDER_DEFAULT, mime_type="image/jpeg")
+            self.assertEqual(thumb_payload["action"], "upload_episode_image")
+            self.assertEqual(thumb_payload["subfolder"], "12_ละครยาว_25D")
+            self.assertEqual(thumb_payload["episode_code"], "")
+            self.assertEqual(thumb_payload["mime_type"], "image/jpeg")
+            self.assertEqual(thumb_payload["filename"], "mode12_demo_thumb.jpg")
+
+            chap_payload = build_gas_upload_payload(
+                chapters_txt, subfolder=DRIVE_SUBFOLDER_DEFAULT, mime_type="text/plain; charset=utf-8"
+            )
+            self.assertEqual(chap_payload["action"], "upload_episode_image")
+            self.assertEqual(chap_payload["subfolder"], "12_ละครยาว_25D")
+            self.assertEqual(chap_payload["mime_type"], "text/plain; charset=utf-8")
+            self.assertEqual(chap_payload["filename"], "mode12_demo_chapters.txt")
+
+            # Verify deliver_mode12_outputs posts MP4, _thumb.jpg, _chapters.txt, and script.md to DHARMA_GAS_URL
+            posted: list[dict] = []
+
+            class _FakeGasResp:
+                status_code = 200
+                headers = {"content-type": "application/json"}
+
+                def __init__(self, fname: str):
+                    self._fname = fname
+
+                def json(self):
+                    return {"ok": True, "file_url": f"https://drive.google.com/file/d/{self._fname}/view"}
+
+            def fake_post(url, json=None, timeout=None, **kwargs):
+                if "gas.example" in url:
+                    posted.append(json)
+                    return _FakeGasResp(json["filename"])
+                raise AssertionError(f"Unexpected URL {url}")
+
+            summary = {
+                "title": "ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level",
+                "mode": "auto_full",
+                "duration_sec": 45.0,
+                "final_mp4": str(mp4),
+                "thumbnail_jpg": str(thumb),
+                "chapters_txt": str(chapters_txt),
+                "script_md": str(script_md),
+            }
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "DHARMA_GAS_URL": "https://gas.example/exec",
+                    "TELEGRAM_ROUTES_JSON": "",
+                    "TG_YOUTUBE_BOT_TOKEN": "",
+                    "TELEGRAM_BOT_TOKEN": "",
+                },
+                clear=False,
+            ), mock.patch("requests.post", side_effect=fake_post):
+                res = deliver_mode12_outputs(summary, drive_subfolder=DRIVE_SUBFOLDER_DEFAULT)
+
+            self.assertEqual(
+                [(p["action"], p["filename"], p["subfolder"]) for p in posted],
+                [
+                    ("upload_episode_video", "mode12_demo.mp4", "12_ละครยาว_25D"),
+                    ("upload_episode_image", "mode12_demo_thumb.jpg", "12_ละครยาว_25D"),
+                    ("upload_episode_image", "mode12_demo_chapters.txt", "12_ละครยาว_25D"),
+                    ("upload_episode_image", "script.md", "12_ละครยาว_25D"),
+                ],
+            )
+            self.assertIn("mode12_demo.mp4", res["drive_links"]["video"])
+            self.assertIn("mode12_demo_thumb.jpg", res["drive_links"]["thumbnail"])
+            self.assertIn("mode12_demo_chapters.txt", res["drive_links"]["chapters_txt"])
 
 
 if __name__ == "__main__":

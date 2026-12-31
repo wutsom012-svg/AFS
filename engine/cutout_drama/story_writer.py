@@ -28,6 +28,28 @@ except Exception:  # pragma: no cover
 
 DEFAULT_TOPIC = "ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level"
 
+VALID_SPEAKERS = ("narrator", "pete", "may", "ton", "kru_somchai", "mom")
+CHARACTER_SPEAKERS = ("pete", "may", "ton", "kru_somchai", "mom")
+VALID_LINE_TYPES = ("narration", "dialogue")
+
+_THIRD_PERSON_NARRATION_RE = re.compile(
+    r"^(?:เมย์|ไอ้ต้น|ต้น|ครูสมชาย|แม่|ทั้งห้อง|ทุกคน|พีท|เพื่อนๆ?)\s*"
+    r"(?:มอง|เบิกตา|จ้อง|หันมา|เดิน|เปิดประตู|ยิ้ม|ชะงัก|วิ่ง|หยิบ|ยื่น|เรียก|เริ่ม|ยืน|ก้ม|เงย|ขมวดคิ้ว|ตบบ่า|สะกิด|เคาะ|ทำ|วาง|ถอนหายใจ|หัวเราะ|พยักหน้า)"
+)
+_REPORTED_SPEECH_RE = re.compile(
+    r"(?:แล้วถาม|แล้วพูด|แล้วบอก|แล้วหัวเราะ|แล้วประกาศ|พร้อมบอกว่า|ตะโกนลั่นว่า|ถามเสียงหลงว่า|กระซิบบอกว่า|พูดตรงๆ\s*ว่า|บอกเสียงนุ่มว่า)"
+)
+_FIRST_PERSON_PHOM_RE = re.compile(
+    r"(?:^ผม(?!ยุ่ง|ยาว|สั้น|ฟู|เปีย|ม้า)|"
+    r"(?:ที่|ของ|ให้|กับ|จน|ว่า|แต่|แล้ว|พอ|ตอน|เมื่อ|แม้แต่)\s*ผม(?!ยุ่ง|ยาว|สั้น|ฟู|เปีย|ม้า)|"
+    r"ผม(?:สะดุ้ง|รีบ|คว้า|กาง|ขีด|ก้ม|ยืน|เดิน|นั่ง|เพิ่ง|จะ|ไม่|ก็|รู้|จำ|พลาด|พัง|ได้|ต้อง|เคย|อยาก|กำลัง|เริ่ม))"
+)
+_PROTAGONIST_NARRATION_START_RE = re.compile(
+    r"^(?:เสียงกริ่ง|เสียงพัดลม|เสียงออด|คืนนั้น|คืนแรก|คืนก่อน|บ่ายวัน|เช้าวัน|วันต่อมา|วันสุดท้าย|วันถ่ายรูป|"
+    r"ชาติก่อน|ผ่านไป|หนึ่งเดือน|สุดท้ายผม|พอเข้าสู่|พอกลับถึง|ปฏิทินหน้าห้อง|แถบสีเขียว|"
+    r"ผมสะดุ้ง|ผมรีบ|ผมคว้า|ผมกาง|ผมก้ม|ผมขีดฆ่า|ผมยืน|ผมกลับขึ้นห้อง|ผมเพิ่ง)"
+)
+
 
 def load_manifest(manifest_path: Optional[Path] = None) -> Dict[str, Any]:
     path = Path(manifest_path) if manifest_path else DEFAULT_MANIFEST_PATH
@@ -41,6 +63,123 @@ def sanitize_thai_narration(text: str) -> str:
     s = s.replace("?", "").replace("!", "")
     s = re.sub(r"\s+", " ", s)
     return s.strip()
+
+
+def looks_like_narration(text: str, speaker: str = "") -> bool:
+    """
+    Detect 1st-person inner monologue or 3rd-person action/reported-speech narration
+    that MUST always be spoken by `speaker: "narrator"` and NEVER by character voices.
+    """
+    s = sanitize_thai_narration(text)
+    if not s:
+        return False
+    spk = str(speaker or "").strip().lower()
+    if _THIRD_PERSON_NARRATION_RE.search(s):
+        return True
+    if _REPORTED_SPEECH_RE.search(s):
+        return True
+    if spk in ("may", "mom", "ton", "kru_somchai") and _FIRST_PERSON_PHOM_RE.search(s):
+        return True
+    if spk == "pete" and _PROTAGONIST_NARRATION_START_RE.search(s):
+        return True
+    return False
+
+
+def enforce_narrator_speaker_rule(
+    line: Dict[str, Any],
+    valid_chars: Optional[Dict[str, set]] = None,
+) -> Dict[str, Any]:
+    """
+    Enforce the HARD RULE:
+    - ALL narration / 1st-person inner monologue / 3rd-person action descriptions MUST be `speaker: "narrator"`.
+    - Character voices (`pete`, `may`, `ton`, `kru_somchai`, `mom`) are ONLY used for spoken `dialogue`.
+    """
+    clean_text = sanitize_thai_narration(str(line.get("text") or ""))
+    raw_speaker = str(line.get("speaker") or "narrator").strip().lower()
+    raw_type = str(line.get("type") or "").strip().lower()
+
+    if raw_type not in VALID_LINE_TYPES:
+        raw_type = "narration" if raw_speaker == "narrator" else "dialogue"
+
+    if raw_type == "narration" or raw_speaker == "narrator" or raw_speaker not in VALID_SPEAKERS:
+        speaker = "narrator"
+        line_type = "narration"
+    elif looks_like_narration(clean_text, raw_speaker):
+        speaker = "narrator"
+        line_type = "narration"
+    else:
+        speaker = raw_speaker
+        line_type = "dialogue"
+
+    emotion = str(line.get("emotion") or "neutral").strip().lower() or "neutral"
+    if valid_chars and speaker in valid_chars and emotion not in valid_chars[speaker]:
+        emotion = "neutral"
+
+    return {
+        "speaker": speaker,
+        "type": line_type,
+        "text": clean_text,
+        "emotion": emotion,
+    }
+
+
+def normalize_shot_lines(
+    shot: Dict[str, Any],
+    manifest: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Return a validated, strictly speaker-separated ordered `lines` list for a shot.
+    Supports both the upgraded multi-line `lines` schema and legacy single-narration shots.
+    """
+    valid_chars = (
+        {c["id"]: set(c.get("emotions", {}).keys()) for c in manifest.get("characters", [])}
+        if manifest
+        else None
+    )
+    raw_lines = shot.get("lines")
+    out: List[Dict[str, Any]] = []
+    if isinstance(raw_lines, list) and raw_lines:
+        for item in raw_lines:
+            if not isinstance(item, dict):
+                continue
+            norm = enforce_narrator_speaker_rule(item, valid_chars=valid_chars)
+            if norm["text"]:
+                out.append(norm)
+    if out:
+        return out
+
+    # Legacy fallback: synthesize a single normalized line from `shot["narration"]`
+    legacy_text = sanitize_thai_narration(str(shot.get("narration") or ""))
+    if not legacy_text:
+        return []
+    legacy_speaker = str(shot.get("speaker") or "narrator").strip().lower()
+    default_emo = "neutral"
+    for ch in shot.get("characters") or []:
+        if ch.get("id") == legacy_speaker and ch.get("emotion"):
+            default_emo = str(ch["emotion"])
+            break
+    # Legacy shots without explicit `lines` are treated as narration unless clearly non-narrative character speech
+    legacy_type = (
+        "narration"
+        if (legacy_speaker == "narrator" or looks_like_narration(legacy_text, legacy_speaker) or _FIRST_PERSON_PHOM_RE.search(legacy_text))
+        else "dialogue"
+    )
+    return [
+        enforce_narrator_speaker_rule(
+            {
+                "speaker": legacy_speaker,
+                "type": legacy_type,
+                "text": legacy_text,
+                "emotion": default_emo,
+            },
+            valid_chars=valid_chars,
+        )
+    ]
+
+
+def join_lines_text(lines: List[Dict[str, Any]]) -> str:
+    """Join a shot's ordered lines into a clean combined Thai string."""
+    return sanitize_thai_narration(" ".join(str(ln.get("text") or "").strip() for ln in lines if ln.get("text")))
 
 
 def split_thai_subtitle_lines(text: str, max_chars: int = 44) -> List[str]:
@@ -101,8 +240,37 @@ def validate_shot(shot: Dict[str, Any], manifest: Dict[str, Any]) -> List[str]:
         if prop_id not in valid_props:
             errors.append(f"Unknown prop id: {prop_id!r}")
 
+    raw_lines = shot.get("lines")
+    if raw_lines is not None:
+        if not isinstance(raw_lines, list) or not raw_lines:
+            errors.append("Shot lines must be a non-empty list when provided")
+        else:
+            for li, ln in enumerate(raw_lines, start=1):
+                if not isinstance(ln, dict):
+                    errors.append(f"Line {li} must be a dict")
+                    continue
+                l_spk = str(ln.get("speaker") or "").strip().lower()
+                l_type = str(ln.get("type") or "").strip().lower()
+                l_text = str(ln.get("text") or "").strip()
+                l_emo = str(ln.get("emotion") or "neutral").strip().lower()
+                if l_spk not in VALID_SPEAKERS:
+                    errors.append(f"Line {li} invalid speaker: {l_spk!r}")
+                if l_type not in VALID_LINE_TYPES:
+                    errors.append(f"Line {li} invalid type: {l_type!r}")
+                if not l_text:
+                    errors.append(f"Line {li} text cannot be empty")
+                # HARD RULE: narration MUST ALWAYS be speaker="narrator", dialogue MUST be a character
+                if l_type == "narration" and l_spk != "narrator":
+                    errors.append(f"Line {li} narration must use speaker='narrator', got {l_spk!r}")
+                if l_type == "dialogue" and l_spk == "narrator":
+                    errors.append(f"Line {li} dialogue must use a character speaker, not 'narrator'")
+                if l_type == "dialogue" and l_spk in CHARACTER_SPEAKERS and looks_like_narration(l_text, l_spk):
+                    errors.append(f"Line {li} looks like narration/inner monologue and must use speaker='narrator', got {l_spk!r}")
+                if l_spk in valid_chars and l_emo not in valid_chars[l_spk]:
+                    errors.append(f"Line {li} unknown emotion {l_emo!r} for speaker {l_spk!r}")
+
     narration = str(shot.get("narration", "")).strip()
-    if not narration:
+    if not narration and not (isinstance(raw_lines, list) and any(str(x.get("text", "")).strip() for x in raw_lines if isinstance(x, dict))):
         errors.append("Shot narration cannot be empty")
 
     bgm = shot.get("bgm", "warm_nostalgic")
@@ -141,33 +309,57 @@ def validate_story_bible(bible: Dict[str, Any], manifest: Dict[str, Any]) -> Lis
     return errors
 
 
+def _make_line(speaker: str, line_type: str, text: str, emotion: str = "neutral") -> Dict[str, str]:
+    return enforce_narrator_speaker_rule(
+        {
+            "speaker": speaker,
+            "type": line_type,
+            "text": text,
+            "emotion": emotion,
+        }
+    )
+
+
+def _finalize_shot_lines(shot: Dict[str, Any], manifest: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    lines = normalize_shot_lines(shot, manifest=manifest)
+    shot["lines"] = lines
+    shot["narration"] = join_lines_text(lines)
+    if lines:
+        shot["speaker"] = lines[0]["speaker"]
+    return shot
+
+
 def _build_smoke_preview_chapters(topic: str) -> List[Dict[str, Any]]:
     """
-    Compact ~38-44 second 2-chapter preview showcasing ALL 7 shot templates cleanly.
-    Ideal for `--target_minutes 1` smoke tests and visual QA!
+    Gripping ~45-60s 2-chapter Thai webtoon drama preview showcasing ALL 7 shot templates,
+    strict narrator vs. character dialogue separation, snappy pete/may banter, and a cliffhanger.
+    Ideal for `--target_minutes 1` smoke tests and live Telegram Topic 12 QA!
     """
-    return [
+    chapters: List[Dict[str, Any]] = [
         {
             "chapter_id": 1,
-            "title": "บทที่ 1 ตื่นขึ้นมาก่อนสอบ 30 วัน",
+            "title": "บทที่ 1 ย้อนเวลากลับมา 30 วันก่อนสอบ",
             "bgm": "tense_clock",
             "shots": [
                 {
                     "shot_id": "ch01_s01",
                     "template": "eyelid_wakeup",
                     "bg": "classroom_day",
-                    "speaker": "pete",
+                    "speaker": "narrator",
                     "characters": [{"id": "pete", "emotion": "shock", "slot": "center"}],
                     "props": ["alarm_clock"],
                     "bgm": "tense_clock",
                     "sfx": "school_bell",
-                    "narration": "ผมสะดุ้งตื่นกลางห้องเรียน ม.6 แสงแดดบ่ายส่องผ่านหน้าต่างเหมือนวันเก่าเป๊ะ",
+                    "lines": [
+                        _make_line("narrator", "narration", "เสียงกริ่งโรงเรียนกระชากผมตื่นบนโต๊ะ ม.6 ทั้งที่วินาทีก่อนผมเพิ่งสอบตกทีแคสจนหมดอนาคต", "shock"),
+                        _make_line("pete", "dialogue", "เดี๋ยวนะ นี่มันห้องเรียนเดิมเมื่อเดือนก่อนนี่หว่า", "shock"),
+                    ],
                 },
                 {
                     "shot_id": "ch01_s02",
                     "template": "hanging_profile_card",
                     "bg": "classroom_day",
-                    "speaker": "pete",
+                    "speaker": "narrator",
                     "characters": [{"id": "pete", "emotion": "determined", "slot": "left"}],
                     "props": ["hanging_id_tag"],
                     "hanging_tag": {
@@ -178,13 +370,15 @@ def _build_smoke_preview_chapters(topic: str) -> List[Dict[str, Any]]:
                     },
                     "bgm": "tense_clock",
                     "sfx": "tag_slide",
-                    "narration": "ปฏิทินหน้าห้องบอกชัดเจน เหลืออีกแค่สามสิบวันก่อนสนามสอบทีแคส",
+                    "lines": [
+                        _make_line("narrator", "narration", "ผมคว้ามือถือดูวันที่ ตัวเลขแดงเถือกย้ำชัดว่าผมย้อนเวลากลับมาก่อนสอบจริงสามสิบวันเป๊ะ", "determined"),
+                    ],
                 },
                 {
                     "shot_id": "ch01_s03",
                     "template": "spotlight_monologue",
                     "bg": "classroom_day",
-                    "speaker": "pete",
+                    "speaker": "narrator",
                     "characters": [
                         {"id": "pete", "emotion": "smirk", "slot": "center"},
                         {"id": "ton", "emotion": "neutral", "slot": "bg_left"},
@@ -193,13 +387,16 @@ def _build_smoke_preview_chapters(topic: str) -> List[Dict[str, Any]]:
                     "props": [],
                     "bgm": "tense_clock",
                     "sfx": "heartbeat",
-                    "narration": "ชาติก่อนผมพลาดเพราะอ่านสะเปะสะปะ แต่รอบนี้ผมจำจุดออกข้อสอบได้หมดแล้ว",
+                    "lines": [
+                        _make_line("narrator", "narration", "ชาติก่อนผมพังเพราะอ่านมั่วไร้แผน แต่รอบนี้ผมจำจุดออกข้อสอบโหดทุกชุดได้ขึ้นใจ", "smirk"),
+                        _make_line("ton", "dialogue", "เห้ยพีท นั่งยิ้มมุมปากคนเดียวเป็นอะไรวะ โดนแดดเผาสมองเหรอ", "laugh"),
+                    ],
                 },
                 {
                     "shot_id": "ch01_s04",
                     "template": "paper_slam_montage",
                     "bg": "bedroom_desk_night",
-                    "speaker": "pete",
+                    "speaker": "narrator",
                     "characters": [{"id": "pete", "emotion": "determined", "slot": "left"}],
                     "props": ["exam_score_sheet", "pencil_highlighter"],
                     "slam_papers": [
@@ -209,34 +406,41 @@ def _build_smoke_preview_chapters(topic: str) -> List[Dict[str, Any]]:
                     ],
                     "bgm": "study_focus",
                     "sfx": "paper_slam",
-                    "narration": "คืนแรกผมกางข้อสอบเก่าสามชุดรวด แยกจุดอ่อนทีละบทแบบไม่ยอมหลับ",
+                    "lines": [
+                        _make_line("narrator", "narration", "คืนแรกผมกางข้อสอบเก่าสามชุดรวด แยกกับดักทีแกท ทีแพท และคณิตออกทีละบทแบบไม่ยอมหลับ", "determined"),
+                    ],
                 },
             ],
         },
         {
             "chapter_id": 2,
-            "title": "บทที่ 2 สัญญาณเปลี่ยนชะตาในห้องติว",
-            "bgm": "warm_nostalgic",
+            "title": "บทที่ 2 เดิมพันห้องติวกับตัวท็อป",
+            "bgm": "study_focus",
             "shots": [
                 {
                     "shot_id": "ch02_s01",
                     "template": "two_shot_dialogue",
                     "bg": "library_tutor",
-                    "speaker": "may",
+                    "speaker": "narrator",
                     "characters": [
-                        {"id": "pete", "emotion": "neutral", "slot": "left"},
+                        {"id": "pete", "emotion": "smirk", "slot": "left"},
                         {"id": "may", "emotion": "shock", "slot": "right"},
                     ],
                     "props": ["stack_books"],
                     "bgm": "study_focus",
                     "sfx": "pen_write",
-                    "narration": "เมย์มองโจทย์ที่ผมทำเสร็จในสองนาที แล้วถามเสียงหลงว่านายไปซุ่มอ่านมาจากไหน",
+                    "lines": [
+                        _make_line("narrator", "narration", "บ่ายวันต่อมา เมย์ตัวท็อปของห้องจ้องกระดาษทดที่ผมเพิ่งปิดเกมในสองนาทีจนตาค้าง", "neutral"),
+                        _make_line("may", "dialogue", "เดี๋ยวนะพีท นายไปซุ่มอ่านโจทย์ข้อนี้มาจากไหน ปกติแค่เห็นสูตรก็หลับแล้วนะ", "shock"),
+                        _make_line("pete", "dialogue", "แค่จับทางข้อสอบได้นิดหน่อย ลองดูบรรทัดที่สามสิ เมย์คิดอ้อมไปสองรอบเลยนะ", "smirk"),
+                        _make_line("may", "dialogue", "บ้าไปแล้ว วิธีลัดแบบนี้แม้แต่คอร์สติวแพงๆ ยังไม่เคยสอนเลยนะพีท", "serious"),
+                    ],
                 },
                 {
                     "shot_id": "ch02_s02",
                     "template": "group_classroom_pan",
                     "bg": "classroom_day",
-                    "speaker": "kru_somchai",
+                    "speaker": "narrator",
                     "characters": [
                         {"id": "ton", "emotion": "laugh", "slot": "pan_1"},
                         {"id": "pete", "emotion": "happy", "slot": "pan_2"},
@@ -246,33 +450,44 @@ def _build_smoke_preview_chapters(topic: str) -> List[Dict[str, Any]]:
                     "props": [],
                     "bgm": "warm_nostalgic",
                     "sfx": "none",
-                    "narration": "ทั้งห้องเริ่มฮึดตามกันหมด แม้แต่ครูสมชายยังแอบยิ้มมุมปากเมื่อเห็นคะแนนสอบย่อย",
+                    "lines": [
+                        _make_line("narrator", "narration", "ผลสอบย่อยเช้าวันนั้นทำเอาทั้งห้องฮือฮา จนครูสมชายต้องเดินมาดูคะแนนด้วยตัวเอง", "happy"),
+                        _make_line("kru_somchai", "dialogue", "ทำได้ดีมากพีท ถ้ายังรักษามาตรฐานนี้ไว้ได้ คณะในฝันไม่ไกลเกินเอื้อมแน่", "proud"),
+                        _make_line("ton", "dialogue", "เฮ้ย เอาจริงดิเพื่อน สอนกูบ้างอย่าทิ้งกันไว้ข้างหลังนะเว้ย", "shock"),
+                    ],
                 },
                 {
                     "shot_id": "ch02_s03",
                     "template": "prop_closeup",
                     "bg": "bedroom_desk_night",
-                    "speaker": "pete",
+                    "speaker": "narrator",
                     "characters": [],
                     "props": ["countdown_calendar"],
                     "prop_caption": {
                         "tag": "นับถอยหลังวันสอบ",
                         "headline": "เหลืออีก 29 วัน",
-                        "subline": "ทุกชั่วโมงจากนี้คือตัวตัดสินอนาคต",
+                        "subline": "แต่พรุ่งนี้มีกับดักที่เปลี่ยนไปจากชาติก่อน",
                     },
                     "bgm": "emotional_piano",
                     "sfx": "clock_tick",
-                    "narration": "ผมขีดฆ่าวันแรกทิ้งอย่างมั่นใจ พรุ่งนี้สงครามสามสิบวันของจริงเพิ่งจะเริ่มต้น",
+                    "lines": [
+                        _make_line("narrator", "narration", "ผมขีดฆ่าวันแรกทิ้งอย่างมั่นใจ แต่ผมยังไม่รู้เลยว่าพรุ่งนี้ข้อสอบกำลังจะมีกับดักที่เปลี่ยนไปจากชาติก่อนทั้งหมด", "determined"),
+                    ],
                 },
             ],
         },
     ]
+    for ch in chapters:
+        for sh in ch["shots"]:
+            _finalize_shot_lines(sh)
+    return chapters
 
 
 def _build_full_series_chapters(topic: str, target_minutes: int) -> List[Dict[str, Any]]:
     """
-    Rich multi-chapter Thai 1st-person drama generator scaling cleanly to target_minutes (2..45 min).
-    For 25+ minutes, generates 8 full dramatic chapters totaling ~8,500-11,500 Thai chars.
+    Rich multi-chapter Thai webtoon drama generator scaling cleanly to target_minutes (2..45 min).
+    Uses strict narrator vs. character dialogue separation with snappy multi-turn conversations.
+    For 25+ minutes, generates full dramatic chapters totaling ~8,500-12,000 Thai chars.
     """
     arc_templates = [
         (
@@ -280,18 +495,65 @@ def _build_full_series_chapters(topic: str, target_minutes: int) -> List[Dict[st
             "tense_clock",
             "classroom_day",
             [
-                ("eyelid_wakeup", "pete", [{"id": "pete", "emotion": "shock", "slot": "center"}], ["alarm_clock"], "school_bell",
-                 "เสียงพัดลมเพดานหมุนเอื่อยๆ ปลุกผมให้สะดุ้งตื่นกลางโต๊ะไม้ห้อง ม.6 ทั้งที่เมื่อกี้ผมยังนั่งเศร้าอยู่หน้าจอผลแอดมิชชันในอนาคต"),
-                ("hanging_profile_card", "pete", [{"id": "pete", "emotion": "determined", "slot": "left"}], ["hanging_id_tag"], "tag_slide",
-                 "ผมรีบหยิบมือถือขึ้นมาดูวันที่ ตัวเลขบนหน้าจอบอกชัดว่าวันนี้คือสามสิบวันก่อนสอบทีแคสรอบใหญ่แบบพอดิบพอดี"),
-                ("spotlight_monologue", "pete", [{"id": "pete", "emotion": "smirk", "slot": "center"}, {"id": "ton", "emotion": "neutral", "slot": "bg_left"}, {"id": "may", "emotion": "neutral", "slot": "bg_right"}], [], "heartbeat",
-                 "ทุกคนรอบห้องยังคุยเล่นเรื่องเกมกับซีรีส์เหมือนเดิม มีแค่ผมคนเดียวที่รู้ว่าอีกสามสิบวันข้างหน้ากระดาษคำตอบจะโหดแค่ไหน"),
-                ("two_shot_dialogue", "ton", [{"id": "pete", "emotion": "neutral", "slot": "left"}, {"id": "ton", "emotion": "laugh", "slot": "right"}], [], "none",
-                 "ไอ้ต้นหันมาสะกิดไหล่ผมแล้วหัวเราะบอกว่าเมื่อคืนมึงฝันร้ายเหรอวะ ทำไมจ้องกระดานดำเหมือนจะกินเลือดกินเนื้อขนาดนั้น"),
-                ("two_shot_dialogue", "kru_somchai", [{"id": "pete", "emotion": "determined", "slot": "left"}, {"id": "kru_somchai", "emotion": "stern", "slot": "right"}], ["exam_score_sheet"], "paper_slam",
-                 "ครูสมชายเดินเอาไม้บรรทัดเคาะโต๊ะดังปัง แล้วประกาศกลางห้องว่าคะแนนพรีเทสต์รอบนี้ใครยังไม่ถึงครึ่งเตรียมตัวเหนื่อยได้เลย"),
-                ("prop_closeup", "pete", [], ["exam_score_sheet"], "clock_tick",
-                 "ผมก้มมองกระดาษคะแนนสี่สิบสองเต็มร้อยในมือ คราวก่อนผมท้อจนทิ้งหนังสือไปดื้อๆ แต่คราวนี้ผมจะพลิกมันจากศูนย์ให้ดู"),
+                (
+                    "eyelid_wakeup",
+                    [{"id": "pete", "emotion": "shock", "slot": "center"}],
+                    ["alarm_clock"],
+                    "school_bell",
+                    [
+                        ("narrator", "narration", "เสียงพัดลมเพดานกับกริ่งเข้าแถวกระชากผมสะดุ้งตื่นกลางโต๊ะ ม.6 ทั้งที่วินาทีก่อนผมเพิ่งนั่งมองหน้าจอสอบตกทีแคส", "shock"),
+                        ("pete", "dialogue", "เดี๋ยวนะ นี่มันห้องเรียนเดิมเมื่อสามสิบวันก่อนนี่หว่า ผมย้อนเวลากลับมาจริงดิ", "shock"),
+                    ],
+                ),
+                (
+                    "hanging_profile_card",
+                    [{"id": "pete", "emotion": "determined", "slot": "left"}],
+                    ["hanging_id_tag"],
+                    "tag_slide",
+                    [
+                        ("narrator", "narration", "ผมรีบคว้ามือถือขึ้นมาเช็กปฏิทิน ตัวเลขบนหน้าจอบอกชัดว่าวันนี้คือสามสิบวันก่อนสนามสอบทีแคสรอบใหญ่เป๊ะ", "determined"),
+                    ],
+                ),
+                (
+                    "spotlight_monologue",
+                    [{"id": "pete", "emotion": "smirk", "slot": "center"}, {"id": "ton", "emotion": "neutral", "slot": "bg_left"}, {"id": "may", "emotion": "neutral", "slot": "bg_right"}],
+                    [],
+                    "heartbeat",
+                    [
+                        ("narrator", "narration", "ทั้งห้องยังคุยเล่นเรื่องเกมกับซีรีส์เหมือนเดิม มีแค่ผมคนเดียวที่จำได้ทุกข้อว่าสนามสอบจริงมันโหดแค่ไหน", "smirk"),
+                    ],
+                ),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "pete", "emotion": "neutral", "slot": "left"}, {"id": "ton", "emotion": "laugh", "slot": "right"}],
+                    [],
+                    "none",
+                    [
+                        ("narrator", "narration", "ไอ้ต้นหันมาสะกิดไหล่ผมแล้วหัวเราะลั่นทันทีที่เห็นสีหน้าผม", "neutral"),
+                        ("ton", "dialogue", "เมื่อคืนมึงฝันร้ายเหรอวะพีท ทำไมจ้องกระดานดำเหมือนจะกินเลือดกินเนื้อขนาดนั้น", "laugh"),
+                        ("pete", "dialogue", "ฝันร้ายยิ่งกว่าผีอีกไอ้ต้น ฝันว่าพวกเราสองคนสอบตกพร้อมกันไง", "determined"),
+                    ],
+                ),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "pete", "emotion": "determined", "slot": "left"}, {"id": "kru_somchai", "emotion": "stern", "slot": "right"}],
+                    ["exam_score_sheet"],
+                    "paper_slam",
+                    [
+                        ("narrator", "narration", "ครูสมชายเดินเอาไม้บรรทัดเคาะโต๊ะดังปังจนทั้งห้องเงียบกริบ", "neutral"),
+                        ("kru_somchai", "dialogue", "คะแนนพรีเทสต์รอบนี้ออกแล้ว ใครยังไม่ถึงครึ่งเตรียมตัวเหนื่อยหนักได้เลย", "stern"),
+                        ("pete", "dialogue", "รอบนี้ผมจะไม่ยอมแพ้เหมือนครั้งก่อนแน่ครับครู", "determined"),
+                    ],
+                ),
+                (
+                    "prop_closeup",
+                    [],
+                    ["exam_score_sheet"],
+                    "clock_tick",
+                    [
+                        ("narrator", "narration", "ผมก้มมองกระดาษคะแนนสี่สิบสองเต็มร้อยในมือ ชาติก่อนผมถอดใจตรงนี้ แต่รอบนี้ผมจะพลิกเกมจากศูนย์ให้ทั้งห้องดู", "determined"),
+                    ],
+                ),
             ],
         ),
         (
@@ -299,16 +561,53 @@ def _build_full_series_chapters(topic: str, target_minutes: int) -> List[Dict[st
             "study_focus",
             "bedroom_desk_night",
             [
-                ("paper_slam_montage", "pete", [{"id": "pete", "emotion": "determined", "slot": "left"}], ["exam_score_sheet", "pencil_highlighter"], "paper_slam",
-                 "พอกลับถึงบ้านผมรื้อข้อสอบเก่าสามปีซ้อนมากางเต็มโต๊ะ แยกค่าน้ำหนักทีแกท ทีแพท และเอเลเวลออกมาเป็นตารางสามสิบวัน"),
-                ("prop_closeup", "pete", [], ["stack_books"], "pen_write",
-                 "ความผิดพลาดใหญ่สุดในชาติก่อนคือผมอ่านแบบเรียงหน้าแรกยันหน้าสุดท้าย ทั้งที่ข้อสอบจริงวนออกเรื่องเดิมซ้ำอยู่ไม่กี่บท"),
-                ("spotlight_monologue", "pete", [{"id": "pete", "emotion": "tired", "slot": "center"}], ["coffee_cup"], "clock_tick",
-                 "ตีสองแล้วตาผมเริ่มล้าจนตัวหนังสือเบลอ แต่พอคิดถึงสายตาผิดหวังของตัวเองวันประกาศผล ผมก็ยกกาแฟดำขึ้นจิบแล้วลุยต่อ"),
-                ("two_shot_dialogue", "mom", [{"id": "mom", "emotion": "worried", "slot": "left"}, {"id": "pete", "emotion": "happy", "slot": "right"}], ["coffee_cup"], "none",
-                 "แม่เปิดประตูห้องเบาๆ ถือแก้วนมอุ่นมาวางให้ข้างโคมไฟ แล้วบอกเสียงนุ่มว่าลูกตั้งใจขนาดนี้แม่ดีใจนะ แต่อย่าลืมนอนพักด้วย"),
-                ("hanging_profile_card", "pete", [{"id": "pete", "emotion": "determined", "slot": "left"}], ["hanging_id_tag"], "tag_slide",
-                 "คืนนั้นผมตั้งกฎเหล็กกับตัวเองวันละหกชั่วโมงคุณภาพ ฝึกจับเวลาทำโจทย์จริงทุกเย็น ไม่ท่องจำลอยๆ อีกต่อไป"),
+                (
+                    "paper_slam_montage",
+                    [{"id": "pete", "emotion": "determined", "slot": "left"}],
+                    ["exam_score_sheet", "pencil_highlighter"],
+                    "paper_slam",
+                    [
+                        ("narrator", "narration", "พอกลับถึงบ้านผมรื้อข้อสอบเก่าสามปีซ้อนมากางเต็มโต๊ะ แยกค่าน้ำหนักทีแกท ทีแพท และเอเลเวลเป็นแผนรบสามสิบวัน", "determined"),
+                    ],
+                ),
+                (
+                    "prop_closeup",
+                    [],
+                    ["stack_books"],
+                    "pen_write",
+                    [
+                        ("narrator", "narration", "ความผิดพลาดใหญ่สุดในชาติก่อนคือผมอ่านเรียงหน้าแรกยันหน้าสุดท้าย ทั้งที่ข้อสอบจริงวนออกกับดักซ้ำอยู่ไม่กี่บท", "neutral"),
+                    ],
+                ),
+                (
+                    "spotlight_monologue",
+                    [{"id": "pete", "emotion": "tired", "slot": "center"}],
+                    ["coffee_cup"],
+                    "clock_tick",
+                    [
+                        ("narrator", "narration", "ตีสองแล้วตาผมเริ่มล้าจนตัวหนังสือเบลอ แต่พอภาพหน้าจอสอบตกในอนาคตผุดขึ้นมา ผมก็ยกกาแฟดำขึ้นจิบแล้วลุยต่อ", "tired"),
+                    ],
+                ),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "mom", "emotion": "worried", "slot": "left"}, {"id": "pete", "emotion": "happy", "slot": "right"}],
+                    ["coffee_cup"],
+                    "none",
+                    [
+                        ("narrator", "narration", "แม่เปิดประตูห้องเข้ามาเบาๆ พร้อมแก้วนมอุ่นวางไว้ข้างโคมไฟ", "neutral"),
+                        ("mom", "dialogue", "ลูกตั้งใจขนาดนี้แม่ดีใจนะพีท แต่อย่าฝืนจนลืมพักผ่อนล่ะ", "worried"),
+                        ("pete", "dialogue", "ขอบคุณครับแม่ อีกแค่สองข้อผมจะรีบนอนเลยครับ", "happy"),
+                    ],
+                ),
+                (
+                    "hanging_profile_card",
+                    [{"id": "pete", "emotion": "determined", "slot": "left"}],
+                    ["hanging_id_tag"],
+                    "tag_slide",
+                    [
+                        ("narrator", "narration", "คืนนั้นผมตั้งกฎเหล็กกับตัวเองวันละหกชั่วโมงคุณภาพ จับเวลาทำโจทย์จริงทุกเย็น ไม่ท่องจำลอยๆ อีกต่อไป", "determined"),
+                    ],
+                ),
             ],
         ),
         (
@@ -316,16 +615,58 @@ def _build_full_series_chapters(topic: str, target_minutes: int) -> List[Dict[st
             "warm_nostalgic",
             "library_tutor",
             [
-                ("two_shot_dialogue", "may", [{"id": "pete", "emotion": "neutral", "slot": "left"}, {"id": "may", "emotion": "serious", "slot": "right"}], ["stack_books"], "pen_write",
-                 "บ่ายวันรุ่งขึ้นผมหอบโจทย์คณิตศาสตร์เข้าไปนั่งมุมในสุดของห้องสมุด ซึ่งเมย์ตัวท็อปของห้องนั่งสรุปโน้ตอยู่ก่อนแล้ว"),
-                ("two_shot_dialogue", "may", [{"id": "pete", "emotion": "smirk", "slot": "left"}, {"id": "may", "emotion": "shock", "slot": "right"}], ["pencil_highlighter"], "tag_slide",
-                 "ตอนผมเขียนวิธีลัดแก้โจทย์ความน่าจะเป็นให้เมย์ดู เธอถึงกับชะงักแล้วถามว่านายไปเรียนเทคนิคมองภาพรวมแบบนี้มาจากไหน"),
-                ("group_classroom_pan", "pete", [{"id": "ton", "emotion": "tired", "slot": "pan_1"}, {"id": "pete", "emotion": "determined", "slot": "pan_2"}, {"id": "may", "emotion": "smirk", "slot": "pan_3"}], [], "none",
-                 "เย็นวันนั้นโต๊ะห้องสมุดเลยกลายเป็นฐานทัพติวลับสามคน ผมดึงไอ้ต้นที่เกือบจะเทสอบมานั่งทำโจทย์จับเวลาไปด้วยกัน"),
-                ("paper_slam_montage", "pete", [{"id": "pete", "emotion": "happy", "slot": "left"}], ["exam_score_sheet"], "paper_slam",
-                 "ผ่านไปเจ็ดวันชุดฝึกพาร์ทเชื่อมโยงกับอังกฤษของผมพุ่งทะลุแปดสิบคะแนนเป็นครั้งแรก เสียงปากกาขีดถูกดังรัวจนใจพองโต"),
-                ("two_shot_dialogue", "may", [{"id": "pete", "emotion": "happy", "slot": "left"}, {"id": "may", "emotion": "happy", "slot": "right"}], ["stack_books"], "none",
-                 "เมย์ยิ้มบางๆ แล้วบอกว่าเพิ่งเคยเห็นคนเปลี่ยนตัวเองได้ไวขนาดนี้ ถ้าเราซ้อมแบบนี้ครบเดือน พวกเราติดคณะในฝันพร้อมกันแน่"),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "pete", "emotion": "neutral", "slot": "left"}, {"id": "may", "emotion": "serious", "slot": "right"}],
+                    ["stack_books"],
+                    "pen_write",
+                    [
+                        ("narrator", "narration", "บ่ายวันรุ่งขึ้นผมหอบโจทย์คณิตศาสตร์เข้าไปนั่งมุมในสุดของห้องสมุด ซึ่งเมย์ตัวท็อปของห้องนั่งสรุปโน้ตอยู่ก่อนแล้ว", "neutral"),
+                        ("may", "dialogue", "พีท นายเอาข้อสอบเอเลเวลปีที่แล้วมานั่งทำจริงเหรอ โจทย์ข้อเจ็ดมันโหดมากนะ", "serious"),
+                        ("pete", "dialogue", "ลองจับเวลาดูมั้ยเมย์ สองนาทีเดี๋ยวผมปิดข้อนี้ให้ดู", "smirk"),
+                    ],
+                ),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "pete", "emotion": "smirk", "slot": "left"}, {"id": "may", "emotion": "shock", "slot": "right"}],
+                    ["pencil_highlighter"],
+                    "tag_slide",
+                    [
+                        ("narrator", "narration", "ทันทีที่ผมเขียนวิธีลัดแก้โจทย์ความน่าจะเป็นเสร็จในสามบรรทัด เมย์ถึงกับวางปากกาแล้วตาโต", "neutral"),
+                        ("may", "dialogue", "เดี๋ยวนะพีท นายไปซุ่มเรียนเทคนิคมองภาพรวมแบบนี้มาจากไหน ฉันทำตั้งครึ่งหน้ายังไม่จบเลย", "shock"),
+                        ("pete", "dialogue", "ถ้าอยากรู้คืนนี้มาตั้งวงติวด้วยกันสิ เดี๋ยวผมแชร์วิธีตัดช้อยส์ให้หมดเลย", "smirk"),
+                    ],
+                ),
+                (
+                    "group_classroom_pan",
+                    [{"id": "ton", "emotion": "tired", "slot": "pan_1"}, {"id": "pete", "emotion": "determined", "slot": "pan_2"}, {"id": "may", "emotion": "smirk", "slot": "pan_3"}],
+                    [],
+                    "none",
+                    [
+                        ("narrator", "narration", "เย็นวันนั้นโต๊ะห้องสมุดเลยกลายเป็นฐานทัพติวลับสามคน ผมดึงไอ้ต้นที่เกือบจะเทสอบมานั่งจับเวลาด้วยกัน", "determined"),
+                        ("ton", "dialogue", "โอ๊ย สมองกูจะระเบิดแล้วพีท แต่ทำไมพอนายอธิบายแล้วมันเข้าใจง่ายกว่าในห้องวะ", "tired"),
+                        ("may", "dialogue", "อย่าเพิ่งบ่นต้น เหลืออีกสิบห้านาที รีบทำชุดนี้ให้จบก่อน", "smirk"),
+                    ],
+                ),
+                (
+                    "paper_slam_montage",
+                    [{"id": "pete", "emotion": "happy", "slot": "left"}],
+                    ["exam_score_sheet"],
+                    "paper_slam",
+                    [
+                        ("narrator", "narration", "ผ่านไปเจ็ดวันชุดฝึกพาร์ทเชื่อมโยงกับอังกฤษของผมพุ่งทะลุแปดสิบคะแนนเป็นครั้งแรก เสียงปากกาขีดถูกดังรัวจนใจพองโต", "happy"),
+                    ],
+                ),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "pete", "emotion": "happy", "slot": "left"}, {"id": "may", "emotion": "happy", "slot": "right"}],
+                    ["stack_books"],
+                    "none",
+                    [
+                        ("narrator", "narration", "เมย์มองกระดาษคะแนนแล้วหลุดยิ้มออกมาอย่างจริงใจเป็นครั้งแรก", "happy"),
+                        ("may", "dialogue", "เพิ่งเคยเห็นคนเปลี่ยนตัวเองได้ไวขนาดนี้นะพีท ถ้าเราซ้อมแบบนี้ครบเดือน พวกเราติดคณะในฝันพร้อมกันแน่", "happy"),
+                    ],
+                ),
             ],
         ),
         (
@@ -333,16 +674,56 @@ def _build_full_series_chapters(topic: str, target_minutes: int) -> List[Dict[st
             "emotional_piano",
             "school_corridor_sunset",
             [
-                ("spotlight_monologue", "pete", [{"id": "pete", "emotion": "tired", "slot": "center"}], [], "heartbeat",
-                 "แต่ชีวิตจริงไม่เคยง่ายเหมือนในนิยาย พอเข้าสู่วันที่สิบห้า คะแนนจำลองเอเลเวลคณิตผมกลับร่วงลงมาอยู่ห้าสิบห้าแบบไม่ทันตั้งตัว"),
-                ("two_shot_dialogue", "ton", [{"id": "pete", "emotion": "tired", "slot": "left"}, {"id": "ton", "emotion": "shock", "slot": "right"}], ["smartphone_tcas"], "none",
-                 "ผมยืนเกาะระเบียงอาคารตอนเย็นมองแสงอาทิตย์ตกดิน ไอ้ต้นเดินตามมาตบบ่าแล้วพูดตรงๆ ว่าพักหายใจบ้างเถอะมึง สมองคนไม่ใช่เครื่องจักร"),
-                ("two_shot_dialogue", "kru_somchai", [{"id": "pete", "emotion": "neutral", "slot": "left"}, {"id": "kru_somchai", "emotion": "neutral", "slot": "right"}], ["exam_score_sheet"], "pen_write",
-                 "ครูสมชายเดินผ่านมาเห็นกระดาษทดที่ขยำทิ้ง ท่านหยิบขึ้นมาดูแล้วชี้ให้เห็นว่าผมไม่ได้ทำไม่ได้ แต่ผมลนจนสะเพร่าเครื่องหมายเอง"),
-                ("two_shot_dialogue", "mom", [{"id": "mom", "emotion": "happy", "slot": "left"}, {"id": "pete", "emotion": "determined", "slot": "right"}], ["coffee_cup"], "none",
-                 "มื้อเย็นวันนั้นแม่ทำแกงจืดร้อนๆ รออยู่ที่โต๊ะกินข้าว แค่คำพูดธรรมดาว่าพรุ่งนี้ค่อยเริ่มใหม่ก็ทำให้ไฟในอกผมกลับมาลุกอีกครั้ง"),
-                ("prop_closeup", "pete", [], ["countdown_calendar"], "clock_tick",
-                 "ผมกลับขึ้นห้องแล้ววงสีแดงตัวใหญ่ลงบนวันที่สิบห้า จดสมุดรวมข้อผิดพลาดทุกข้อไว้ทวนก่อนนอนไม่ให้พลาดซ้ำสอง"),
+                (
+                    "spotlight_monologue",
+                    [{"id": "pete", "emotion": "tired", "slot": "center"}],
+                    [],
+                    "heartbeat",
+                    [
+                        ("narrator", "narration", "แต่ชีวิตจริงไม่เคยง่ายเหมือนในนิยาย พอเข้าสู่วันที่สิบห้า คะแนนจำลองเอเลเวลคณิตผมกลับร่วงลงมาอยู่ห้าสิบห้าแบบไม่ทันตั้งตัว", "tired"),
+                    ],
+                ),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "pete", "emotion": "tired", "slot": "left"}, {"id": "ton", "emotion": "shock", "slot": "right"}],
+                    ["smartphone_tcas"],
+                    "none",
+                    [
+                        ("narrator", "narration", "ผมยืนเกาะระเบียงอาคารมองแสงอาทิตย์ตกดิน ไอ้ต้นเดินตามมาตบบ่าเบาๆ", "tired"),
+                        ("ton", "dialogue", "พักหายใจบ้างเถอะมึง สมองคนไม่ใช่เครื่องจักรนะเว้ย จะอัดหนักทุกวันไม่ได้หรอก", "shock"),
+                        ("pete", "dialogue", "แต่เวลาเหลือแค่ครึ่งเดือนเองนะต้น ถ้าพลาดรอบนี้ผมไม่มีโอกาสแก้ตัวอีกแล้ว", "tired"),
+                    ],
+                ),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "pete", "emotion": "neutral", "slot": "left"}, {"id": "kru_somchai", "emotion": "neutral", "slot": "right"}],
+                    ["exam_score_sheet"],
+                    "pen_write",
+                    [
+                        ("narrator", "narration", "ครูสมชายเดินผ่านมาเห็นกระดาษทดที่ผมขยำทิ้ง ท่านหยิบขึ้นมาคลี่ดูแล้วชี้จุดผิดทันที", "neutral"),
+                        ("kru_somchai", "dialogue", "เธอไม่ได้ทำไม่ได้นะพีท แต่เธอลนจนสะเพร่าเครื่องหมายเอง คุมสติให้ได้แล้วคะแนนจะพุ่งทันที", "neutral"),
+                    ],
+                ),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "mom", "emotion": "happy", "slot": "left"}, {"id": "pete", "emotion": "determined", "slot": "right"}],
+                    ["coffee_cup"],
+                    "none",
+                    [
+                        ("narrator", "narration", "มื้อเย็นวันนั้นแม่ทำแกงจืดร้อนๆ รออยู่ที่โต๊ะกินข้าว แค่คำพูดเรียบง่ายของแม่ก็จุดไฟในอกผมขึ้นมาอีก", "neutral"),
+                        ("mom", "dialogue", "เหนื่อยก็พักกินข้าวก่อนลูก พรุ่งนี้ค่อยตั้งหลักลุยใหม่ แม่เชื่อว่าพีททำได้", "happy"),
+                        ("pete", "dialogue", "ครับแม่ พรุ่งนี้ผมจะเก็บทุกข้อที่พลาดให้เรียบเลย", "determined"),
+                    ],
+                ),
+                (
+                    "prop_closeup",
+                    [],
+                    ["countdown_calendar"],
+                    "clock_tick",
+                    [
+                        ("narrator", "narration", "ผมกลับขึ้นห้องแล้ววงสีแดงตัวใหญ่ลงบนวันที่สิบห้า จดสมุดรวมข้อผิดพลาดทุกข้อไว้ทวนก่อนนอนไม่ให้พลาดซ้ำสอง", "determined"),
+                    ],
+                ),
             ],
         ),
         (
@@ -350,16 +731,54 @@ def _build_full_series_chapters(topic: str, target_minutes: int) -> List[Dict[st
             "tense_clock",
             "bedroom_desk_night",
             [
-                ("hanging_profile_card", "pete", [{"id": "pete", "emotion": "determined", "slot": "left"}], ["hanging_id_tag"], "tag_slide",
-                 "เข้าสู่สัปดาห์สุดท้ายแล้ว ผมเลิกอัดเนื้อหาใหม่ทั้งหมด หันมาซ้อมจับเวลาสอบจริงวันละสองรอบตามตารางเวลาสนามสอบเป๊ะ"),
-                ("paper_slam_montage", "pete", [{"id": "pete", "emotion": "smirk", "slot": "left"}], ["exam_score_sheet", "alarm_clock"], "paper_slam",
-                 "เช้ารอบแรกทีแกท บ่ายรอบสองเอเลเวล ทุกครั้งที่นาฬิกาปลุกดังหมดเวลาผมวางดินสอทันทีเพื่อฝึกสติภายใต้แรงกดดัน"),
-                ("group_classroom_pan", "kru_somchai", [{"id": "ton", "emotion": "neutral", "slot": "pan_1"}, {"id": "pete", "emotion": "determined", "slot": "pan_2"}, {"id": "may", "emotion": "serious", "slot": "pan_3"}, {"id": "kru_somchai", "emotion": "proud", "slot": "pan_4"}], [], "school_bell",
-                 "วันสุดท้ายก่อนปิดอ่านหนังสือ ครูสมชายเรียกทั้งห้องมาคุยด้วยน้ำเสียงอบอุ่นอย่างที่ไม่เคยได้ยินมาก่อน ท่านบอกว่าภูมิใจในความพยายามของทุกคน"),
-                ("two_shot_dialogue", "may", [{"id": "pete", "emotion": "determined", "slot": "left"}, {"id": "may", "emotion": "smirk", "slot": "right"}], ["pencil_highlighter"], "none",
-                 "เมย์ยื่นดินสอสองบีแท่งใหม่ให้ผมพร้อมบอกว่าอย่าลืมเช็กกระดาษคำตอบทุกข้อ เจอกันหลังสอบเสร็จที่ประตูโรงเรียนนะ"),
-                ("prop_closeup", "pete", [], ["alarm_clock"], "clock_tick",
-                 "คืนก่อนวันสอบผมเข้านอนตอนสี่ทุ่มตรงเป็นครั้งแรกในรอบเดือน ใจนิ่งและพร้อมกว่าที่เคยเป็นมาทั้งชีวิต"),
+                (
+                    "hanging_profile_card",
+                    [{"id": "pete", "emotion": "determined", "slot": "left"}],
+                    ["hanging_id_tag"],
+                    "tag_slide",
+                    [
+                        ("narrator", "narration", "เข้าสู่สัปดาห์สุดท้ายแล้ว ผมเลิกอัดเนื้อหาใหม่ทั้งหมด หันมาซ้อมจับเวลาสอบจริงวันละสองรอบตามตารางสนามสอบเป๊ะ", "determined"),
+                    ],
+                ),
+                (
+                    "paper_slam_montage",
+                    [{"id": "pete", "emotion": "smirk", "slot": "left"}],
+                    ["exam_score_sheet", "alarm_clock"],
+                    "paper_slam",
+                    [
+                        ("narrator", "narration", "เช้ารอบแรกทีแกท บ่ายรอบสองเอเลเวล ทุกครั้งที่นาฬิกาปลุกดังหมดเวลาผมวางดินสอทันทีเพื่อฝึกสติภายใต้แรงกดดัน", "smirk"),
+                    ],
+                ),
+                (
+                    "group_classroom_pan",
+                    [{"id": "ton", "emotion": "neutral", "slot": "pan_1"}, {"id": "pete", "emotion": "determined", "slot": "pan_2"}, {"id": "may", "emotion": "serious", "slot": "pan_3"}, {"id": "kru_somchai", "emotion": "proud", "slot": "pan_4"}],
+                    [],
+                    "school_bell",
+                    [
+                        ("narrator", "narration", "วันสุดท้ายก่อนปิดอ่านหนังสือ ครูสมชายเรียกทั้งห้องมารวมกันด้วยน้ำเสียงอบอุ่นอย่างที่ไม่เคยได้ยินมาก่อน", "neutral"),
+                        ("kru_somchai", "dialogue", "ตลอดหนึ่งเดือนที่ผ่านมาครูเห็นความพยายามของพวกเธอทุกคน ครูภูมิใจในห้องนี้มากนะ", "proud"),
+                    ],
+                ),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "pete", "emotion": "determined", "slot": "left"}, {"id": "may", "emotion": "smirk", "slot": "right"}],
+                    ["pencil_highlighter"],
+                    "none",
+                    [
+                        ("narrator", "narration", "เมย์ยื่นดินสอสองบีแท่งใหม่มาให้ผมหน้าประตูห้องเรียน", "neutral"),
+                        ("may", "dialogue", "ห้ามลืมเช็กกระดาษคำตอบทุกข้อนะพีท เจอกันหลังสอบเสร็จที่ประตูโรงเรียน", "smirk"),
+                        ("pete", "dialogue", "ตกลงเลยเมย์ รอบนี้พวกเราต้องผ่านไปด้วยกันให้ได้", "determined"),
+                    ],
+                ),
+                (
+                    "prop_closeup",
+                    [],
+                    ["alarm_clock"],
+                    "clock_tick",
+                    [
+                        ("narrator", "narration", "คืนก่อนวันสอบผมเข้านอนตอนสี่ทุ่มตรงเป็นครั้งแรกในรอบเดือน ใจนิ่งและพร้อมกว่าที่เคยเป็นมาทั้งชีวิต", "neutral"),
+                    ],
+                ),
             ],
         ),
         (
@@ -367,16 +786,53 @@ def _build_full_series_chapters(topic: str, target_minutes: int) -> List[Dict[st
             "tense_clock",
             "exam_hall",
             [
-                ("eyelid_wakeup", "pete", [{"id": "pete", "emotion": "determined", "slot": "center"}], ["pencil_highlighter"], "school_bell",
-                 "เช้าวันสอบอากาศเย็นเฉียบ ผมสูดลมหายใจเข้าลึกกลางห้องสอบเงียบกริบที่มีเพียงเสียงนาฬิกาแขวนผนังเดินเป็นจังหวะ"),
-                ("spotlight_monologue", "pete", [{"id": "pete", "emotion": "back", "slot": "center"}], [], "heartbeat",
-                 "ทันทีที่กรรมการคุมสอบสั่งเปิดข้อสอบ มือผมไม่สั่นเหมือนชาติก่อนอีกแล้ว ทุกโจทย์ที่ซ้อมมาตลอดสามสิบวันค่อยๆ ชัดเจนในหัว"),
-                ("paper_slam_montage", "pete", [{"id": "pete", "emotion": "smirk", "slot": "left"}], ["exam_score_sheet", "pencil_highlighter"], "pen_write",
-                 "พาร์ทไหนยากผมข้ามไปเก็บข้อชัวร์ก่อนแล้วค่อยย้อนกลับมาเก็บทีหลัง เหมือนคนถือแผนที่เดินผ่านเขาวงกตที่เคยหลงทาง"),
-                ("two_shot_dialogue", "ton", [{"id": "pete", "emotion": "happy", "slot": "left"}, {"id": "ton", "emotion": "laugh", "slot": "right"}], [], "school_bell",
-                 "เสียงออดหมดเวลาดังขึ้น พอเดินออกนอกตึกสอบ ไอ้ต้นวิ่งมากอดคอผมตะโกนลั่นว่าข้อที่มึงติวให้เมื่อคืนออกตรงเกือบหมดเลยโว้ย"),
-                ("prop_closeup", "pete", [], ["smartphone_tcas"], "tag_slide",
-                 "หนึ่งเดือนต่อมาวันที่รอคอยก็มาถึง นิ้วผมแตะปุ่มดูผลประกาศคะแนนบนหน้าจอมือถือด้วยหัวใจที่เต้นแรงที่สุดในชีวิต"),
+                (
+                    "eyelid_wakeup",
+                    [{"id": "pete", "emotion": "determined", "slot": "center"}],
+                    ["pencil_highlighter"],
+                    "school_bell",
+                    [
+                        ("narrator", "narration", "เช้าวันสอบอากาศเย็นเฉียบ ผมสูดลมหายใจเข้าลึกกลางห้องสอบเงียบกริบที่มีเพียงเสียงนาฬิกาแขวนผนังเดินเป็นจังหวะ", "determined"),
+                    ],
+                ),
+                (
+                    "spotlight_monologue",
+                    [{"id": "pete", "emotion": "back", "slot": "center"}],
+                    [],
+                    "heartbeat",
+                    [
+                        ("narrator", "narration", "ทันทีที่กรรมการคุมสอบสั่งเปิดข้อสอบ มือผมไม่สั่นเหมือนชาติก่อนอีกแล้ว ทุกโจทย์ที่ซ้อมมาตลอดสามสิบวันค่อยๆ ชัดเจนในหัว", "determined"),
+                    ],
+                ),
+                (
+                    "paper_slam_montage",
+                    [{"id": "pete", "emotion": "smirk", "slot": "left"}],
+                    ["exam_score_sheet", "pencil_highlighter"],
+                    "pen_write",
+                    [
+                        ("narrator", "narration", "พาร์ทไหนยากผมข้ามไปเก็บข้อชัวร์ก่อนแล้วค่อยย้อนกลับมาเก็บทีหลัง เหมือนคนถือแผนที่เดินผ่านเขาวงกตที่เคยหลงทาง", "smirk"),
+                    ],
+                ),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "pete", "emotion": "happy", "slot": "left"}, {"id": "ton", "emotion": "laugh", "slot": "right"}],
+                    [],
+                    "school_bell",
+                    [
+                        ("narrator", "narration", "เสียงออดหมดเวลาดังขึ้น พอเดินพ้นตึกสอบ ไอ้ต้นก็วิ่งมากอดคอผมทันที", "happy"),
+                        ("ton", "dialogue", "ข้อที่มึงติวให้เมื่อคืนออกตรงเกือบหมดเลยโว้ยพีท กูรอดตายแล้วเพื่อน", "laugh"),
+                        ("pete", "dialogue", "บอกแล้วไงว่าสามสิบวันนี้มันต้องไม่สูญเปล่า", "happy"),
+                    ],
+                ),
+                (
+                    "prop_closeup",
+                    [],
+                    ["smartphone_tcas"],
+                    "tag_slide",
+                    [
+                        ("narrator", "narration", "หนึ่งเดือนต่อมาวันที่รอคอยก็มาถึง นิ้วผมแตะปุ่มดูผลประกาศคะแนนบนหน้าจอมือถือด้วยหัวใจที่เต้นแรงที่สุดในชีวิต", "determined"),
+                    ],
+                ),
             ],
         ),
         (
@@ -384,19 +840,50 @@ def _build_full_series_chapters(topic: str, target_minutes: int) -> List[Dict[st
             "triumph",
             "home_dining",
             [
-                ("prop_closeup", "pete", [], ["smartphone_tcas"], "tag_slide",
-                 "แถบสีเขียวคำว่าผ่านการคัดเลือกอันดับหนึ่งปรากฏเต็มหน้าจอ คะแนนรวมของผมสูงกว่าชาติก่อนเกินสามสิบเปอร์เซ็นต์"),
-                ("two_shot_dialogue", "mom", [{"id": "mom", "emotion": "happy", "slot": "left"}, {"id": "pete", "emotion": "happy", "slot": "right"}], ["smartphone_tcas"], "none",
-                 "ผมรีบวิ่งลงไปกอดแม่ที่โต๊ะอาหาร น้ำตาคลอทั้งคู่เพราะแม่เห็นมาตลอดว่าลูกชายคนนี้สู้กับตัวเองหนักแค่ไหน"),
-                ("group_classroom_pan", "pete", [{"id": "ton", "emotion": "laugh", "slot": "pan_1"}, {"id": "pete", "emotion": "happy", "slot": "pan_2"}, {"id": "may", "emotion": "happy", "slot": "pan_3"}, {"id": "kru_somchai", "emotion": "proud", "slot": "pan_4"}], [], "none",
-                 "วันถ่ายรูปรวมรุ่น เมย์ ไอ้ต้น และครูสมชายยืนยิ้มอยู่ข้างๆ ผม ทุกคนต่างได้ก้าวเข้าสู่รั้วมหาวิทยาลัยที่ตั้งใจไว้"),
-                ("spotlight_monologue", "pete", [{"id": "pete", "emotion": "happy", "slot": "center"}], ["countdown_calendar"], "none",
-                 "สุดท้ายผมเพิ่งเข้าใจว่าปาฏิหาริย์ไม่ได้อยู่ที่การย้อนเวลา แต่อยู่ที่การลงมือเปลี่ยนวันนี้ให้ดีที่สุดก่อนจะสายเกินไป"),
+                (
+                    "prop_closeup",
+                    [],
+                    ["smartphone_tcas"],
+                    "tag_slide",
+                    [
+                        ("narrator", "narration", "แถบสีเขียวคำว่าผ่านการคัดเลือกอันดับหนึ่งปรากฏเต็มหน้าจอ คะแนนรวมของผมสูงกว่าชาติก่อนเกินสามสิบเปอร์เซ็นต์", "happy"),
+                    ],
+                ),
+                (
+                    "two_shot_dialogue",
+                    [{"id": "mom", "emotion": "happy", "slot": "left"}, {"id": "pete", "emotion": "happy", "slot": "right"}],
+                    ["smartphone_tcas"],
+                    "none",
+                    [
+                        ("narrator", "narration", "ผมรีบวิ่งลงไปกอดแม่ที่โต๊ะอาหาร น้ำตาคลอทั้งคู่เพราะแม่เห็นมาตลอดว่าผมสู้กับตัวเองหนักแค่ไหน", "happy"),
+                        ("mom", "dialogue", "แม่ภูมิใจในตัวลูกที่สุดเลยนะพีท ความพยายามของลูกส่งผลแล้ว", "happy"),
+                        ("pete", "dialogue", "ขอบคุณนะครับแม่ที่เชื่อใจผมมาตลอด", "happy"),
+                    ],
+                ),
+                (
+                    "group_classroom_pan",
+                    [{"id": "ton", "emotion": "laugh", "slot": "pan_1"}, {"id": "pete", "emotion": "happy", "slot": "pan_2"}, {"id": "may", "emotion": "happy", "slot": "pan_3"}, {"id": "kru_somchai", "emotion": "proud", "slot": "pan_4"}],
+                    [],
+                    "none",
+                    [
+                        ("narrator", "narration", "วันถ่ายรูปรวมรุ่น เมย์ ไอ้ต้น และครูสมชายยืนยิ้มอยู่ข้างๆ ผม ทุกคนต่างได้ก้าวเข้าสู่รั้วมหาวิทยาลัยที่ตั้งใจไว้", "happy"),
+                        ("may", "dialogue", "เจอกันที่มหาลัยนะพีท ห้ามขี้เกียจอ่านหนังสืออีกล่ะ", "happy"),
+                    ],
+                ),
+                (
+                    "spotlight_monologue",
+                    [{"id": "pete", "emotion": "happy", "slot": "center"}],
+                    ["countdown_calendar"],
+                    "none",
+                    [
+                        ("narrator", "narration", "สุดท้ายผมเพิ่งเข้าใจว่าปาฏิหาริย์ไม่ได้อยู่ที่การย้อนเวลา แต่อยู่ที่การลงมือเปลี่ยนวันนี้ให้ดีที่สุดก่อนจะสายเกินไป", "happy"),
+                    ],
+                ),
             ],
         ),
     ]
 
-    # Target ~360 Thai chars/min spoken calmly with cinematic pauses (~9,000 chars for 25 min)
+    # Target ~360 Thai chars/min spoken briskly with cinematic pauses (~9,000 chars for 25 min)
     target_chars = max(550, int(target_minutes * 360))
     chapters: List[Dict[str, Any]] = []
     total_chars = 0
@@ -408,8 +895,11 @@ def _build_full_series_chapters(topic: str, target_minutes: int) -> List[Dict[st
         for base_title, bgm, bg_id, shot_defs in arc_templates:
             title = base_title if cycle == 0 else f"บทที่ {ch_idx} เจาะลึกบททดสอบรอบที่ {cycle + 1} — {base_title.split(' ', 2)[-1]}"
             shots: List[Dict[str, Any]] = []
-            for s_idx, (tpl, speaker, chars, props, sfx, narr) in enumerate(shot_defs, start=1):
-                text = narr
+            for s_idx, (tpl, chars, props, sfx, raw_line_tuples) in enumerate(shot_defs, start=1):
+                line_objs = [
+                    _make_line(l_spk, l_type, l_txt, l_emo)
+                    for (l_spk, l_type, l_txt, l_emo) in raw_line_tuples
+                ]
                 if cycle > 0:
                     extra_reflections = [
                         "ทุกชั่วโมงที่ผ่านไปในห้องอ่านหนังสือสอนให้ผมรู้ว่าวินัยเล็กๆ สะสมกันกลายเป็นพลังมหาศาลได้จริง",
@@ -417,19 +907,27 @@ def _build_full_series_chapters(topic: str, target_minutes: int) -> List[Dict[st
                         "ยิ่งซ้อมจับเวลาบ่อยเท่าไร ความตื่นสนามในใจก็ยิ่งจางหาย เหลือเพียงสมาธิที่นิ่งและเฉียบคมขึ้นทุกวัน",
                         "มิตรภาพของเพื่อนที่คอยปลุกกันมาอ่านหนังสือตอนเช้ากลายเป็นแรงผลักดันที่ทำให้ไม่มีใครยอมแพ้กลางทาง",
                     ]
-                    text = f"{narr} {extra_reflections[(ch_idx + s_idx) % len(extra_reflections)]}"
+                    line_objs.append(
+                        _make_line(
+                            "narrator",
+                            "narration",
+                            extra_reflections[(ch_idx + s_idx) % len(extra_reflections)],
+                            "determined",
+                        )
+                    )
 
                 shot_obj: Dict[str, Any] = {
                     "shot_id": f"ch{ch_idx:02d}_s{s_idx:02d}",
                     "template": tpl,
                     "bg": bg_id,
-                    "speaker": speaker,
+                    "speaker": line_objs[0]["speaker"],
                     "characters": chars,
                     "props": props,
                     "bgm": bgm,
                     "sfx": sfx,
-                    "narration": sanitize_thai_narration(text),
+                    "lines": line_objs,
                 }
+                _finalize_shot_lines(shot_obj)
                 if tpl == "hanging_profile_card":
                     day_left = max(1, 30 - (ch_idx - 1) * 4)
                     shot_obj["hanging_tag"] = {
@@ -488,32 +986,39 @@ def _try_gemini_generate_chapters(
     except Exception:
         return None
 
-    char_ids = [c["id"] for c in manifest.get("characters", [])]
+    char_emotions = {c["id"]: sorted(c["emotions"].keys()) for c in manifest.get("characters", [])}
     bg_ids = [b["id"] for b in manifest.get("backgrounds", [])]
     prop_ids = [p["id"] for p in manifest.get("props", [])]
     target_chars = max(1200, min(12000, int(target_minutes * 360)))
     n_chapters = max(3, min(10, round(target_minutes / 3.5)))
 
     prompt = (
-        f"Write a Thai 1st-person dramatic storytelling script for a 2.5D paper-cutout long-form YouTube movie.\n"
+        f"Write a gripping Thai webtoon-style 2.5D paper-cutout YouTube drama script (like @lhoplay).\n"
         f"Topic: {topic}\n"
-        f"Target total Thai narration length: ~{target_chars} Thai characters across {n_chapters} chapters.\n"
+        f"Target total Thai length: ~{target_chars} Thai characters across {n_chapters} chapters.\n"
         f"Allowed shot templates: {list(SHOT_TEMPLATES)}\n"
-        f"Allowed characters: {char_ids} (always use valid emotions from manifest, e.g. neutral/happy/shock/determined)\n"
+        f"Allowed characters & emotions: {json.dumps(char_emotions, ensure_ascii=False)}\n"
         f"Allowed backgrounds: {bg_ids}\n"
         f"Allowed props: {prop_ids}\n"
         f"Allowed bgm moods: {list(BGM_MOODS)}\n"
         f"Allowed sfx cues: {list(SFX_CUES)}\n"
-        f"Style rules: Natural spoken Thai (NO stiff translation, NO stacked ? or !, NO clickbait/subscribe prompts).\n"
+        f"DRAMATIC WRITING RULES:\n"
+        f"- Start Chapter 1 Shot 1 with a punchy cold-open hook that throws the viewer straight into tension (NO dry essay summary).\n"
+        f"- Include real emotional stakes, snappy 2-4 turn back-and-forth dialogue between pete and may (and ton/kru_somchai/mom), and end chapters on compelling cliffhangers.\n"
+        f"- Natural spoken Thai only (NO stiff translationese, NO stacked ? or !, NO clickbait/subscribe prompts).\n"
+        f"HARD SPEAKER SEPARATION RULE (NEVER VIOLATE):\n"
+        f"- Every shot MUST have an ordered `lines` array of objects: {{\"speaker\": \"narrator\"|\"pete\"|\"may\"|\"ton\"|\"kru_somchai\"|\"mom\", \"type\": \"narration\"|\"dialogue\", \"text\": \"...\", \"emotion\": \"...\"}}.\n"
+        f"- ALL 1st-person inner monologue ('ผม...') and ALL 3rd-person action descriptions ('เมย์มองโจทย์...') MUST use `speaker: \"narrator\"` and `type: \"narration\"`. NEVER let may/ton/kru_somchai/mom read narration.\n"
+        f"- Character speakers (`pete`, `may`, `ton`, `kru_somchai`, `mom`) are ONLY for actual spoken `dialogue` lines.\n"
         f"Return STRICT JSON ONLY with schema: "
-        f'{{"chapters":[{{"chapter_id":1,"title":"...","bgm":"tense_clock","shots":[{{"shot_id":"ch01_s01","template":"eyelid_wakeup","bg":"classroom_day","speaker":"pete","characters":[{{"id":"pete","emotion":"shock","slot":"center"}}],"props":[],"bgm":"tense_clock","sfx":"school_bell","narration":"..."}}]}}]}}'
+        f'{{"chapters":[{{"chapter_id":1,"title":"...","bgm":"tense_clock","shots":[{{"shot_id":"ch01_s01","template":"eyelid_wakeup","bg":"classroom_day","characters":[{{"id":"pete","emotion":"shock","slot":"center"}}],"props":[],"bgm":"tense_clock","sfx":"school_bell","lines":[{{"speaker":"narrator","type":"narration","text":"...","emotion":"shock"}},{{"speaker":"pete","type":"dialogue","text":"...","emotion":"shock"}}]}}]}}]}}'
     )
 
     for key in keys[:3]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={key}"
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.75},
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.78},
         }
         try:
             resp = requests.post(url, json=payload, timeout=45)
@@ -529,13 +1034,14 @@ def _try_gemini_generate_chapters(
             chapters = data.get("chapters")
             if not isinstance(chapters, list) or not chapters:
                 continue
-            # Sanitize & validate every shot against manifest
+            # Sanitize & validate every shot against manifest + enforce narrator separation
             valid_chars = {c["id"]: set(c["emotions"].keys()) for c in manifest["characters"]}
             valid_bgs = {b["id"] for b in manifest["backgrounds"]}
             valid_props = {p["id"] for p in manifest["props"]}
             for ci, ch in enumerate(chapters, start=1):
                 ch["chapter_id"] = ci
                 ch["bgm"] = ch.get("bgm") if ch.get("bgm") in BGM_MOODS else "warm_nostalgic"
+                clean_shots: List[Dict[str, Any]] = []
                 for si, sh in enumerate(ch.get("shots", []), start=1):
                     sh["shot_id"] = sh.get("shot_id") or f"ch{ci:02d}_s{si:02d}"
                     if sh.get("template") not in SHOT_TEMPLATES:
@@ -556,8 +1062,13 @@ def _try_gemini_generate_chapters(
                                 emo = "neutral"
                             clean_chars.append({"id": cid, "emotion": emo, "slot": c_item.get("slot", "center")})
                     sh["characters"] = clean_chars
-                    sh["narration"] = sanitize_thai_narration(sh.get("narration", ""))
-            return chapters
+                    _finalize_shot_lines(sh, manifest=manifest)
+                    if sh.get("lines"):
+                        clean_shots.append(sh)
+                ch["shots"] = clean_shots
+            chapters = [ch for ch in chapters if ch.get("shots")]
+            if chapters:
+                return chapters
         except Exception:
             continue
     return None
@@ -587,6 +1098,10 @@ def generate_story_bible(
         else:
             chapters = _build_full_series_chapters(topic_clean, target_minutes)
             source = "builtin_longform_drama"
+
+    for ch in chapters:
+        for sh in ch["shots"]:
+            _finalize_shot_lines(sh, manifest=manifest)
 
     total_chars = sum(len(sh["narration"]) for ch in chapters for sh in ch["shots"])
     total_shots = sum(len(ch["shots"]) for ch in chapters)
@@ -633,7 +1148,7 @@ def story_bible_to_markdown(bible: Dict[str, Any]) -> str:
                 f"id={sh['shot_id']}",
                 f"template={sh['template']}",
                 f"bg={sh['bg']}",
-                f"speaker={sh.get('speaker', 'pete')}",
+                f"speaker={sh.get('speaker', 'narrator')}",
                 f"chars={char_str}",
                 f"props={prop_str}",
                 f"bgm={sh.get('bgm', ch.get('bgm', 'warm_nostalgic'))}",
@@ -646,9 +1161,14 @@ def story_bible_to_markdown(bible: Dict[str, Any]) -> str:
                 lines.append(f"> SLAM: {json.dumps(sh['slam_papers'], ensure_ascii=False)}")
             if sh.get("prop_caption"):
                 lines.append(f"> PROP_CAPTION: {json.dumps(sh['prop_caption'], ensure_ascii=False)}")
-            lines.append(sh["narration"])
+            shot_lines = normalize_shot_lines(sh)
+            for ln in shot_lines:
+                lines.append(f"[{ln['speaker']}|{ln['type']}|{ln.get('emotion', 'neutral')}] {ln['text']}")
             lines.append("")
     return "\n".join(lines).strip() + "\n"
+
+
+_MD_LINE_RE = re.compile(r"^\[([a-zA-Z0-9_]+)\|(narration|dialogue)(?:\|([a-zA-Z0-9_]+))?\]\s*(.+)$")
 
 
 def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -662,15 +1182,22 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
     cur_ch: Optional[Dict[str, Any]] = None
     cur_shot: Optional[Dict[str, Any]] = None
     narr_buf: List[str] = []
+    parsed_lines: List[Dict[str, Any]] = []
 
     def flush_shot() -> None:
-        nonlocal cur_shot, narr_buf
+        nonlocal cur_shot, narr_buf, parsed_lines
         if cur_shot is not None and cur_ch is not None:
-            cur_shot["narration"] = sanitize_thai_narration(" ".join(narr_buf))
-            if cur_shot["narration"]:
+            if parsed_lines:
+                cur_shot["lines"] = parsed_lines
+                _finalize_shot_lines(cur_shot, manifest=manifest)
+            else:
+                cur_shot["narration"] = sanitize_thai_narration(" ".join(narr_buf))
+                _finalize_shot_lines(cur_shot, manifest=manifest)
+            if cur_shot.get("narration"):
                 cur_ch["shots"].append(cur_shot)
         cur_shot = None
         narr_buf = []
+        parsed_lines = []
 
     for raw_line in md_text.splitlines():
         line = raw_line.strip()
@@ -726,7 +1253,7 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
                 "shot_id": kv.get("id") or f"ch{cur_ch['chapter_id']:02d}_s{len(cur_ch['shots']) + 1:02d}",
                 "template": kv.get("template", "two_shot_dialogue"),
                 "bg": kv.get("bg", "classroom_day"),
-                "speaker": kv.get("speaker", "pete"),
+                "speaker": kv.get("speaker", "narrator"),
                 "characters": chars,
                 "props": props,
                 "bgm": kv.get("bgm", cur_ch["bgm"]),
@@ -743,7 +1270,18 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
             elif line.startswith("> PROP_CAPTION:"):
                 cur_shot["prop_caption"] = json.loads(line[len("> PROP_CAPTION:") :].strip())
             elif not line.startswith("- "):
-                narr_buf.append(line)
+                m_ln = _MD_LINE_RE.match(line)
+                if m_ln:
+                    parsed_lines.append(
+                        {
+                            "speaker": m_ln.group(1).strip().lower(),
+                            "type": m_ln.group(2).strip().lower(),
+                            "emotion": (m_ln.group(3) or "neutral").strip().lower(),
+                            "text": m_ln.group(4).strip(),
+                        }
+                    )
+                else:
+                    narr_buf.append(line)
 
     flush_shot()
 

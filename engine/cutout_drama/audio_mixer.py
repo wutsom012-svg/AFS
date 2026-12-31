@@ -39,48 +39,59 @@ except ImportError:
     signal = None  # type: ignore[assignment]
 
 from . import REPO_ROOT
-from .story_writer import sanitize_thai_narration, split_thai_subtitle_lines
+from .story_writer import (
+    enforce_narrator_speaker_rule,
+    normalize_shot_lines,
+    sanitize_thai_narration,
+    split_thai_subtitle_lines,
+)
 
 SAMPLE_RATE = 48000
 GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
 GEMINI_TTS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 
-# Distinct expressive Gemini TTS prebuilt voices per Mode 12 character
+# Crisp natural turn-taking gaps (strictly 0.15s–0.22s) inside multi-line shots
+TURN_GAP_SAME_SPEAKER_SEC = 0.16
+TURN_GAP_DIALOGUE_SWAP_SEC = 0.18
+TURN_GAP_NARRATION_BRIDGE_SEC = 0.20
+
+# Distinct expressive Gemini TTS prebuilt voices per Mode 12 role
+# HARD RULE: `narrator` (Puck) reads ALL narration/inner monologue; character voices ONLY read dialogue.
 GEMINI_VOICE_CAST: Dict[str, Dict[str, str]] = {
-    "pete": {
-        "voice": "Puck",
-        "persona": "relatable young Thai high-school male protagonist narrating like @lhoplay",
-    },
     "narrator": {
         "voice": "Puck",
-        "persona": "warm expressive Thai YouTube storyteller like @lhoplay with engaging cadence",
+        "persona": "engaging young Thai male YouTube webtoon storyteller like @lhoplay",
     },
-    "ton": {
-        "voice": "Fenrir",
-        "persona": "lively playful Thai teenage male best friend with upbeat humorous inflection",
-    },
-    "kru_somchai": {
-        "voice": "Charon",
-        "persona": "steady warm authoritative Thai male teacher with clear grounded delivery",
+    "pete": {
+        "voice": "Puck",
+        "persona": "sharp relatable young Thai high-school male protagonist speaking live dialogue",
     },
     "may": {
         "voice": "Aoede",
-        "persona": "bright expressive young Thai female classmate with clear heartfelt tone",
+        "persona": "bright sharp young Thai female top-student classmate speaking live dialogue",
+    },
+    "ton": {
+        "voice": "Fenrir",
+        "persona": "lively playful Thai teenage male best friend with snappy humorous delivery",
+    },
+    "kru_somchai": {
+        "voice": "Charon",
+        "persona": "steady authoritative warm Thai male teacher with clear grounded delivery",
     },
     "mom": {
-        "voice": "Kore",
-        "persona": "warm gentle caring Thai mother with soft reassuring emotional delivery",
+        "voice": "Leda",
+        "persona": "warm gentle caring Thai mother speaking naturally with heartfelt warmth",
     },
 }
 
 # Last-resort Edge-TTS fallback voices (used ONLY if all GEMINI_API_KEYS fail)
 VOICE_CAST: Dict[str, Dict[str, str]] = {
-    "pete": {"voice": "th-TH-NiwatNeural", "rate": "+4%", "pitch": "+0Hz"},
-    "narrator": {"voice": "th-TH-NiwatNeural", "rate": "+4%", "pitch": "+0Hz"},
-    "may": {"voice": "th-TH-PremwadeeNeural", "rate": "+4%", "pitch": "+2Hz"},
-    "ton": {"voice": "th-TH-NiwatNeural", "rate": "+8%", "pitch": "+5Hz"},
-    "kru_somchai": {"voice": "th-TH-NiwatNeural", "rate": "-2%", "pitch": "-7Hz"},
-    "mom": {"voice": "th-TH-PremwadeeNeural", "rate": "-3%", "pitch": "-3Hz"},
+    "narrator": {"voice": "th-TH-NiwatNeural", "rate": "+12%", "pitch": "+0Hz"},
+    "pete": {"voice": "th-TH-NiwatNeural", "rate": "+12%", "pitch": "+1Hz"},
+    "may": {"voice": "th-TH-PremwadeeNeural", "rate": "+12%", "pitch": "+3Hz"},
+    "ton": {"voice": "th-TH-NiwatNeural", "rate": "+14%", "pitch": "+5Hz"},
+    "kru_somchai": {"voice": "th-TH-NiwatNeural", "rate": "+4%", "pitch": "-7Hz"},
+    "mom": {"voice": "th-TH-PremwadeeNeural", "rate": "+2%", "pitch": "-2Hz"},
 }
 
 BGM_MOOD_POOL: Dict[str, List[str]] = {
@@ -119,6 +130,22 @@ _KEY_COOLDOWN_UNTIL: Dict[str, float] = {}
 _KEY_RR_INDEX: int = 0
 
 
+def resolve_line_speaker_and_voice(
+    speaker: str,
+    line_type: str = "narration",
+) -> Tuple[str, str]:
+    """
+    Enforce strict narrator vs. dialogue voice mapping:
+    - Any `narration` line ALWAYS maps to `speaker="narrator"` (`Puck`).
+    - Character voices (`Aoede`, `Fenrir`, `Charon`, `Leda`) are ONLY used for spoken `dialogue`.
+    """
+    t_low = str(line_type or "narration").strip().lower()
+    s_low = str(speaker or "narrator").strip().lower()
+    if t_low == "narration" or s_low == "narrator" or s_low not in GEMINI_VOICE_CAST:
+        return "narrator", GEMINI_VOICE_CAST["narrator"]["voice"]
+    return s_low, GEMINI_VOICE_CAST[s_low]["voice"]
+
+
 def get_gemini_api_keys(env: Optional[Dict[str, str]] = None) -> List[str]:
     """Parse deduplicated free Gemini API keys from GEMINI_API_KEYS / GEMINI_API_KEY."""
     src = os.environ if env is None else env
@@ -139,36 +166,54 @@ def get_gemini_api_keys(env: Optional[Dict[str, str]] = None) -> List[str]:
 
 def build_gemini_tts_prompt(
     clean_text: str,
-    speaker: str = "pete",
+    speaker: str = "narrator",
     mood: str = "warm_nostalgic",
     emotion: str = "neutral",
     template: str = "",
+    line_type: str = "narration",
 ) -> str:
     """
-    Build expressive Thai storytelling style direction for `gemini-2.5-flash-preview-tts`
-    so narration feels natural, emotional, and paced like @lhoplay.
+    Build brisk, expressive Thai drama storytelling / dialogue direction for `gemini-2.5-flash-preview-tts`
+    (inspired by @lhoplay: crisp conversational momentum, clear emotion, ZERO slow dragging pauses or drawn-out vowels).
     """
-    cfg = GEMINI_VOICE_CAST.get(speaker, GEMINI_VOICE_CAST["pete"])
+    eff_speaker, _ = resolve_line_speaker_and_voice(speaker, line_type=line_type)
+    cfg = GEMINI_VOICE_CAST.get(eff_speaker, GEMINI_VOICE_CAST["narrator"])
     persona = cfg["persona"]
 
     emo_low = str(emotion or "neutral").strip().lower()
     mood_low = str(mood or "warm_nostalgic").strip().lower()
     tpl_low = str(template or "").strip().lower()
+    is_dialogue = str(line_type or "narration").strip().lower() == "dialogue"
 
-    if emo_low in ("shock", "worried", "tired") or mood_low == "tense_clock":
-        tone = "tense, breathless, gripping dramatic inflection with subtle suspenseful pauses"
+    if emo_low in ("shock", "worried"):
+        tone = "urgent, startled, gripping emotion with crisp punchy timing"
+    elif emo_low == "tired":
+        tone = "weary yet determined conversational tone with natural tight flow"
     elif emo_low in ("happy", "laugh", "proud") or mood_low == "triumph":
-        tone = "warm, excited, relieved and uplifting inflection with lively rhythm"
+        tone = "bright, lively, excited and uplifting energy with snappy rhythm"
     elif emo_low in ("determined", "serious", "stern") or tpl_low == "paper_slam_montage":
-        tone = "focused, firm, heartfelt conviction with crisp emphasis on key moments"
+        tone = "focused, sharp, confident conviction with crisp emphasis on key beats"
     elif emo_low == "smirk":
-        tone = "confident, lightly teasing conversational tone with playful timing"
+        tone = "witty, confident, playfully teasing conversational tone with quick timing"
+    elif mood_low == "tense_clock":
+        tone = "tense, fast-moving dramatic urgency with tight momentum"
     elif tpl_low == "spotlight_monologue" or mood_low == "emotional_piano":
-        tone = "intimate, emotionally moving reflective storytelling with natural breathing pauses"
+        tone = "heartfelt, gripping emotional storytelling with clear forward flow"
     else:
-        tone = "warm, natural conversational Thai storytelling with expressive inflection and gentle breathing pauses"
+        tone = "engaging, natural conversational Thai drama delivery with vivid emotion"
 
-    return f"Speak in Thai as a {persona}, using {tone}:\n{clean_text}"
+    if is_dialogue:
+        pace_rule = (
+            "Speak briskly like real-life spoken Thai drama dialogue at a lively conversational speed: "
+            "snappy natural rhythm, authentic reaction, NO slow theatrical pauses, NO drawn-out vowels"
+        )
+    else:
+        pace_rule = (
+            "Narrate briskly in engaging @lhoplay Thai YouTube drama pace: "
+            "smooth conversational momentum, clear emotion, NO overly slow dragging pauses between phrases and NO drawn-out vowels"
+        )
+
+    return f"Speak in Thai as a {persona}, using {tone}. {pace_rule}:\n{clean_text}"
 
 
 def _decode_gemini_audio_bytes(raw_bytes: bytes, mime_type: str, target_sr: int = SAMPLE_RATE) -> np.ndarray:
@@ -242,11 +287,13 @@ def _synthesize_gemini_tts_shot(
     mood: str = "warm_nostalgic",
     emotion: str = "neutral",
     template: str = "",
+    line_type: str = "narration",
     keys: Optional[List[str]] = None,
     timeout: int = 40,
 ) -> Optional[Tuple[np.ndarray, str]]:
     """
     Call Gemini TTS (`gemini-2.5-flash-preview-tts`) with key rotation on 429/quota errors.
+    Enforces strict narrator vs. character voice mapping via `resolve_line_speaker_and_voice`.
     Returns (48kHz mono float32 array, engine_label) on success, or None if all keys fail.
     """
     global _KEY_RR_INDEX
@@ -256,10 +303,14 @@ def _synthesize_gemini_tts_shot(
     if not pool:
         return None
 
-    cfg = GEMINI_VOICE_CAST.get(speaker, GEMINI_VOICE_CAST["pete"])
-    voice_name = cfg["voice"]
+    eff_speaker, voice_name = resolve_line_speaker_and_voice(speaker, line_type=line_type)
     styled_prompt = build_gemini_tts_prompt(
-        clean_text, speaker=speaker, mood=mood, emotion=emotion, template=template
+        clean_text,
+        speaker=eff_speaker,
+        mood=mood,
+        emotion=emotion,
+        template=template,
+        line_type=line_type,
     )
 
     now_t = time.time()
@@ -271,7 +322,7 @@ def _synthesize_gemini_tts_shot(
     cooling = [k for k in rotated if _KEY_COOLDOWN_UNTIL.get(k, 0.0) > now_t]
     ordered = ready + cooling
 
-    max_expected_dur = max(6.5, len(clean_text) / 4.8 + 4.5)
+    max_expected_dur = max(4.8, len(clean_text) / 5.2 + 3.2)
 
     for attempt_text in (styled_prompt, clean_text):
         for k_idx, key in enumerate(ordered, start=1):
@@ -310,12 +361,14 @@ def _synthesize_gemini_tts_shot(
                 data = resp.json()
                 parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
                 for pt in parts:
+                    if pt.get("thought"):
+                        continue
                     inl = pt.get("inlineData") or pt.get("inline_data") or {}
                     b64 = inl.get("data")
                     if not b64:
                         continue
                     raw_bytes = base64.b64decode(b64)
-                    if len(raw_bytes) < 2400:
+                    if len(raw_bytes) < 2000:
                         continue
                     mime = str(inl.get("mimeType") or inl.get("mime_type") or "audio/L16;rate=24000")
                     samples = _decode_gemini_audio_bytes(raw_bytes, mime, target_sr=SAMPLE_RATE)
@@ -328,9 +381,9 @@ def _synthesize_gemini_tts_shot(
                             flush=True,
                         )
                         break
-                    if dur >= 0.35:
+                    if dur >= 0.25:
                         print(
-                            f"  🎙️ [Mode 12 Gemini TTS] {speaker} ({voice_name} | {k_tag}) -> {dur:.2f}s @ {SAMPLE_RATE}Hz",
+                            f"  🎙️ [Mode 12 Gemini TTS] {eff_speaker}[{line_type}] ({voice_name} | {k_tag}) -> {dur:.2f}s @ {SAMPLE_RATE}Hz",
                             flush=True,
                         )
                         return trimmed, f"gemini_tts:{GEMINI_TTS_MODEL}"
@@ -398,7 +451,7 @@ def _read_audio_mono_float(path: Path, sr: int = SAMPLE_RATE) -> np.ndarray:
     return np.frombuffer(res.stdout, dtype=np.float32).copy()
 
 
-def _apply_edge_fades(arr: np.ndarray, fade_in_ms: float = 20.0, fade_out_ms: float = 40.0, sr: int = SAMPLE_RATE) -> np.ndarray:
+def _apply_edge_fades(arr: np.ndarray, fade_in_ms: float = 16.0, fade_out_ms: float = 32.0, sr: int = SAMPLE_RATE) -> np.ndarray:
     out = arr.copy()
     n = len(out)
     if n == 0:
@@ -412,8 +465,8 @@ def _apply_edge_fades(arr: np.ndarray, fade_in_ms: float = 20.0, fade_out_ms: fl
     return out
 
 
-def _trim_silence_safe(arr: np.ndarray, sr: int = SAMPLE_RATE, thresh_db: float = -46.0, pad_ms: float = 120.0) -> np.ndarray:
-    """Trim leading/trailing dead silence safely while keeping natural Thai tail breath."""
+def _trim_silence_safe(arr: np.ndarray, sr: int = SAMPLE_RATE, thresh_db: float = -46.0, pad_ms: float = 95.0) -> np.ndarray:
+    """Trim leading/trailing dead silence safely while keeping natural Thai tail breath and crisp turn-taking."""
     if len(arr) < sr // 10:
         return arr
     thresh = 10.0 ** (thresh_db / 20.0)
@@ -421,9 +474,9 @@ def _trim_silence_safe(arr: np.ndarray, sr: int = SAMPLE_RATE, thresh_db: float 
     if len(idx) == 0:
         return arr
     pad = int(sr * pad_ms / 1000.0)
-    start = max(0, int(idx[0]) - int(sr * 0.04))
+    start = max(0, int(idx[0]) - int(sr * 0.025))
     end = min(len(arr), int(idx[-1]) + pad)
-    return _apply_edge_fades(arr[start:end], fade_in_ms=18.0, fade_out_ms=45.0, sr=sr)
+    return _apply_edge_fades(arr[start:end], fade_in_ms=14.0, fade_out_ms=32.0, sr=sr)
 
 
 def _bandpass_noise(noise: np.ndarray, lo_hz: float, hi_hz: float, sr: int) -> np.ndarray:
@@ -517,22 +570,25 @@ def synthesize_shot_voice(
     mood: str = "warm_nostalgic",
     emotion: str = "neutral",
     template: str = "",
+    line_type: str = "narration",
 ) -> Tuple[np.ndarray, float, str]:
     """
-    Synthesize a single shot's Thai voice audio and return (samples_48k, duration_sec, engine_used).
-    1) Primary: Gemini TTS (`gemini-2.5-flash-preview-tts`) with key rotation & expressive style direction.
+    Synthesize a single line/shot's Thai voice audio and return (samples_48k, duration_sec, engine_used).
+    1) Primary: Gemini TTS (`gemini-2.5-flash-preview-tts`) with key rotation & brisk expressive style direction.
     2) Last-resort fallback: Edge-TTS ONLY if all Gemini API keys fail or are unset.
     3) Offline cadence fallback ONLY if both engines are unreachable.
     """
     clean = sanitize_thai_narration(text)
+    eff_speaker, _ = resolve_line_speaker_and_voice(speaker, line_type=line_type)
 
     # 1) Primary: Gemini TTS (gemini-2.5-flash-preview-tts)
     gem_res = _synthesize_gemini_tts_shot(
         clean,
-        speaker=speaker,
+        speaker=eff_speaker,
         mood=mood,
         emotion=emotion,
         template=template,
+        line_type=line_type,
     )
     if gem_res is not None:
         trimmed, engine_lbl = gem_res
@@ -546,7 +602,7 @@ def synthesize_shot_voice(
     tmp_mp3 = out_wav.with_suffix(".edge.mp3")
     engine = "edge_tts_fallback"
     try:
-        asyncio.run(_edge_tts_save(clean, tmp_mp3, speaker))
+        asyncio.run(_edge_tts_save(clean, tmp_mp3, eff_speaker))
         if tmp_mp3.exists() and tmp_mp3.stat().st_size > 1200:
             raw = _read_audio_mono_float(tmp_mp3, sr=SAMPLE_RATE)
             trimmed = _trim_silence_safe(raw, sr=SAMPLE_RATE)
@@ -555,7 +611,7 @@ def synthesize_shot_voice(
                 trimmed = trimmed * (0.72 / peak)
             _write_wav_mono(out_wav, trimmed, sr=SAMPLE_RATE)
             tmp_mp3.unlink(missing_ok=True)
-            print(f"  ⚠️ [Mode 12 TTS Fallback] Edge-TTS used for {speaker} ({len(trimmed)/SAMPLE_RATE:.2f}s)", flush=True)
+            print(f"  ⚠️ [Mode 12 TTS Fallback] Edge-TTS used for {eff_speaker}[{line_type}] ({len(trimmed)/SAMPLE_RATE:.2f}s)", flush=True)
             return trimmed, len(trimmed) / float(SAMPLE_RATE), engine
     except Exception:
         tmp_mp3.unlink(missing_ok=True)
@@ -564,14 +620,24 @@ def synthesize_shot_voice(
 
     # 3) Offline cadence fallback (tests / airgapped)
     engine = "offline_cadence_fallback"
-    est_dur = max(3.2, min(12.0, len(clean) / 13.5))
+    est_dur = max(1.4, min(10.0, len(clean) / 14.5))
     samples = np.zeros(int(SAMPLE_RATE * est_dur), dtype=np.float32)
     _write_wav_mono(out_wav, samples, sr=SAMPLE_RATE)
     return samples, est_dur, engine
 
 
-def build_subtitle_cues(text: str, start_sec: float, voice_dur_sec: float, max_chars: int = 44) -> List[Dict[str, Any]]:
-    """Distribute 1-line Thai subtitle chunks proportionally by character count across the shot voice window."""
+def build_subtitle_cues(
+    text: str,
+    start_sec: float,
+    voice_dur_sec: float,
+    max_chars: int = 44,
+    *,
+    speaker: str = "narrator",
+    line_type: str = "narration",
+    emotion: str = "neutral",
+    line_index: int = 0,
+) -> List[Dict[str, Any]]:
+    """Distribute 1-line Thai subtitle chunks proportionally by character count across a line's voice window."""
     chunks = split_thai_subtitle_lines(text, max_chars=max_chars)
     if not chunks:
         return []
@@ -587,6 +653,11 @@ def build_subtitle_cues(text: str, start_sec: float, voice_dur_sec: float, max_c
                 "text": chunk,
                 "start_sec": round(cursor, 3),
                 "end_sec": round(end, 3),
+                "speaker": speaker,
+                "active_speaker": speaker,
+                "type": line_type,
+                "emotion": emotion,
+                "line_index": line_index,
             }
         )
         cursor = end
@@ -594,7 +665,7 @@ def build_subtitle_cues(text: str, start_sec: float, voice_dur_sec: float, max_c
 
 
 def _resolve_speaker_emotion(shot: Dict[str, Any]) -> str:
-    speaker = str(shot.get("speaker") or "pete")
+    speaker = str(shot.get("speaker") or "narrator")
     for ch in shot.get("characters") or []:
         if ch.get("id") == speaker and ch.get("emotion"):
             return str(ch["emotion"])
@@ -604,22 +675,33 @@ def _resolve_speaker_emotion(shot: Dict[str, Any]) -> str:
     return "neutral"
 
 
+def _compute_turn_gap_sec(prev_line: Dict[str, Any], next_line: Dict[str, Any]) -> float:
+    """Return crisp natural turn-taking gap strictly within 0.15s–0.22s."""
+    if prev_line["type"] != next_line["type"]:
+        return TURN_GAP_NARRATION_BRIDGE_SEC  # 0.20s
+    if prev_line["speaker"] != next_line["speaker"]:
+        return TURN_GAP_DIALOGUE_SWAP_SEC  # 0.18s
+    return TURN_GAP_SAME_SPEAKER_SEC  # 0.16s
+
+
 def mix_chapter_audio(
     chapter: Dict[str, Any],
     work_dir: Path,
     allow_offline_fallback: bool = True,
 ) -> Dict[str, Any]:
     """
-    Synthesize all shots in a chapter, mix voice-first 48kHz track + sidechain-ducked local BGM + Foley SFX,
-    and return chapter timeline metadata (audio_wav, duration_sec, timed_shots).
+    Synthesize all lines across all shots in a chapter with strict narrator vs. character voice
+    separation, join lines inside a shot with crisp 0.16s–0.20s turn-taking gaps, mix voice-first
+    48kHz track + sidechain-ducked local BGM + Foley SFX, and emit exact per-line timestamps for
+    subtitles + active-speaker cues.
     """
     ch_id = int(chapter["chapter_id"])
     ch_dir = Path(work_dir) / f"ch{ch_id:02d}_audio"
     ch_dir.mkdir(parents=True, exist_ok=True)
 
-    lead_in_sec = 0.45
-    between_shot_pause_sec = 0.52
-    tail_out_sec = 0.70
+    lead_in_sec = 0.35
+    between_shot_pause_sec = 0.38
+    tail_out_sec = 0.55
 
     voice_segments: List[Tuple[float, np.ndarray]] = []
     sfx_events: List[Tuple[float, str]] = []
@@ -631,41 +713,121 @@ def mix_chapter_audio(
 
     for shot in chapter["shots"]:
         shot_id = shot["shot_id"]
-        wav_path = ch_dir / f"{shot_id}.wav"
         shot_mood = str(shot.get("bgm") or ch_bgm)
-        shot_emotion = _resolve_speaker_emotion(shot)
         shot_tpl = str(shot.get("template") or "")
-        samples, v_dur, eng = synthesize_shot_voice(
-            shot["narration"],
-            speaker=shot.get("speaker", "pete"),
-            out_wav=wav_path,
-            allow_offline_fallback=allow_offline_fallback,
-            mood=shot_mood,
-            emotion=shot_emotion,
-            template=shot_tpl,
-        )
-        engines_used.add(eng)
+        fallback_emo = _resolve_speaker_emotion(shot)
 
-        shot_start = max(0.0, cursor - 0.18) if not timed_shots else cursor - 0.12
+        raw_lines = normalize_shot_lines(shot)
+        if not raw_lines:
+            continue
+
+        shot_start = max(0.0, cursor - 0.14) if not timed_shots else cursor - 0.10
         voice_start = cursor
-        voice_end = cursor + v_dur
+        line_cursor = voice_start
+
+        timed_lines: List[Dict[str, Any]] = []
+        speaker_cues: List[Dict[str, Any]] = []
+        sub_cues: List[Dict[str, Any]] = []
+        shot_line_audio: List[Tuple[float, np.ndarray]] = []
+
+        for li, raw_ln in enumerate(raw_lines):
+            enforced = enforce_narrator_speaker_rule(raw_ln)
+            ln_type = enforced["type"]
+            ln_speaker, voice_name = resolve_line_speaker_and_voice(enforced["speaker"], line_type=ln_type)
+            ln_text = enforced["text"]
+            ln_emotion = enforced.get("emotion") or fallback_emo
+
+            line_wav = ch_dir / f"{shot_id}_l{li:02d}_{ln_speaker}.wav"
+            samples, v_dur, eng = synthesize_shot_voice(
+                ln_text,
+                speaker=ln_speaker,
+                out_wav=line_wav,
+                allow_offline_fallback=allow_offline_fallback,
+                mood=shot_mood,
+                emotion=ln_emotion,
+                template=shot_tpl,
+                line_type=ln_type,
+            )
+            engines_used.add(eng)
+
+            l_start = line_cursor
+            l_end = l_start + v_dur
+            voice_segments.append((l_start, samples))
+            shot_line_audio.append((l_start - voice_start, samples))
+
+            timed_line = {
+                "line_index": li,
+                "speaker": ln_speaker,
+                "active_speaker": ln_speaker,
+                "type": ln_type,
+                "text": ln_text,
+                "emotion": ln_emotion,
+                "voice": voice_name,
+                "engine": eng,
+                "start_sec": round(l_start, 3),
+                "end_sec": round(l_end, 3),
+                "duration_sec": round(v_dur, 3),
+            }
+            timed_lines.append(timed_line)
+            speaker_cues.append(
+                {
+                    "line_index": li,
+                    "active_speaker": ln_speaker,
+                    "speaker": ln_speaker,
+                    "type": ln_type,
+                    "emotion": ln_emotion,
+                    "start_sec": round(l_start, 3),
+                    "end_sec": round(l_end, 3),
+                }
+            )
+            sub_cues.extend(
+                build_subtitle_cues(
+                    ln_text,
+                    l_start,
+                    v_dur,
+                    max_chars=44,
+                    speaker=ln_speaker,
+                    line_type=ln_type,
+                    emotion=ln_emotion,
+                    line_index=li,
+                )
+            )
+
+            if li < len(raw_lines) - 1:
+                next_enforced = enforce_narrator_speaker_rule(raw_lines[li + 1])
+                gap = _compute_turn_gap_sec(enforced, next_enforced)
+                line_cursor = l_end + gap
+            else:
+                line_cursor = l_end
+
+        voice_end = line_cursor
         shot_end = voice_end + between_shot_pause_sec
 
+        # Write combined per-shot reference WAV (joined with exact crisp turn-taking gaps)
+        shot_voice_dur = max(0.1, voice_end - voice_start)
+        shot_buf = np.zeros(int(math.ceil(shot_voice_dur * SAMPLE_RATE)), dtype=np.float32)
+        for rel_s, seg in shot_line_audio:
+            s_idx = int(round(rel_s * SAMPLE_RATE))
+            e_idx = min(len(shot_buf), s_idx + len(seg))
+            if e_idx > s_idx:
+                shot_buf[s_idx:e_idx] += seg[: e_idx - s_idx]
+        _write_wav_mono(ch_dir / f"{shot_id}.wav", shot_buf, sr=SAMPLE_RATE)
+
         # Give special templates like eyelid_wakeup / paper_slam_montage comfortable breathing room
-        min_tpl_dur = 4.6 if shot_tpl in ("eyelid_wakeup", "paper_slam_montage", "group_classroom_pan") else 3.6
+        min_tpl_dur = 4.2 if shot_tpl in ("eyelid_wakeup", "paper_slam_montage", "group_classroom_pan") else 3.2
         if (shot_end - shot_start) < min_tpl_dur:
             shot_end = shot_start + min_tpl_dur
 
-        voice_segments.append((voice_start, samples))
         sfx_cue = shot.get("sfx", "none")
         if sfx_cue and sfx_cue != "none":
-            sfx_events.append((shot_start + 0.12, sfx_cue))
-
-        sub_cues = build_subtitle_cues(shot["narration"], voice_start, v_dur, max_chars=44)
+            sfx_events.append((shot_start + 0.10, sfx_cue))
 
         timed_shot = dict(shot)
         timed_shot.update(
             {
+                "speaker": timed_lines[0]["speaker"],
+                "lines": timed_lines,
+                "speaker_cues": speaker_cues,
                 "start_sec": round(shot_start, 3),
                 "end_sec": round(shot_end, 3),
                 "voice_start_sec": round(voice_start, 3),

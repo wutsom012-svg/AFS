@@ -126,11 +126,61 @@ def _collect_chapter_asset_urls(chapter: Dict[str, Any], manifest: Dict[str, Any
             emo = c.get("emotion", "neutral")
             if cid in char_map:
                 urls.add(char_map[cid].get(emo) or char_map[cid].get("neutral", ""))
+        # Preload every mid-shot emotion sprite referenced by per-line dialogue/speaker cues
+        for cue in list(sh.get("lines") or []) + list(sh.get("speaker_cues") or []):
+            cid = cue.get("active_speaker") or cue.get("speaker")
+            emo = cue.get("emotion", "neutral")
+            if cid in char_map:
+                urls.add(char_map[cid].get(emo) or char_map[cid].get("neutral", ""))
         if sh.get("template") == "paper_slam_montage" and "exam_score_sheet" in prop_map:
             urls.add(prop_map["exam_score_sheet"])
         if sh.get("template") == "hanging_profile_card" and "hanging_id_tag" in prop_map:
             urls.add(prop_map["hanging_id_tag"])
     return sorted(u for u in urls if u)
+
+
+def prepare_stage_chapter_payload(chapter_timeline: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Ensure every shot passed into `template.html` has an explicit per-line `speaker_cues`
+    timeline (`active_speaker`, `type`, `emotion`, `start_sec`, `end_sec`) for Active Speaker Focus.
+    """
+    out = dict(chapter_timeline)
+    norm_shots: List[Dict[str, Any]] = []
+    for sh in chapter_timeline.get("shots", []):
+        sh_copy = dict(sh)
+        cues = sh_copy.get("speaker_cues")
+        if not cues:
+            lines = sh_copy.get("lines") or []
+            if lines:
+                cues = [
+                    {
+                        "line_index": idx,
+                        "active_speaker": ln.get("active_speaker") or ln.get("speaker") or "narrator",
+                        "speaker": ln.get("speaker") or "narrator",
+                        "type": ln.get("type") or ("narration" if (ln.get("speaker") or "narrator") == "narrator" else "dialogue"),
+                        "emotion": ln.get("emotion") or "neutral",
+                        "start_sec": ln.get("start_sec", sh_copy.get("voice_start_sec", sh_copy.get("start_sec", 0.0))),
+                        "end_sec": ln.get("end_sec", sh_copy.get("voice_end_sec", sh_copy.get("end_sec", 0.0))),
+                    }
+                    for idx, ln in enumerate(lines)
+                ]
+            else:
+                spk = sh_copy.get("speaker") or "narrator"
+                cues = [
+                    {
+                        "line_index": 0,
+                        "active_speaker": spk,
+                        "speaker": spk,
+                        "type": "narration" if spk == "narrator" else "dialogue",
+                        "emotion": "neutral",
+                        "start_sec": sh_copy.get("voice_start_sec", sh_copy.get("start_sec", 0.0)),
+                        "end_sec": sh_copy.get("voice_end_sec", sh_copy.get("end_sec", 0.0)),
+                    }
+                ]
+            sh_copy["speaker_cues"] = cues
+        norm_shots.append(sh_copy)
+    out["shots"] = norm_shots
+    return out
 
 
 def _preload_urls_on_page(page, urls: List[str]) -> None:
@@ -162,19 +212,20 @@ def render_chapter_mp4(
     """Render one chapter deterministically at `fps` into a self-contained H.264/AAC MP4."""
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     asset_base_uri = asset_root.resolve().as_uri()
-    duration_sec = float(chapter_timeline["duration_sec"])
+    stage_chapter = prepare_stage_chapter_payload(chapter_timeline)
+    duration_sec = float(stage_chapter["duration_sec"])
     total_frames = max(1, int(math.ceil(duration_sec * fps)))
-    audio_wav = Path(chapter_timeline["audio_wav"])
+    audio_wav = Path(stage_chapter["audio_wav"])
 
     page.goto(TEMPLATE_PATH.resolve().as_uri(), wait_until="load")
-    urls = _collect_chapter_asset_urls(chapter_timeline, manifest, asset_base_uri)
+    urls = _collect_chapter_asset_urls(stage_chapter, manifest, asset_base_uri)
     _preload_urls_on_page(page, urls)
     page.evaluate(
         "(cfg) => window.__CUTOUT_STAGE__.init(cfg)",
         {
             "assetBase": asset_base_uri,
             "manifest": manifest,
-            "chapter": chapter_timeline,
+            "chapter": stage_chapter,
             "watermark": watermark_handle,
         },
     )
