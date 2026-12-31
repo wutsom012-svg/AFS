@@ -829,13 +829,13 @@ def normalize_and_duck_audio(
                     if opening_silence_before > float(max_opening_silence_sec):
                         opening_cut_sec = max(0.0, opening_silence_before - OPENING_PREROLL_SEC)
             delta_db = 0.0
-            lim_lin = 0.841
+            lim_lin = 0.750
             pre_af = f"aformat=sample_fmts=fltp:sample_rates={int(sample_rate)}:channel_layouts=stereo"
             ln_stats = measured_stats if two_pass_linear else None
             af = (
                 f"{pre_af},"
                 f"{build_loudnorm_filter(target_lufs=target_lufs, true_peak_db=true_peak_db, lra=lra, measured=ln_stats, linear=True)}"
-                ",alimiter=limit=0.841:level=disabled:attack=5:release=50"
+                ",alimiter=limit=0.750:level=disabled:attack=5:release=50"
             )
             if not is_video and opening_cut_sec > 0.0:
                 af = f"atrim=start={opening_cut_sec:.3f},asetpts=PTS-STARTPTS,{af}"
