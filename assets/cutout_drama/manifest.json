@@ -1,0 +1,314 @@
+{
+  "series_id": "series_01_tcas_30days",
+  "title_th": "ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level",
+  "style": "warm_flat_paper_cutout_25d",
+  "resolution": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 24
+  },
+  "characters": [
+    {
+      "id": "pete",
+      "name_th": "พีท",
+      "role_th": "พระเอก ม.6 ย้อนเวลา 30 วัน",
+      "gender": "male",
+      "default_emotion": "neutral",
+      "emotions": {
+        "neutral": {
+          "path": "characters/pete/neutral.png",
+          "width": 319,
+          "height": 927,
+          "size_kb": 109.9
+        },
+        "determined": {
+          "path": "characters/pete/determined.png",
+          "width": 331,
+          "height": 928,
+          "size_kb": 115.0
+        },
+        "shock": {
+          "path": "characters/pete/shock.png",
+          "width": 379,
+          "height": 928,
+          "size_kb": 120.8
+        },
+        "smirk": {
+          "path": "characters/pete/smirk.png",
+          "width": 333,
+          "height": 926,
+          "size_kb": 104.5
+        },
+        "tired": {
+          "path": "characters/pete/tired.png",
+          "width": 369,
+          "height": 928,
+          "size_kb": 118.0
+        },
+        "happy": {
+          "path": "characters/pete/happy.png",
+          "width": 369,
+          "height": 928,
+          "size_kb": 119.6
+        },
+        "back": {
+          "path": "characters/pete/back.png",
+          "width": 315,
+          "height": 925,
+          "size_kb": 137.0
+        }
+      }
+    },
+    {
+      "id": "may",
+      "name_th": "เมย์",
+      "role_th": "เพื่อนร่วมชั้นตัวท็อปสายติว",
+      "gender": "female",
+      "default_emotion": "neutral",
+      "emotions": {
+        "neutral": {
+          "path": "characters/may/neutral.png",
+          "width": 309,
+          "height": 928,
+          "size_kb": 102.0
+        },
+        "happy": {
+          "path": "characters/may/happy.png",
+          "width": 312,
+          "height": 927,
+          "size_kb": 233.4
+        },
+        "shock": {
+          "path": "characters/may/shock.png",
+          "width": 309,
+          "height": 926,
+          "size_kb": 233.3
+        },
+        "serious": {
+          "path": "characters/may/serious.png",
+          "width": 310,
+          "height": 927,
+          "size_kb": 231.0
+        },
+        "smirk": {
+          "path": "characters/may/smirk.png",
+          "width": 309,
+          "height": 926,
+          "size_kb": 232.6
+        }
+      }
+    },
+    {
+      "id": "ton",
+      "name_th": "ต้น",
+      "role_th": "เพื่อนสนิทสายชิลอารมณ์ดี",
+      "gender": "male",
+      "default_emotion": "neutral",
+      "emotions": {
+        "neutral": {
+          "path": "characters/ton/neutral.png",
+          "width": 331,
+          "height": 925,
+          "size_kb": 114.0
+        },
+        "laugh": {
+          "path": "characters/ton/laugh.png",
+          "width": 348,
+          "height": 926,
+          "size_kb": 108.8
+        },
+        "shock": {
+          "path": "characters/ton/shock.png",
+          "width": 327,
+          "height": 925,
+          "size_kb": 109.6
+        },
+        "tired": {
+          "path": "characters/ton/tired.png",
+          "width": 326,
+          "height": 925,
+          "size_kb": 106.5
+        }
+      }
+    },
+    {
+      "id": "kru_somchai",
+      "name_th": "ครูสมชาย",
+      "role_th": "ครูประจำชั้นสุดเฮี้ยบ",
+      "gender": "male",
+      "default_emotion": "neutral",
+      "emotions": {
+        "neutral": {
+          "path": "characters/kru_somchai/neutral.png",
+          "width": 385,
+          "height": 928,
+          "size_kb": 132.7
+        },
+        "stern": {
+          "path": "characters/kru_somchai/stern.png",
+          "width": 385,
+          "height": 926,
+          "size_kb": 122.5
+        },
+        "proud": {
+          "path": "characters/kru_somchai/proud.png",
+          "width": 384,
+          "height": 927,
+          "size_kb": 123.7
+        }
+      }
+    },
+    {
+      "id": "mom",
+      "name_th": "แม่",
+      "role_th": "แม่ผู้ห่วงใยและคอยเป็นกำลังใจ",
+      "gender": "female",
+      "default_emotion": "neutral",
+      "emotions": {
+        "neutral": {
+          "path": "characters/mom/neutral.png",
+          "width": 419,
+          "height": 928,
+          "size_kb": 161.6
+        },
+        "worried": {
+          "path": "characters/mom/worried.png",
+          "width": 420,
+          "height": 927,
+          "size_kb": 149.9
+        },
+        "happy": {
+          "path": "characters/mom/happy.png",
+          "width": 419,
+          "height": 928,
+          "size_kb": 149.8
+        }
+      }
+    }
+  ],
+  "backgrounds": [
+    {
+      "id": "classroom_day",
+      "path": "backgrounds/classroom_day.png",
+      "width": 1920,
+      "height": 1080,
+      "size_kb": 3179.4,
+      "description": "Thai M.6 classroom in warm afternoon sunlight"
+    },
+    {
+      "id": "bedroom_desk_night",
+      "path": "backgrounds/bedroom_desk_night.png",
+      "width": 1920,
+      "height": 1080,
+      "size_kb": 3219.0,
+      "description": "Cozy Thai student study bedroom at night"
+    },
+    {
+      "id": "exam_hall",
+      "path": "backgrounds/exam_hall.png",
+      "width": 1920,
+      "height": 1080,
+      "size_kb": 3172.4,
+      "description": "Quiet tense Thai entrance exam hall"
+    },
+    {
+      "id": "school_corridor_sunset",
+      "path": "backgrounds/school_corridor_sunset.png",
+      "width": 1920,
+      "height": 1080,
+      "size_kb": 3430.9,
+      "description": "Thai high school balcony corridor at golden sunset"
+    },
+    {
+      "id": "library_tutor",
+      "path": "backgrounds/library_tutor.png",
+      "width": 1920,
+      "height": 1080,
+      "size_kb": 3446.3,
+      "description": "Cozy Thai school library study tables"
+    },
+    {
+      "id": "home_dining",
+      "path": "backgrounds/home_dining.png",
+      "width": 1920,
+      "height": 1080,
+      "size_kb": 3325.3,
+      "description": "Warm Thai home dining table in the evening"
+    }
+  ],
+  "props": [
+    {
+      "id": "countdown_calendar",
+      "path": "props/countdown_calendar.png",
+      "width": 541,
+      "height": 616,
+      "size_kb": 94.3,
+      "description": "Desk flip countdown calendar with red header and binder rings"
+    },
+    {
+      "id": "exam_score_sheet",
+      "path": "props/exam_score_sheet.png",
+      "width": 526,
+      "height": 627,
+      "size_kb": 172.8,
+      "description": "Thai exam answer & score sheet with red grading marks"
+    },
+    {
+      "id": "hanging_id_tag",
+      "path": "props/hanging_id_tag.png",
+      "width": 399,
+      "height": 627,
+      "size_kb": 81.3,
+      "description": "Kraft-paper hanging luggage/profile tag with twine string and brass eyelet"
+    },
+    {
+      "id": "coffee_cup",
+      "path": "props/coffee_cup.png",
+      "width": 482,
+      "height": 627,
+      "size_kb": 132.5,
+      "description": "Warm ceramic late-night study coffee mug with gentle rising steam"
+    },
+    {
+      "id": "stack_books",
+      "path": "props/stack_books.png",
+      "width": 566,
+      "height": 423,
+      "size_kb": 87.1,
+      "description": "Stack of colorful Thai exam prep textbooks with ribbon bookmarks"
+    },
+    {
+      "id": "alarm_clock",
+      "path": "props/alarm_clock.png",
+      "width": 460,
+      "height": 564,
+      "size_kb": 113.6,
+      "description": "Retro warm twin-bell desk alarm clock showing late-night/early-morning crunch time"
+    },
+    {
+      "id": "smartphone_tcas",
+      "path": "props/smartphone_tcas.png",
+      "width": 415,
+      "height": 628,
+      "size_kb": 163.0,
+      "description": "Smartphone displaying university admission progress chart & checkmark card"
+    },
+    {
+      "id": "pencil_highlighter",
+      "path": "props/pencil_highlighter.png",
+      "width": 511,
+      "height": 381,
+      "size_kb": 82.4,
+      "description": "Crossed warm yellow wooden pencil and pastel highlighter marker"
+    }
+  ],
+  "shot_templates": [
+    "spotlight_monologue",
+    "eyelid_wakeup",
+    "paper_slam_montage",
+    "hanging_profile_card",
+    "two_shot_dialogue",
+    "group_classroom_pan",
+    "prop_closeup"
+  ]
+}

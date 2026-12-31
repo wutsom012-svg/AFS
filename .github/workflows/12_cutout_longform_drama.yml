@@ -1,0 +1,137 @@
+name: '12 🎭 ละครยาว 2.5D Paper-Cutout (16:9 YouTube)'
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '1. โหมดทำงาน (auto_full / script_only / render_from_script)'
+        required: false
+        type: choice
+        default: 'auto_full'
+        options:
+          - 'auto_full'
+          - 'script_only'
+          - 'render_from_script'
+      topic:
+        description: '2. หัวข้อเรื่องละครยาว (ค่าเริ่มต้น: ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level)'
+        required: false
+        type: string
+        default: 'ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level'
+      target_minutes:
+        description: '3. ความยาวเป้าหมาย (นาที: 1 = พรีวิวทดสอบ, 25-45 = ละครยาวเต็มเรื่อง)'
+        required: false
+        type: string
+        default: '25'
+      script_path:
+        description: '4. พาธไฟล์ script.md หรือ story_bible.json (ใช้เฉพาะโหมด render_from_script)'
+        required: false
+        type: string
+        default: ''
+      watermark_handle:
+        description: '5. ลายน้ำมุมขวาบน'
+        required: false
+        type: string
+        default: '@mititamnan'
+      drive_subfolder:
+        description: '6. โฟลเดอร์ปลายทางบน Google Drive'
+        required: false
+        type: string
+        default: '12_ละครยาว_25D'
+      use_paid_image:
+        description: '7. ใช้คีย์จ่ายเงินสร้างภาพ (ล็อกปิด = 100% Free Stack)'
+        required: false
+        type: boolean
+        default: false
+      send_delivery:
+        description: '8. อัปโหลด Google Drive และแจ้งเตือน Telegram Topic 12'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cutout_longform_drama:
+    name: Render Mode 12 2.5D Paper-Cutout Long-form Drama (1920x1080 24fps)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      USE_PAID_IMAGE: 'false'
+      KEY_PRIORITY: FREE_ONLY
+      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+      TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
+      TG_YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
+      TG_YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg, Thai Fonts, Python Dependencies & Playwright Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fontconfig fonts-thai-tlwg fonts-tlwg-loma fonts-tlwg-garuda fonts-tlwg-waree fonts-dejavu-core >/dev/null
+          sudo mkdir -p /usr/local/share/fonts/cutout-drama
+          sudo curl -fsSL "https://github.com/google/fonts/raw/main/ofl/prompt/Prompt-Bold.ttf" -o /usr/local/share/fonts/cutout-drama/Prompt-Bold.ttf || true
+          sudo curl -fsSL "https://github.com/google/fonts/raw/main/ofl/prompt/Prompt-SemiBold.ttf" -o /usr/local/share/fonts/cutout-drama/Prompt-SemiBold.ttf || true
+          sudo curl -fsSL "https://github.com/google/fonts/raw/main/ofl/notosansthai/NotoSansThai%5Bwdth%2Cwght%5D.ttf" -o /usr/local/share/fonts/cutout-drama/NotoSansThai.ttf || true
+          sudo fc-cache -f >/dev/null 2>&1 || true
+          pip install -q pillow numpy scipy edge-tts pyyaml requests pythainlp playwright
+          playwright install chromium
+
+      - name: Run Mode 12 Cutout Long-form Drama Engine
+        env:
+          INPUT_MODE: ${{ inputs.mode || 'auto_full' }}
+          INPUT_TOPIC: ${{ inputs.topic || 'ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level' }}
+          INPUT_MINUTES: ${{ inputs.target_minutes || '25' }}
+          INPUT_SCRIPT_PATH: ${{ inputs.script_path || '' }}
+          INPUT_WATERMARK: ${{ inputs.watermark_handle || '@mititamnan' }}
+          INPUT_DRIVE_SUBFOLDER: ${{ inputs.drive_subfolder || '12_ละครยาว_25D' }}
+          INPUT_SEND_DELIVERY: ${{ inputs.send_delivery }}
+        run: |
+          DELIVER_FLAG=""
+          if [ "$INPUT_SEND_DELIVERY" = "true" ]; then
+            DELIVER_FLAG="--deliver"
+          fi
+          SCRIPT_ARGS=()
+          if [ -n "$INPUT_SCRIPT_PATH" ]; then
+            SCRIPT_ARGS=(--script_path "$INPUT_SCRIPT_PATH")
+          fi
+          python -m engine.cutout_drama.run_mode12 \
+            --mode "$INPUT_MODE" \
+            --topic "$INPUT_TOPIC" \
+            --target_minutes "$INPUT_MINUTES" \
+            --watermark_handle "$INPUT_WATERMARK" \
+            --drive_subfolder "$INPUT_DRIVE_SUBFOLDER" \
+            --output_dir output/mode12_run \
+            "${SCRIPT_ARGS[@]}" \
+            $DELIVER_FLAG
+
+      - name: Upload Mode 12 Output Pack Artifact (7d)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mode12-cutout-drama-${{ github.run_number }}
+          path: |
+            output/mode12_run/*.mp4
+            output/mode12_run/*_thumb.jpg
+            output/mode12_run/story_bible.json
+            output/mode12_run/script.md
+            output/mode12_run/*_chapters.txt
+            output/mode12_run/*_youtube_meta.json
+            output/mode12_run/run_summary.json
+          if-no-files-found: ignore
+          retention-days: 7
