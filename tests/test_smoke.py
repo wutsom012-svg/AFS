@@ -1298,10 +1298,10 @@ class TestRound1MultiChannelFactory(unittest.TestCase):
         return mock.patch.dict(os.environ, base, clear=True)
 
     def test_tiers_exported(self):
-        self.assertEqual(gc.TIER_STORY_SCRIPT, ("gemini-4-helium", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash"))
+        self.assertEqual(gc.PRIMARY_TEXT_MODELS, ("gemini-4-helium", "gemini-2.5-flash", "gemini-3.1-flash-lite"))
+        self.assertEqual(gc.TIER_STORY_SCRIPT, ("gemini-4-helium", "gemini-2.5-flash", "gemini-3.1-flash-lite"))
         self.assertEqual(gc.TIER_VISION_QC, ("gemini-4-helium", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash"))
-        self.assertEqual(gc.TIER_PROMPT_BATCH[0], "gemini-3.8-flash")
-        self.assertEqual(len(gc.TIER_PROMPT_BATCH), 4)
+        self.assertEqual(gc.TIER_PROMPT_BATCH, ("gemini-4-helium", "gemini-2.5-flash", "gemini-3.1-flash-lite"))
 
     def test_new_modes_resolve(self):
         for mode in ("PROMPT_HISTORY", "DUAL_EN_AB"):

@@ -234,9 +234,9 @@ def _get_time_aware_models(primary_heavy: str = "gemini-4-helium", for_judge: bo
         heavy_in = "gemini-4-helium"
     tag = "Judge" if for_judge else "Pass 1"
     if for_judge:
-        order = list(dict.fromkeys(["gemini-4-helium", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash"]))
+        order = list(dict.fromkeys(["gemini-4-helium", "gemini-2.5-flash", "gemini-3.1-flash-lite"]))
     else:
-        order = list(dict.fromkeys(["gemini-4-helium", "gemini-3.8-flash", "gemini-3.1-flash-lite", heavy_in, "gemini-2.5-flash"]))
+        order = list(dict.fromkeys(["gemini-4-helium", "gemini-2.5-flash", "gemini-3.1-flash-lite", heavy_in]))
     print(f"⚡ [V12.0 Helium-24H {tag}] เวลาไทย {now_th.strftime('%H:%M')} น. -> คิวโมเดล: {' -> '.join(order)}", flush=True)
     return order
 
@@ -269,7 +269,7 @@ def _v896_parallel_race_generate(prompt_text: str, keys: list, api_base: str, fo
         used_items = [p1, p2, p3]
         race_plan = [
             ("gemini-4-helium", p1[0], p1[1], 1, 0.0),
-            ("gemini-3.8-flash", p2[0], p2[1], 2, 0.0),
+            ("gemini-2.5-flash", p2[0], p2[1], 2, 0.0),
             ("gemini-3.1-flash-lite", p3[0], p3[1], 3, _V896_FLASH_DELAY_SEC),
         ]
         wait_cap = 16.0
@@ -278,7 +278,7 @@ def _v896_parallel_race_generate(prompt_text: str, keys: list, api_base: str, fo
         used_items = [p1, p2, p3]
         race_plan = [
             ("gemini-4-helium", p1[0], p1[1], 1, 0.0),
-            ("gemini-3.8-flash", p2[0], p2[1], 2, 0.0),
+            ("gemini-2.5-flash", p2[0], p2[1], 2, 0.0),
             ("gemini-3.1-flash-lite", p3[0], p3[1], 3, _V896_FLASH_DELAY_SEC),
         ]
         wait_cap = 18.0
@@ -758,7 +758,7 @@ def main():
     if result_json:  # [V8.9.6 HOOK_PASS1]
         models_to_try = []  # [V8.9.6 HOOK_PASS1]
     else:  # [V8.9.6 HOOK_PASS1]
-        models_to_try = ['gemini-4-helium', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash']  # [V12.2 HOOK_PASS1]
+        models_to_try = ['gemini-4-helium', 'gemini-2.5-flash', 'gemini-3.1-flash-lite']  # [V12.2 HOOK_PASS1]
     for mdl in models_to_try:
         overload_hits = 0
         timeout_hits = 0

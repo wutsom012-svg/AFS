@@ -65,6 +65,7 @@ jobs:
       KEY_PRIORITY: FREE_ONLY
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      CF_ACCOUNTS: ${{ secrets.CF_ACCOUNTS }}
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
       DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
       TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}

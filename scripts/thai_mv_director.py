@@ -33,8 +33,8 @@ from gemini_client import (  # noqa: E402
 )
 
 DIRECTOR_GEMINI_MODELS: Tuple[str, ...] = (
+    "gemini-4-helium",
     "gemini-2.5-flash",
-    "gemini-3.8-flash",
     "gemini-3.1-flash-lite",
 )
 

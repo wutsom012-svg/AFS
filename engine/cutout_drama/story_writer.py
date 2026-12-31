@@ -1281,6 +1281,13 @@ def _build_full_series_chapters(topic: str, target_minutes: int) -> List[Dict[st
     return chapters
 
 
+STORY_WRITER_GEMINI_MODELS: Tuple[str, ...] = (
+    "gemini-4-helium",
+    "gemini-2.5-flash",
+    "gemini-3.1-flash-lite",
+)
+
+
 def _try_gemini_generate_chapters(
     topic: str,
     target_minutes: int,
@@ -1288,6 +1295,8 @@ def _try_gemini_generate_chapters(
 ) -> Optional[List[Dict[str, Any]]]:
     """
     Optional Gemini Free Key generation (STRICTLY FREE KEYS, zero paid image keys).
+    Tries `gemini-4-helium` FIRST, with automatic fallback to `gemini-2.5-flash` -> `gemini-3.1-flash-lite`
+    on 404/429/503/timeout.
     Returns validated chapters list or None if unavailable/failed so caller falls back cleanly.
     """
     keys_raw = os.getenv("GEMINI_API_KEYS", "") or os.getenv("GEMINI_API_KEY", "")
@@ -1328,63 +1337,75 @@ def _try_gemini_generate_chapters(
         f'{{"chapters":[{{"chapter_id":1,"title":"...","bgm":"tense_clock","shots":[{{"shot_id":"ch01_s01","template":"eyelid_wakeup","bg":"classroom_day","characters":[{{"id":"pete","emotion":"shock","slot":"center"}}],"props":[],"bgm":"tense_clock","sfx":"school_bell","lines":[{{"speaker":"narrator","type":"narration","text":"...","emotion":"shock"}},{{"speaker":"pete","type":"dialogue","text":"...","emotion":"shock"}}]}}]}}]}}'
     )
 
-    for key in keys[:3]:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={key}"
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.78},
-        }
-        try:
-            resp = requests.post(url, json=payload, timeout=45)
-            if resp.status_code != 200:
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.78},
+    }
+
+    for mdl in STORY_WRITER_GEMINI_MODELS:
+        for k_idx, key in enumerate(keys[:3], start=1):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={key}"
+            try:
+                resp = requests.post(url, json=payload, timeout=45)
+                if resp.status_code == 404:
+                    print(f"⚠️ [Mode 12 StoryWriter] {mdl} HTTP 404 -> fallback to next model", flush=True)
+                    break
+                if resp.status_code in (429, 500, 502, 503, 504):
+                    print(f"⚠️ [Mode 12 StoryWriter] {mdl} (Free#{k_idx}) HTTP {resp.status_code} -> rotating", flush=True)
+                    continue
+                if resp.status_code != 200:
+                    continue
+                body = resp.json()
+                parts = body.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                text = ""
+                for pt in parts:
+                    if not pt.get("thought") and pt.get("text"):
+                        text += pt["text"]
+                data = json.loads(text)
+                chapters = data.get("chapters")
+                if not isinstance(chapters, list) or not chapters:
+                    continue
+                # Sanitize & validate every shot against manifest + enforce narrator separation
+                valid_chars = {c["id"]: set(c["emotions"].keys()) for c in manifest["characters"]}
+                valid_bgs = {b["id"] for b in manifest["backgrounds"]}
+                valid_props = {p["id"] for p in manifest["props"]}
+                for ci, ch in enumerate(chapters, start=1):
+                    ch["chapter_id"] = ci
+                    ch["bgm"] = ch.get("bgm") if ch.get("bgm") in BGM_MOODS else "warm_nostalgic"
+                    clean_shots: List[Dict[str, Any]] = []
+                    for si, sh in enumerate(ch.get("shots", []), start=1):
+                        sh["shot_id"] = sh.get("shot_id") or f"ch{ci:02d}_s{si:02d}"
+                        if sh.get("template") not in SHOT_TEMPLATES:
+                            sh["template"] = "two_shot_dialogue"
+                        if sh.get("bg") not in valid_bgs:
+                            sh["bg"] = "classroom_day"
+                        if sh.get("bgm") not in BGM_MOODS:
+                            sh["bgm"] = ch["bgm"]
+                        if sh.get("sfx") not in SFX_CUES:
+                            sh["sfx"] = "none"
+                        sh["props"] = [p for p in sh.get("props", []) if p in valid_props]
+                        clean_chars = []
+                        for c_item in sh.get("characters", []):
+                            cid = c_item.get("id")
+                            if cid in valid_chars:
+                                emo = c_item.get("emotion", "neutral")
+                                if emo not in valid_chars[cid]:
+                                    emo = "neutral"
+                                clean_chars.append({"id": cid, "emotion": emo, "slot": c_item.get("slot", "center")})
+                        sh["characters"] = clean_chars
+                        _finalize_shot_lines(sh, manifest=manifest)
+                        if sh.get("lines"):
+                            clean_shots.append(sh)
+                    ch["shots"] = clean_shots
+                chapters = [ch for ch in chapters if ch.get("shots")]
+                if chapters:
+                    print(f"✅ [Mode 12 StoryWriter] Generated {len(chapters)} chapters via {mdl} (Free#{k_idx})", flush=True)
+                    return chapters
+            except requests.exceptions.Timeout:
+                print(f"⏱️ [Mode 12 StoryWriter] {mdl} (Free#{k_idx}) timeout -> rotating", flush=True)
                 continue
-            body = resp.json()
-            parts = body.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            text = ""
-            for pt in parts:
-                if not pt.get("thought") and pt.get("text"):
-                    text += pt["text"]
-            data = json.loads(text)
-            chapters = data.get("chapters")
-            if not isinstance(chapters, list) or not chapters:
+            except Exception:
                 continue
-            # Sanitize & validate every shot against manifest + enforce narrator separation
-            valid_chars = {c["id"]: set(c["emotions"].keys()) for c in manifest["characters"]}
-            valid_bgs = {b["id"] for b in manifest["backgrounds"]}
-            valid_props = {p["id"] for p in manifest["props"]}
-            for ci, ch in enumerate(chapters, start=1):
-                ch["chapter_id"] = ci
-                ch["bgm"] = ch.get("bgm") if ch.get("bgm") in BGM_MOODS else "warm_nostalgic"
-                clean_shots: List[Dict[str, Any]] = []
-                for si, sh in enumerate(ch.get("shots", []), start=1):
-                    sh["shot_id"] = sh.get("shot_id") or f"ch{ci:02d}_s{si:02d}"
-                    if sh.get("template") not in SHOT_TEMPLATES:
-                        sh["template"] = "two_shot_dialogue"
-                    if sh.get("bg") not in valid_bgs:
-                        sh["bg"] = "classroom_day"
-                    if sh.get("bgm") not in BGM_MOODS:
-                        sh["bgm"] = ch["bgm"]
-                    if sh.get("sfx") not in SFX_CUES:
-                        sh["sfx"] = "none"
-                    sh["props"] = [p for p in sh.get("props", []) if p in valid_props]
-                    clean_chars = []
-                    for c_item in sh.get("characters", []):
-                        cid = c_item.get("id")
-                        if cid in valid_chars:
-                            emo = c_item.get("emotion", "neutral")
-                            if emo not in valid_chars[cid]:
-                                emo = "neutral"
-                            clean_chars.append({"id": cid, "emotion": emo, "slot": c_item.get("slot", "center")})
-                    sh["characters"] = clean_chars
-                    _finalize_shot_lines(sh, manifest=manifest)
-                    if sh.get("lines"):
-                        clean_shots.append(sh)
-                ch["shots"] = clean_shots
-            chapters = [ch for ch in chapters if ch.get("shots")]
-            if chapters:
-                return chapters
-        except Exception:
-            continue
     return None
 
 

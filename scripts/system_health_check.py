@@ -609,6 +609,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             acts = gp.get("actions") or {}
             parts = [f"{k}={'OK' if (v or {}).get('ok') else 'FAIL'}" for k, v in acts.items()]
             extra_lines.append(f"- GAS V7.6 Probe: {'ALL OK' if gp.get('ok') else 'PARTIAL/FAIL'} ({', '.join(parts)})")
+            try:
+                import dharma_drive_sync as _dds
+
+                bg_files = _dds.list_visual_bank_images(mode="02_backgrounds")
+                bg_names = ", ".join(str(f.get("name") or "") for f in bg_files[:8])
+                extra_lines.append(
+                    f"- AFS_Visual_Bank/02_backgrounds: {len(bg_files)} ภาพ"
+                    + (f" ({bg_names})" if bg_names else "")
+                )
+            except Exception:
+                pass
     if extra_lines:
         text_report = text_report + "\n\n🌐 สถานะ Endpoint & Image Pool\n" + "\n".join(extra_lines)
 

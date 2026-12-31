@@ -60,7 +60,7 @@ def _call_gemini_storyboard(prompt_text: str) -> Dict[str, Any]:
 
     _, meta = generate_content_with_rotation(
         prompt_text,
-        models=("gemini-4-helium", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash"),
+        models=("gemini-4-helium", "gemini-2.5-flash", "gemini-3.1-flash-lite"),
         keys=keys,
         max_keys_per_model=5,
         temperature=0.85,
@@ -73,7 +73,9 @@ def _call_gemini_storyboard(prompt_text: str) -> Dict[str, Any]:
     )
     if meta.get("ok") and isinstance(meta.get("value"), dict):
         data = meta["value"]
-        print(f"✅ [Shadian Director] ได้บทสตอรีบอร์ดครบ {len(data['scenes'])} ซีน!", flush=True)
+        used_mdl = str(meta.get("model") or "gemini-4-helium")
+        data["llm_model"] = used_mdl
+        print(f"✅ [Shadian Director] ได้บทสตอรีบอร์ดครบ {len(data['scenes'])} ซีน (model={used_mdl})!", flush=True)
         return data
     raise RuntimeError(f"คิดบทไม่สำเร็จทุกคีย์: {meta.get('error')}")
 
@@ -618,12 +620,13 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
             return master_wav
 
     if voice_src.exists():
+        af_pad = f"apad=whole_dur={max(0.5, float(total_dur)):.3f}" if float(total_dur or 0.0) > 0.5 else "anull"
         r = subprocess.run(
-            ["ffmpeg", "-y", "-i", str(voice_src), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav)],
+            ["ffmpeg", "-y", "-i", str(voice_src), "-af", af_pad, "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav)],
             capture_output=True, text=True,
         )
         if r.returncode == 0 and master_wav.exists():
-            print(f"🔊 [Master WAV] แปลงเสียงพากย์ล้วน -> {master_wav.name}", flush=True)
+            print(f"🔊 [Master WAV] แปลงเสียงพากย์ล้วน -> {master_wav.name} ({total_dur:.2f}s)", flush=True)
             return master_wav
 
     subprocess.run(
@@ -850,8 +853,16 @@ def _fallback_scene_tts_mp3(text: str, out_mp3: Path, gender: str = "MALE") -> b
     return ok
 
 
-def _concat_scene_mp3s_with_gaps(audio_paths: List[Path], master_mp3: Path, gap_sec: float = 0.18) -> bool:
-    """Concatenate distinct per-scene speaker MP3s into episode_voice_master.mp3 with crisp turn gaps."""
+FINAL_TAIL_PAD_SEC = 0.6
+
+
+def _concat_scene_mp3s_with_gaps(
+    audio_paths: List[Path],
+    master_mp3: Path,
+    gap_sec: float = 0.18,
+    tail_pad_sec: float = 0.0,
+) -> bool:
+    """Concatenate distinct per-scene speaker MP3s into episode_voice_master.mp3 with crisp turn gaps and optional tail padding."""
     valid = [p for p in audio_paths if p.is_file() and p.stat().st_size > 500]
     if not valid:
         return False
@@ -865,11 +876,24 @@ def _concat_scene_mp3s_with_gaps(audio_paths: List[Path], master_mp3: Path, gap_
         ],
         check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
+    tail_mp3 = master_mp3.with_name("_tail_pad.mp3")
+    if float(tail_pad_sec or 0.0) > 0.01:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error",
+                "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+                "-t", f"{float(tail_pad_sec):.2f}",
+                "-c:a", "libmp3lame", "-b:a", "160k", str(tail_mp3),
+            ],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
     list_lines: List[str] = []
     for idx, p in enumerate(valid):
         list_lines.append(f"file '{p.resolve()}'")
         if idx < len(valid) - 1 and gap_mp3.is_file():
             list_lines.append(f"file '{gap_mp3.resolve()}'")
+    if tail_mp3.is_file():
+        list_lines.append(f"file '{tail_mp3.resolve()}'")
     lst_path = master_mp3.with_name("_multivoice_concat.txt")
     lst_path.write_text("\n".join(list_lines) + "\n", encoding="utf-8")
     r = subprocess.run(
@@ -877,6 +901,7 @@ def _concat_scene_mp3s_with_gaps(audio_paths: List[Path], master_mp3: Path, gap_
         capture_output=True, text=True, timeout=90,
     )
     gap_mp3.unlink(missing_ok=True)
+    tail_mp3.unlink(missing_ok=True)
     return r.returncode == 0 and master_mp3.is_file() and master_mp3.stat().st_size > 2000
 
 
@@ -999,7 +1024,8 @@ def split_thai_subtitle_pages(text: str, max_chars: int = 48) -> List[str]:
 
 
 def build_plain_subtitle_cues(timings: List[Dict[str, Any]], *, max_chars: int = 48) -> List[Dict[str, Any]]:
-    """Build timed plain subtitle pages distributed proportionally across each scene's start..end window."""
+    """Build timed plain subtitle pages distributed proportionally across each scene's speech window,
+    holding the final cue visible through the scene's full padded `end`."""
     cues: List[Dict[str, Any]] = []
     for tm in timings:
         if not isinstance(tm, dict):
@@ -1010,7 +1036,9 @@ def build_plain_subtitle_cues(timings: List[Dict[str, Any]], *, max_chars: int =
             continue
         s_t = float(tm.get("start") or 0.0)
         e_t = float(tm.get("end") or s_t)
-        dur = max(0.05, e_t - s_t)
+        speech_e = float(tm.get("speech_end") or e_t)
+        speech_e = min(e_t, max(s_t + 0.05, speech_e))
+        dur = max(0.05, speech_e - s_t)
         weights = [max(1, len(p.replace(" ", ""))) for p in pages]
         tot_w = sum(weights)
         cur = s_t
@@ -1089,27 +1117,45 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         )
 
     master_mp3_p = audio_dir / "episode_voice_master.mp3"
-    _concat_scene_mp3s_with_gaps(audio_paths, master_mp3_p, gap_sec=turn_gap_sec)
+    _concat_scene_mp3s_with_gaps(
+        audio_paths,
+        master_mp3_p,
+        gap_sec=turn_gap_sec,
+        tail_pad_sec=FINAL_TAIL_PAD_SEC if timings else 0.0,
+    )
     master_dur = _probe_duration(master_mp3_p) if master_mp3_p.is_file() else 0.0
-    total_dur = round(max(t_cur, master_dur), 3) if master_dur > 0.5 else round(t_cur, 3)
+    speech_end_dur = round(t_cur, 3)
+    padded_target = round(t_cur + (FINAL_TAIL_PAD_SEC if timings else 0.0), 3)
+    total_dur = round(max(padded_target, master_dur), 3) if master_dur > 0.5 else padded_target
     if timings and total_dur > timings[-1]["start"] + 0.1:
+        timings[-1]["speech_end"] = round(max(timings[-1]["end"], speech_end_dur), 3)
         timings[-1]["end"] = round(total_dur, 3)
         timings[-1]["dur"] = round(max(0.05, total_dur - timings[-1]["start"]), 3)
 
     rendered_scenes_html = []
     scene_bg_paths: List[str] = []
     missing_assets_found: List[Dict[str, Any]] = []
-    _needs_new_bg = any(
-        resolve_asset_to_local(str(sc.get("bg") or "NEW").strip(), catalog, category="backgrounds") is None
-        for sc in scenes
-    )
+
+    def _resolve_scene_bg(sc_item: Dict[str, Any], idx_num: int) -> Optional[Path]:
+        bg_q = str(sc_item.get("bg") or "NEW").strip()
+        save_q = str(sc_item.get("bg_save_name") or "").strip()
+        hit_p = resolve_asset_to_local(bg_q, catalog, category="backgrounds")
+        if hit_p is None and save_q:
+            hit_p = resolve_asset_to_local(save_q, catalog, category="backgrounds")
+        return hit_p
+
+    pre_resolved_bgs: List[Optional[Path]] = [
+        _resolve_scene_bg(sc, idx) for idx, sc in enumerate(scenes, start=1)
+    ]
+    _needs_new_bg = any(p is None for p in pre_resolved_bgs)
     if _needs_new_bg:
         import visual_bank as _vb
 
         _vb.preflight_image_quota_check(mode="07", aspect_ratio="9:16", raise_on_block=True)
     for idx, (sc, tm) in enumerate(zip(scenes, timings), start=1):
-        bg_name = str(sc.get("bg") or "NEW").strip()
-        bg_path = resolve_asset_to_local(bg_name, catalog, category="backgrounds")
+        bg_path = pre_resolved_bgs[idx - 1]
+        if bg_path is None:
+            bg_path = _resolve_scene_bg(sc, idx)
         if bg_path is None:
             tmp_bg = out_dir / f"bg_gen_{idx:02d}.jpg"
             bg_prompt_str = str(sc.get("bg_prompt") or "cozy anime room")
@@ -1117,17 +1163,20 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             if _generate_empty_bg_with_flux(bg_prompt_str, tmp_bg):
                 bg_path = register_new_background(tmp_bg, save_nm, repo_root=REPO_ROOT, catalog_path=CATALOG_PATH)
             else:
-                bg_target_rel = f"assets/asset_bank/backgrounds/{save_nm}"
-                if not (REPO_ROOT / bg_target_rel).is_file():
-                    missing_assets_found.append(
-                        {
-                            "mode": "07",
-                            "asset_type": "bg",
-                            "name": Path(save_nm).stem,
-                            "target_path": bg_target_rel,
-                            "style_prompt": f"2D anime vertical 9:16 empty background scene, {bg_prompt_str}, no people, no text",
-                        }
-                    )
+                # Fallback: try matching visual bank backgrounds by prompt keywords before flagging missing
+                bg_path = resolve_asset_to_local(bg_prompt_str, catalog, category="backgrounds")
+                if bg_path is None:
+                    bg_target_rel = f"assets/asset_bank/backgrounds/{save_nm}"
+                    if not (REPO_ROOT / bg_target_rel).is_file():
+                        missing_assets_found.append(
+                            {
+                                "mode": "07",
+                                "asset_type": "bg",
+                                "name": Path(save_nm).stem,
+                                "target_path": bg_target_rel,
+                                "style_prompt": f"2D anime vertical 9:16 empty background scene, {bg_prompt_str}, no people, no text",
+                            }
+                        )
 
         scene_bg_paths.append(str(bg_path) if bg_path is not None else "")
         bg_uri = _img_to_data_uri(bg_path)
@@ -1320,7 +1369,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
           for (var sIdx = 0; sIdx < subtitleCues.length; sIdx++) {{
             var cue = subtitleCues[sIdx];
             var isLastCue = (sIdx === subtitleCues.length - 1);
-            if ((t >= cue.start && t < cue.end) || (isLastCue && t >= cue.start && t <= cue.end + 0.05)) {{
+            if ((t >= cue.start && t < cue.end) || (isLastCue && t >= cue.start && t <= Math.max(cue.end, totalDur) + 0.05)) {{
               activeSub = cue.text || "";
               break;
             }}

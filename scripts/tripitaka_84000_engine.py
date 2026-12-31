@@ -738,10 +738,10 @@ def _generate_tripitaka_script(
         "}\n"
     )
 
-    from gemini_client import generate_content_with_rotation
+    from gemini_client import PRIMARY_TEXT_MODELS, generate_content_with_rotation
 
     env_pref = str(os.environ.get("GEMINI_SCRIPT_MODEL") or "").strip()
-    default_chain = list(("gemini-4-helium", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-3.1-flash-lite"))
+    default_chain = list(PRIMARY_TEXT_MODELS)
     models_to_try = ([env_pref] + [m for m in default_chain if m != env_pref]) if env_pref else default_chain
 
     def _validate_sutta_script(raw_t: str) -> Tuple[bool, Any, str]:

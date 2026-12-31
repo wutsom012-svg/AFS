@@ -466,6 +466,52 @@ def upload_visual_bank_image(
     return {"ok": False, "file_id": "", "file_url": "", "folder_url": ""}
 
 
+def list_visual_bank_images(mode: str = "02_backgrounds", *, timeout: int = 25) -> list[dict]:
+    """List valid image files (.jpg/.jpeg/.png/.webp) inside Drive `AFS_Visual_Bank/<mode>/` via GAS bridge."""
+    gas_url = os.environ.get("DHARMA_GAS_URL", "").strip()
+    if not gas_url:
+        return []
+    clean_mode = str(mode or "").strip()
+    valid_exts = (".jpg", ".jpeg", ".png", ".webp")
+    try:
+        r = requests.post(
+            gas_url,
+            json={"action": "list_visual_bank_images", "mode": clean_mode},
+            timeout=(15, max(10, int(timeout))),
+        )
+        if r.status_code != 200:
+            return []
+        body = r.json()
+        if not isinstance(body, dict) or not body.get("ok"):
+            return []
+        out: list[dict] = []
+        for item in body.get("files") or []:
+            if not isinstance(item, dict):
+                continue
+            fid = str(item.get("id") or item.get("file_id") or "").strip()
+            name = str(item.get("name") or "").strip()
+            mime = str(item.get("mime_type") or item.get("mimeType") or "").strip().lower()
+            if not fid or not name:
+                continue
+            low_name = name.lower()
+            if not (low_name.endswith(valid_exts) or mime.startswith("image/")):
+                continue
+            out.append(
+                {
+                    "id": fid,
+                    "name": name,
+                    "size": int(item.get("size") or 0),
+                    "mime_type": mime or ("image/png" if low_name.endswith(".png") else "image/jpeg"),
+                    "updated_at": str(item.get("updated_at") or item.get("modifiedTime") or ""),
+                    "mode": clean_mode,
+                }
+            )
+        return out
+    except Exception as ex:
+        print(f"⚠️ [Visual Bank List] mode={clean_mode or 'root'}: {str(ex)[:90]}", flush=True)
+        return []
+
+
 def download_visual_bank_image(file_id: str, dest_path: str | Path) -> bool:
     """Download a Visual Bank image by Drive `file_id` via GAS bridge (with public uc fallback)."""
     fid = str(file_id or "").strip()

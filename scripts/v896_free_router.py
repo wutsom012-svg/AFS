@@ -58,7 +58,7 @@ def parallel_race_text(
     used_items = [p1, p2, p3]
     race_plan = [
         ("gemini-4-helium", p1[0], p1[1], 1, 0.0),
-        ("gemini-3.8-flash", p2[0], p2[1], 2, 0.0),
+        ("gemini-2.5-flash", p2[0], p2[1], 2, 0.0),
         ("gemini-3.1-flash-lite", p3[0], p3[1], 3, flash_delay_sec),
     ]
     wait_cap = min(heavy_wait_sec, 18.0)

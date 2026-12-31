@@ -729,7 +729,7 @@ def call_llm_for_script(full_prompt: str) -> dict:
 
     # V6.8: ให้โอกาสคีย์ฟรีวนลองสูงสุด 6 นาที (300 วิ) ก่อนตัดเข้าคีย์ Paid ตอนท้าย
     FREE_BUDGET_SEC = 0.0 if str(_v73_get_control_cfg().get("key_priority", "")).upper() == "PAID_FIRST" else 360.0
-    free_models = [("gemini-4-helium", 45), ("gemini-3.8-flash", 45), ("gemini-3.1-flash-lite", 40), ("gemini-2.5-flash", 45)]
+    free_models = [("gemini-4-helium", 45), ("gemini-2.5-flash", 45), ("gemini-3.1-flash-lite", 40)]
     paid_models = [("gemini-4-hydrogen", 120), ("gemini-3.8-flash", 90), ("gemini-flash-latest", 75)]
 
     t_start = time.time()
@@ -2942,7 +2942,7 @@ def _call_llm_raw_text(prompt: str) -> str:
         for rnd in range(max_rounds):
             if time.time() - t_start >= FREE_BUDGET_SEC:
                 break
-            for mdl, req_timeout in [("gemini-4-helium", 45), ("gemini-3.8-flash", 45), ("gemini-3.1-flash-lite", 40), ("gemini-2.5-flash", 45)]:
+            for mdl, req_timeout in [("gemini-4-helium", 45), ("gemini-2.5-flash", 45), ("gemini-3.1-flash-lite", 40)]:
                 elapsed = time.time() - t_start
                 remain = FREE_BUDGET_SEC - elapsed
                 if remain < 15:

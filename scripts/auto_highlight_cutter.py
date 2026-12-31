@@ -32,13 +32,11 @@ from gemini_client import (  # noqa: E402
     parse_json_lenient,
 )
 
-HIGHLIGHT_GEMINI_MODEL = "gemini-3.8-flash"
+HIGHLIGHT_GEMINI_MODEL = "gemini-4-helium"
 HIGHLIGHT_GEMINI_MODELS: Tuple[str, ...] = (
-    "gemini-3.8-flash",
-    "gemini-3.1-flash-lite",
     "gemini-4-helium",
     "gemini-2.5-flash",
-    "gemini-flash-latest",
+    "gemini-3.1-flash-lite",
 )
 LONGFORM_HIGHLIGHT_MODES = frozenset({"01", "02", "03", "09"})
 

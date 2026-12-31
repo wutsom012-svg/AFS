@@ -178,7 +178,7 @@ def _enrich_direct_script(turns: List[Tuple[str, str]], ep_id: str, raw_prompt: 
 
     _, meta = generate_content_with_rotation(
         prompt,
-        models=("gemini-4-helium", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-3.1-flash-lite"),
+        models=("gemini-4-helium", "gemini-2.5-flash", "gemini-3.1-flash-lite"),
         keys=keys,
         max_keys_per_model=5,
         temperature=0.4,
@@ -291,7 +291,7 @@ def generate_freestyle_script(topic: str) -> Dict[str, Any]:
 
     _, meta = generate_content_with_rotation(
         prompt,
-        models=("gemini-4-helium", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-3.1-flash-lite"),
+        models=("gemini-4-helium", "gemini-2.5-flash", "gemini-3.1-flash-lite"),
         keys=keys,
         max_keys_per_model=6,
         temperature=0.72,

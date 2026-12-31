@@ -33,13 +33,11 @@ from gemini_client import (  # noqa: E402
     parse_json_lenient,
 )
 
-SEO_GEMINI_MODEL = "gemini-3.8-flash"
+SEO_GEMINI_MODEL = "gemini-4-helium"
 SEO_GEMINI_MODELS: Tuple[str, ...] = (
-    "gemini-3.8-flash",
-    "gemini-3.1-flash-lite",
     "gemini-4-helium",
     "gemini-2.5-flash",
-    "gemini-flash-latest",
+    "gemini-3.1-flash-lite",
 )
 YOUTUBE_TITLE_MAX_LEN = 65
 HASHTAG_COUNT = 5

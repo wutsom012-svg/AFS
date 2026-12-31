@@ -335,6 +335,50 @@ def scan_drive_api_folder(folder_id: str, client: Optional[GoogleDriveClient] = 
     return entries
 
 
+VISUAL_BANK_BG_MODE = "02_backgrounds"
+
+
+def scan_gas_visual_bank_backgrounds(mode: str = VISUAL_BANK_BG_MODE) -> List[Dict[str, Any]]:
+    """Ingest .jpg/.png/.webp 2D backgrounds from Google Drive `AFS_Visual_Bank/02_backgrounds` via GAS bridge."""
+    if not os.environ.get("DHARMA_GAS_URL", "").strip():
+        return []
+    try:
+        import sys as _sys
+
+        _sd = str(REPO_ROOT / "scripts")
+        if _sd not in _sys.path:
+            _sys.path.insert(0, _sd)
+        import dharma_drive_sync as dds
+
+        files = dds.list_visual_bank_images(mode=mode)
+    except Exception as ex:
+        print(f"⚠️ [Visual Bank Scan] mode={mode}: {str(ex)[:90]}", flush=True)
+        return []
+
+    entries: List[Dict[str, Any]] = []
+    for item in files:
+        name = str(item.get("name") or "").strip()
+        fid = str(item.get("id") or "").strip()
+        if not name or not fid or Path(name).suffix.lower() not in IMAGE_EXTS:
+            continue
+        meta = parse_semantic_metadata(name, category="backgrounds", parent_hint=mode, domain="visual_bank")
+        meta.update(
+            {
+                "source": "gas_visual_bank",
+                "domain": "visual_bank",
+                "local_path": "",
+                "drive_id": fid,
+                "drive_rel_path": f"AFS_Visual_Bank/{mode}/{name}",
+                "size_bytes": int(item.get("size") or 0),
+                "modified_time": str(item.get("updated_at") or ""),
+            }
+        )
+        entries.append(meta)
+    if entries:
+        print(f"🏦 [Asset Bank] โหลดฉากหลัง 2D จาก Drive AFS_Visual_Bank/{mode} สำเร็จ {len(entries)} ภาพ", flush=True)
+    return entries
+
+
 def build_asset_catalog(
     repo_root: Path = REPO_ROOT,
     drive_folder_id: str = "",
@@ -352,6 +396,16 @@ def build_asset_catalog(
         raw_items.extend(scan_mounted_drive_folder(mnt))
     if fid:
         raw_items.extend(scan_drive_api_folder(fid))
+    existing_bg_names = {
+        str(it.get("name") or "").strip().lower()
+        for it in raw_items
+        if it.get("category") == "backgrounds" and it.get("name")
+    }
+    for vb_item in scan_gas_visual_bank_backgrounds(VISUAL_BANK_BG_MODE):
+        nm_low = str(vb_item.get("name") or "").strip().lower()
+        if nm_low and nm_low not in existing_bg_names:
+            raw_items.append(vb_item)
+            existing_bg_names.add(nm_low)
 
     characters_by_actor: Dict[str, Dict[str, Dict[str, Any]]] = {}
     backgrounds: List[Dict[str, Any]] = []
@@ -507,6 +561,19 @@ def resolve_asset_to_local(
         cached = cache_dir / category / f"{did[:8]}_{hit['name']}"
         if cached.exists() and cached.stat().st_size > 200:
             return cached
+        if hit.get("source") == "gas_visual_bank" or not (drive_client and drive_client.is_ready):
+            try:
+                import sys as _sys
+
+                _sd = str(REPO_ROOT / "scripts")
+                if _sd not in _sys.path:
+                    _sys.path.insert(0, _sd)
+                import dharma_drive_sync as dds
+
+                if dds.download_visual_bank_image(did, cached) and cached.exists() and cached.stat().st_size > 200:
+                    return cached
+            except Exception:
+                pass
         drv = drive_client or GoogleDriveClient()
         if drv.download_file(did, cached):
             return cached

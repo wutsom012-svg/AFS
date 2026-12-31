@@ -160,7 +160,7 @@ def _generate_script_with_prompt1(topic: str) -> Dict[str, Any]:
 
     _, meta = generate_content_with_rotation(
         user_prompt,
-        models=("gemini-4-helium", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-3.1-flash-lite"),
+        models=("gemini-4-helium", "gemini-2.5-flash", "gemini-3.1-flash-lite"),
         keys=keys,
         max_keys_per_model=6,
         temperature=0.45,

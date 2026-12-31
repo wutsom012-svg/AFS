@@ -43,7 +43,7 @@ except ImportError:
     sync_playwright = None
 
 RAW_KEYS = os.getenv("GEMINI_API_KEYS", "").strip()
-MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip()
+MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-4-helium").strip()
 PHYSICS_PROMPT = str(os.getenv("PHYSICS_PROMPT", "") or "").strip()
 GAME_STYLE = str(os.getenv("GAME_STYLE", "RANDOM_VIRAL") or "RANDOM_VIRAL").strip()
 GAME_MODE = str(os.getenv("GAME_MODE", "random") or "random").strip().lower()
@@ -1515,7 +1515,7 @@ def clean_json_text(raw: str) -> str:
 def call_hydrogen_json(prompt_text: str, keys: list[str], *, require_js_code: bool = True):
     from gemini_client import generate_content_with_rotation, parse_json_lenient
 
-    models_to_try = list(dict.fromkeys(["gemini-2.5-flash", "gemini-3.8-flash", MODEL_NAME, "gemini-3.1-flash-lite"]))
+    models_to_try = list(dict.fromkeys(["gemini-4-helium", "gemini-2.5-flash", "gemini-3.1-flash-lite"]))
 
     def _validate(raw_t: str):
         obj, ok = parse_json_lenient(raw_t, expect="dict")

@@ -28,6 +28,9 @@ if str(_SCRIPTS_DIR) not in sys.path:
 from gemini_client import (  # noqa: E402
     API_BASE_GEMINI,
     BLOCKED_PAID_SUFFIXES,
+    DEFAULT_TEXT_MODELS,
+    PRIMARY_TEXT_MODELS,
+    TIER_STORY_SCRIPT,
     extract_gemini_text,
     generate_content_with_rotation,
     get_free_gemini_keys,
