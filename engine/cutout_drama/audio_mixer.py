@@ -379,6 +379,7 @@ def _synthesize_gemini_tts_shot(
     keys: Optional[List[str]] = None,
     timeout: int = 36,
     force_pure_thai: bool = False,
+    voice_override: Optional[str] = None,
 ) -> Optional[Tuple[np.ndarray, str]]:
     """
     Call Gemini TTS (`gemini-2.5-flash-preview-tts`) with key rotation on 429/quota errors.
@@ -393,7 +394,8 @@ def _synthesize_gemini_tts_shot(
     if not pool:
         return None
 
-    eff_speaker, voice_name = resolve_line_speaker_and_voice(speaker, line_type=line_type)
+    eff_speaker, default_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
+    voice_name = str(voice_override or "").strip() or default_voice
     tts_text = normalize_mode12_tts_text(clean_text) or clean_text
     styled_prompt = build_gemini_tts_prompt(
         tts_text,
@@ -715,12 +717,35 @@ def _postprocess_mode12_tts_wav(
     return arr, len(arr) / float(SAMPLE_RATE)
 
 
-def _check_mode12_wav_qc(wav_path: Path, clean_text: str) -> Tuple[bool, str, float]:
+def _estimate_mode12_wav_f0(wav_path: Path) -> float:
+    """Measure median voiced F0 (Hz) for a synthesized Mode 12 WAV via audiobook_qc_agent."""
+    _ensure_scripts_on_path()
+    import audiobook_qc_agent as _qc
+
+    return float(_qc.estimate_median_f0_hz(wav_path))
+
+
+def _check_mode12_wav_qc(
+    wav_path: Path,
+    clean_text: str,
+    expected_gender: str = "",
+) -> Tuple[bool, str, float]:
     """Validate synthesized Mode 12 WAV via `audiobook_qc_agent._analyze_wav_health(..., qc_profile='MODE12')`."""
     _ensure_scripts_on_path()
     import audiobook_qc_agent as _qc
 
-    return _qc._analyze_wav_health(wav_path, clean_text, qc_profile="MODE12")
+    return _qc._analyze_wav_health(
+        wav_path,
+        clean_text,
+        qc_profile="MODE12",
+        expected_gender=expected_gender,
+    )
+
+
+def _resolve_mode12_expected_gender(speaker: str) -> str:
+    cfg = GEMINI_VOICE_CAST.get(str(speaker or "").strip().lower(), GEMINI_VOICE_CAST["narrator"])
+    g = str(cfg.get("gender") or "male").strip().lower()
+    return g if g in ("male", "female") else "male"
 
 
 def synthesize_shot_voice(
@@ -736,29 +761,37 @@ def synthesize_shot_voice(
 ) -> Tuple[np.ndarray, float, str]:
     """
     Synthesize a single line/shot's Thai voice audio and return (samples_48k, duration_sec, engine_used).
-    1) Primary: Gemini TTS (`gemini-2.5-flash-preview-tts`) -> `build_thai_tts_audio_filter` -> `_analyze_wav_health`.
-       If QC rejects (e.g. prompt-leak/abnormal length), automatically retries pure Thai text.
-    2) Fallback: Edge-TTS -> `build_thai_tts_audio_filter` -> `_analyze_wav_health`.
-    3) Hard QC block when `allow_offline_fallback=False` (live/delivery runs) so broken/prompt-leaking audio
+    1) Primary: Gemini TTS (`gemini-2.5-flash-preview-tts`) -> `build_thai_tts_audio_filter` -> `_analyze_wav_health`
+       (including acoustic F0 pitch/gender gate: male <= 165 Hz, female >= 155 Hz).
+       - If a male line fails `> 165 Hz`, automatically retries once with a grounded male voice (`Charon` or `Orus`).
+       - If QC rejects for non-pitch reasons (e.g. prompt-leak duration), retries once with pure Thai text.
+    2) Fallback: Edge-TTS (`th-TH-NiwatNeural` / `th-TH-PremwadeeNeural`) -> `build_thai_tts_audio_filter` -> `_analyze_wav_health`.
+    3) Hard QC block when `allow_offline_fallback=False` (live/delivery runs) so broken/gender-drifted audio
        is NEVER delivered to Telegram.
     """
     clean = sanitize_thai_narration(text)
-    eff_speaker, _ = resolve_line_speaker_and_voice(speaker, line_type=line_type)
+    eff_speaker, primary_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
+    expected_gender = _resolve_mode12_expected_gender(eff_speaker)
+    grounded_male_voice = "Orus" if primary_voice == "Charon" else "Charon"
     last_qc_reason = "tts_unavailable"
 
-    # 1) Primary: Gemini TTS (attempt 1: clean short style hint; attempt 2 on QC fail: pure Thai text)
-    for force_pure in (False, True):
-        gem_res = _synthesize_gemini_tts_shot(
-            clean,
-            speaker=eff_speaker,
-            mood=mood,
-            emotion=emotion,
-            template=template,
-            line_type=line_type,
-            force_pure_thai=force_pure,
-        )
+    def _run_gem_attempt(
+        force_pure: bool,
+        voice_override: Optional[str] = None,
+    ) -> Optional[Tuple[np.ndarray, float, str, bool, str, float]]:
+        gem_kwargs: Dict[str, Any] = {
+            "speaker": eff_speaker,
+            "mood": mood,
+            "emotion": emotion,
+            "template": template,
+            "line_type": line_type,
+            "force_pure_thai": force_pure,
+        }
+        if voice_override:
+            gem_kwargs["voice_override"] = voice_override
+        gem_res = _synthesize_gemini_tts_shot(clean, **gem_kwargs)
         if gem_res is None:
-            break
+            return None
         trimmed, engine_lbl = gem_res
         raw_wav = out_wav.with_suffix(".gem_raw.wav")
         _write_wav_mono(raw_wav, trimmed, sr=SAMPLE_RATE)
@@ -775,21 +808,87 @@ def synthesize_shot_voice(
         finally:
             raw_wav.unlink(missing_ok=True)
 
-        ok_qc, qc_reason, _ = _check_mode12_wav_qc(out_wav, clean)
+        f0_hz = _estimate_mode12_wav_f0(out_wav)
+        ok_qc, qc_reason, _ = _check_mode12_wav_qc(out_wav, clean, expected_gender=expected_gender)
+        return proc_samples, proc_dur, engine_lbl, ok_qc, qc_reason, f0_hz
+
+    # 1) Primary: Gemini TTS + acoustic F0 pitch/gender gate
+    used_grounded_retry = False
+    att1 = _run_gem_attempt(force_pure=False)
+    if att1 is not None:
+        proc_samples, proc_dur, engine_lbl, ok_qc, qc_reason, f0_hz = att1
         if ok_qc:
+            print(
+                f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({primary_voice}) | {proc_dur:.2f}s | median_f0_hz={f0_hz:.1f}Hz | QC=OK",
+                flush=True,
+            )
             return proc_samples, proc_dur, engine_lbl
         last_qc_reason = qc_reason
         out_wav.unlink(missing_ok=True)
-        print(
-            f"  ⚠️ [Mode 12 Audio QC] {eff_speaker}[{line_type}] rejected ({qc_reason}) -> "
-            f"{'retrying pure Thai' if not force_pure else 'falling back to Edge-TTS'}",
-            flush=True,
-        )
+        is_male_pitch_fail = expected_gender == "male" and (f0_hz > 165.0 or "F0=" in qc_reason)
+        if is_male_pitch_fail:
+            used_grounded_retry = True
+            print(
+                f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] ({primary_voice}) median_f0_hz={f0_hz:.1f}Hz > 165.0Hz -> retrying grounded male voice ({grounded_male_voice})",
+                flush=True,
+            )
+            att2 = _run_gem_attempt(force_pure=True, voice_override=grounded_male_voice)
+            if att2 is not None:
+                p2, d2, e2, ok2, r2, f0_2 = att2
+                if ok2:
+                    print(
+                        f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({grounded_male_voice}) | {d2:.2f}s | median_f0_hz={f0_2:.1f}Hz | QC=OK",
+                        flush=True,
+                    )
+                    return p2, d2, e2
+                last_qc_reason = r2
+                out_wav.unlink(missing_ok=True)
+                print(
+                    f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] grounded retry ({grounded_male_voice}) rejected ({r2} | median_f0_hz={f0_2:.1f}Hz) -> falling back to Edge-TTS",
+                    flush=True,
+                )
+        else:
+            print(
+                f"  ⚠️ [Mode 12 Audio QC] {eff_speaker}[{line_type}] rejected ({qc_reason} | median_f0_hz={f0_hz:.1f}Hz) -> retrying pure Thai",
+                flush=True,
+            )
+            att2 = _run_gem_attempt(force_pure=True)
+            if att2 is not None:
+                p2, d2, e2, ok2, r2, f0_2 = att2
+                if ok2:
+                    print(
+                        f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({primary_voice} pure) | {d2:.2f}s | median_f0_hz={f0_2:.1f}Hz | QC=OK",
+                        flush=True,
+                    )
+                    return p2, d2, e2
+                last_qc_reason = r2
+                out_wav.unlink(missing_ok=True)
+                if expected_gender == "male" and not used_grounded_retry and (f0_2 > 165.0 or "F0=" in r2):
+                    print(
+                        f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] pure retry median_f0_hz={f0_2:.1f}Hz > 165.0Hz -> retrying grounded male voice ({grounded_male_voice})",
+                        flush=True,
+                    )
+                    att3 = _run_gem_attempt(force_pure=True, voice_override=grounded_male_voice)
+                    if att3 is not None:
+                        p3, d3, e3, ok3, r3, f0_3 = att3
+                        if ok3:
+                            print(
+                                f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({grounded_male_voice}) | {d3:.2f}s | median_f0_hz={f0_3:.1f}Hz | QC=OK",
+                                flush=True,
+                            )
+                            return p3, d3, e3
+                        last_qc_reason = r3
+                        out_wav.unlink(missing_ok=True)
+                print(
+                    f"  ⚠️ [Mode 12 Audio QC] {eff_speaker}[{line_type}] rejected ({last_qc_reason}) -> falling back to Edge-TTS",
+                    flush=True,
+                )
 
-    # 2) Last-resort fallback: Edge-TTS -> Thai filter -> Audio QC
+    # 2) Last-resort fallback: Edge-TTS -> Thai filter -> Audio QC (including F0 gender gate)
     tmp_mp3 = out_wav.with_suffix(".edge.mp3")
     engine = "edge_tts_fallback"
     edge_tts_text = normalize_mode12_tts_text(clean) or clean
+    edge_voice_name = VOICE_CAST.get(eff_speaker, VOICE_CAST["pete"])["voice"]
     try:
         asyncio.run(_edge_tts_save(edge_tts_text, tmp_mp3, eff_speaker))
         if tmp_mp3.exists() and tmp_mp3.stat().st_size > 1200:
@@ -806,16 +905,20 @@ def synthesize_shot_voice(
                 _write_wav_mono(out_wav, proc_samples, sr=SAMPLE_RATE)
                 proc_dur = len(proc_samples) / float(SAMPLE_RATE)
             tmp_mp3.unlink(missing_ok=True)
-            ok_qc, qc_reason, _ = _check_mode12_wav_qc(out_wav, clean)
+            f0_edge = _estimate_mode12_wav_f0(out_wav)
+            ok_qc, qc_reason, _ = _check_mode12_wav_qc(out_wav, clean, expected_gender=expected_gender)
             if ok_qc:
                 print(
-                    f"  ⚠️ [Mode 12 TTS Fallback] Edge-TTS used for {eff_speaker}[{line_type}] ({proc_dur:.2f}s | QC=OK)",
+                    f"  ⚠️ [Mode 12 TTS Fallback] Edge-TTS ({edge_voice_name}) used for {eff_speaker}[{line_type}] ({proc_dur:.2f}s | median_f0_hz={f0_edge:.1f}Hz | QC=OK)",
                     flush=True,
                 )
                 return proc_samples, proc_dur, engine
             last_qc_reason = qc_reason
             out_wav.unlink(missing_ok=True)
-            print(f"  ❌ [Mode 12 Audio QC] Edge fallback rejected for {eff_speaker}: {qc_reason}", flush=True)
+            print(
+                f"  ❌ [Mode 12 Audio QC] Edge fallback rejected for {eff_speaker} (median_f0_hz={f0_edge:.1f}Hz): {qc_reason}",
+                flush=True,
+            )
     except Exception as ex:
         last_qc_reason = str(ex)[:90]
         tmp_mp3.unlink(missing_ok=True)
@@ -963,6 +1066,7 @@ def mix_chapter_audio(
             l_end = l_start + v_dur
             voice_segments.append((l_start, samples))
             shot_line_audio.append((l_start - voice_start, samples))
+            ln_f0 = _estimate_mode12_wav_f0(line_wav) if line_wav.exists() else 0.0
 
             timed_line = {
                 "line_index": li,
@@ -973,6 +1077,7 @@ def mix_chapter_audio(
                 "emotion": ln_emotion,
                 "voice": voice_name,
                 "engine": eng,
+                "median_f0_hz": round(ln_f0, 1),
                 "start_sec": round(l_start, 3),
                 "end_sec": round(l_end, 3),
                 "duration_sec": round(v_dur, 3),

@@ -608,6 +608,16 @@ def _log_shadian_to_sheet(script: Dict[str, Any]) -> None:
         pass
 
 
+def _resolve_shadian_expected_gender(spk_key: str, prof: Dict[str, str]) -> str:
+    """Resolve acoustic F0 gender gate for Mode 07 speakers (adult/teen male <= 165 Hz, female >= 155 Hz)."""
+    key_l = str(spk_key or "").strip().lower()
+    if key_l == "nen":
+        # Child novice character intentionally uses a higher-pitched youth voice
+        return ""
+    g = str(prof.get("gender") or "male").strip().lower()
+    return g if g in ("male", "female") else "male"
+
+
 def _postprocess_and_qc_scene_audio(
     raw_src: Path,
     proc_wav: Path,
@@ -616,6 +626,7 @@ def _postprocess_and_qc_scene_audio(
     trim_silence: bool = True,
     speed: float = 1.08,
     pad_tail: float = 0.12,
+    expected_gender: str = "",
 ) -> Tuple[bool, str, float]:
     """Route raw TTS audio through Mode 01 proven Thai filter chain and verify via _analyze_wav_health."""
     from shared_media_core import build_thai_tts_audio_filter, postprocess_tts_to_wav
@@ -630,14 +641,21 @@ def _postprocess_and_qc_scene_audio(
         loudnorm=True,
     )
     postprocess_tts_to_wav(raw_src, proc_wav, af_filter=af, sample_rate=44100, channels=2)
-    return _analyze_wav_health(proc_wav, clean_text, qc_profile="MODE07")
+    return _analyze_wav_health(
+        proc_wav,
+        clean_text,
+        qc_profile="MODE07",
+        expected_gender=expected_gender,
+    )
 
 
 def _synthesize_scene_voice_mp3(text: str, out_mp3: Path, speaker: str = "narrator") -> Tuple[bool, str]:
     """
     Synthesize a single Mode 07 scene line using the Mode 01 proven standard (ZERO English prompt leak):
     1) Primary: Pure Thai text -> `shared_media_core.gemini_tts_with_cooldown` -> `build_thai_tts_audio_filter`
-       -> `audiobook_qc_agent._analyze_wav_health(..., qc_profile='MODE07')` (auto-retry once on QC fail).
+       -> `audiobook_qc_agent._analyze_wav_health(..., qc_profile='MODE07', expected_gender=...)`.
+       - If a male line fails `median_f0_hz > 165.0 Hz`, automatically retries once with a grounded male
+         voice (`Charon` or `Orus`).
     2) Fallback: Edge-TTS (`th-TH-NiwatNeural` / `th-TH-PremwadeeNeural`) -> `build_thai_tts_audio_filter`
        -> `_analyze_wav_health`.
     """
@@ -652,21 +670,33 @@ def _synthesize_scene_voice_mp3(text: str, out_mp3: Path, speaker: str = "narrat
         pass
     txt = txt.strip()
 
+    from audiobook_qc_agent import estimate_median_f0_hz
+
     spk_key, prof = resolve_shadian_speaker_voice(speaker)
     gem_voice = prof["voice"]
+    expected_gender = _resolve_shadian_expected_gender(spk_key, prof)
+    grounded_male_voice = "Orus" if gem_voice == "Charon" else "Charon"
     raw_wav = out_mp3.with_suffix(".raw.wav")
     proc_wav = out_mp3.with_suffix(".proc.wav")
     last_reason = "tts_failed"
 
-    # 1) Primary: Pure Thai Gemini TTS (zero English "Voice lock:" prefix!) + filter + Audio QC
+    # 1) Primary: Pure Thai Gemini TTS (zero English "Voice lock:" prefix!) + filter + Audio/F0 QC
+    cur_voice = gem_voice
     for attempt in range(1, 3):
         try:
             from shared_media_core import gemini_tts_with_cooldown
 
-            if gemini_tts_with_cooldown(txt, gem_voice, raw_wav) and raw_wav.exists() and raw_wav.stat().st_size > 2000:
+            if gemini_tts_with_cooldown(txt, cur_voice, raw_wav) and raw_wav.exists() and raw_wav.stat().st_size > 2000:
                 ok_qc, qc_reason, qc_dur = _postprocess_and_qc_scene_audio(
-                    raw_wav, proc_wav, txt, trim_silence=True, speed=1.08, pad_tail=0.12
+                    raw_wav,
+                    proc_wav,
+                    txt,
+                    trim_silence=True,
+                    speed=1.08,
+                    pad_tail=0.12,
+                    expected_gender=expected_gender,
                 )
+                f0_hz = estimate_median_f0_hz(proc_wav) if proc_wav.exists() else 0.0
                 raw_wav.unlink(missing_ok=True)
                 if ok_qc:
                     r = subprocess.run(
@@ -675,16 +705,27 @@ def _synthesize_scene_voice_mp3(text: str, out_mp3: Path, speaker: str = "narrat
                     )
                     proc_wav.unlink(missing_ok=True)
                     if r.returncode == 0 and out_mp3.exists() and out_mp3.stat().st_size > 2000:
-                        print(f"  🎙️ [Shadian Multi-Voice] speaker={spk_key} -> Gemini({gem_voice}) | {qc_dur:.2f}s | QC=OK", flush=True)
-                        return True, f"gemini:{gem_voice}"
+                        print(
+                            f"  🎙️ [Shadian Multi-Voice] speaker={spk_key} -> Gemini({cur_voice}) | {qc_dur:.2f}s | median_f0_hz={f0_hz:.1f}Hz | QC=OK",
+                            flush=True,
+                        )
+                        return True, f"gemini:{cur_voice}"
                     last_reason = "mp3_encode_failed"
                 else:
                     last_reason = qc_reason
                     proc_wav.unlink(missing_ok=True)
-                    print(
-                        f"  ⚠️ [Shadian Audio QC] speaker={spk_key} Gemini attempt {attempt}/2 rejected: {qc_reason}",
-                        flush=True,
-                    )
+                    is_male_pitch_fail = expected_gender == "male" and (f0_hz > 165.0 or "F0=" in qc_reason)
+                    if attempt == 1 and is_male_pitch_fail:
+                        print(
+                            f"  ⚠️ [Shadian Pitch Gate] speaker={spk_key} ({cur_voice}) median_f0_hz={f0_hz:.1f}Hz > 165.0Hz -> retrying grounded male voice ({grounded_male_voice})",
+                            flush=True,
+                        )
+                        cur_voice = grounded_male_voice
+                    else:
+                        print(
+                            f"  ⚠️ [Shadian Audio QC] speaker={spk_key} ({cur_voice}) attempt {attempt}/2 rejected (median_f0_hz={f0_hz:.1f}Hz): {qc_reason}",
+                            flush=True,
+                        )
             else:
                 raw_wav.unlink(missing_ok=True)
                 break
@@ -695,15 +736,16 @@ def _synthesize_scene_voice_mp3(text: str, out_mp3: Path, speaker: str = "narrat
             proc_wav.unlink(missing_ok=True)
             break
 
-    # 2) Fallback: Edge-TTS -> Thai filter -> Audio QC
+    # 2) Fallback: Edge-TTS -> Thai filter -> Audio/F0 QC
     edge_raw = out_mp3.with_suffix(".edge.mp3")
+    edge_voice = "th-TH-NiwatNeural" if expected_gender == "male" else prof["edge_voice"]
     try:
         from shared_media_core import synthesize_edge_tts_safe
 
         ok_e = synthesize_edge_tts_safe(
             txt,
             edge_raw,
-            voice=prof["edge_voice"],
+            voice=edge_voice,
             rate=prof["edge_rate"],
             pitch=prof["edge_pitch"],
             timeout=40,
@@ -713,8 +755,15 @@ def _synthesize_scene_voice_mp3(text: str, out_mp3: Path, speaker: str = "narrat
         )
         if ok_e and edge_raw.exists() and edge_raw.stat().st_size > 2000:
             ok_qc, qc_reason, qc_dur = _postprocess_and_qc_scene_audio(
-                edge_raw, proc_wav, txt, trim_silence=True, speed=1.0, pad_tail=0.12
+                edge_raw,
+                proc_wav,
+                txt,
+                trim_silence=True,
+                speed=1.0,
+                pad_tail=0.12,
+                expected_gender=expected_gender,
             )
+            f0_edge = estimate_median_f0_hz(proc_wav) if proc_wav.exists() else 0.0
             edge_raw.unlink(missing_ok=True)
             if ok_qc:
                 r = subprocess.run(
@@ -723,12 +772,18 @@ def _synthesize_scene_voice_mp3(text: str, out_mp3: Path, speaker: str = "narrat
                 )
                 proc_wav.unlink(missing_ok=True)
                 if r.returncode == 0 and out_mp3.exists() and out_mp3.stat().st_size > 2000:
-                    print(f"  🎙️ [Shadian Multi-Voice Fallback] speaker={spk_key} -> Edge({prof['edge_voice']} {prof['edge_pitch']}) | {qc_dur:.2f}s | QC=OK", flush=True)
-                    return True, f"edge:{prof['edge_voice']}"
+                    print(
+                        f"  🎙️ [Shadian Multi-Voice Fallback] speaker={spk_key} -> Edge({edge_voice} {prof['edge_pitch']}) | {qc_dur:.2f}s | median_f0_hz={f0_edge:.1f}Hz | QC=OK",
+                        flush=True,
+                    )
+                    return True, f"edge:{edge_voice}"
             else:
                 last_reason = qc_reason
                 proc_wav.unlink(missing_ok=True)
-                print(f"  ❌ [Shadian Audio QC] speaker={spk_key} Edge fallback rejected: {qc_reason}", flush=True)
+                print(
+                    f"  ❌ [Shadian Audio QC] speaker={spk_key} Edge fallback rejected (median_f0_hz={f0_edge:.1f}Hz): {qc_reason}",
+                    flush=True,
+                )
     except Exception as ex:
         last_reason = str(ex)[:90]
         print(f"  ⚠️ [Shadian Edge TTS {spk_key}] {last_reason}", flush=True)
@@ -775,6 +830,27 @@ def _concat_scene_mp3s_with_gaps(audio_paths: List[Path], master_mp3: Path, gap_
     return r.returncode == 0 and master_mp3.is_file() and master_mp3.stat().st_size > 2000
 
 
+def normalize_thai_subtitle_spacing(text: str) -> str:
+    """
+    Normalize Thai subtitle punctuation and spacing cleanly for Mode 07 karaoke & SRT:
+    - Removes zero-width noise and collapses repeated whitespace
+    - Strips stray spaces before `!`, `?`, `,`, `…`, or Thai combining marks
+    - Ensures a single clean space after `!` or `?` before Thai/alphanumeric text
+    """
+    s = str(text or "")
+    s = re.sub(r"[\u200b\u200c\u200d\ufeff]+", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if not s:
+        return ""
+    # Remove stray space before punctuation or Thai combining vowels/tone marks
+    s = re.sub(r"\s+([!?,…])", r"\1", s)
+    s = re.sub(r"\s+([\u0E30-\u0E3A\u0E47-\u0E4E])", r"\1", s)
+    # Ensure a single space after ! or ? when immediately followed by Thai/Latin/digit text
+    s = re.sub(r"([!?]+)([\u0E00-\u0E7FA-Za-z0-9])", r"\1 \2", s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    return s
+
+
 def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any], out_dir: Path) -> Path:
     from drive_asset_bank import resolve_asset_to_local, register_new_background
     from single_shot_tts import build_karaoke_map_for_scenes, build_and_embed_karaoke, _probe_duration
@@ -788,7 +864,9 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     audio_dir.mkdir(parents=True, exist_ok=True)
 
     scenes = script.get("scenes") or []
-    texts = [str(sc.get("narration") or "").strip() for sc in scenes]
+    texts = [normalize_thai_subtitle_spacing(str(sc.get("narration") or "")) for sc in scenes]
+    for sc, clean_t in zip(scenes, texts):
+        sc["narration"] = clean_t
 
     # Per-scene multi-voice synthesis (strict speaker separation, pure-Thai TTS + Audio QC hard block)
     turn_gap_sec = 0.18
@@ -974,10 +1052,10 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
   .mid-actors {{ position:absolute; inset:0; z-index:20; pointer-events:none; }}
   .fg-prop {{ position:absolute; left:50%; bottom:12%; transform:translateX(-50%); width:90%; max-height:36%; object-fit:contain; z-index:28; filter:drop-shadow(0 12px 24px rgba(0,0,0,0.42)); }}
   .fg-actors {{ position:absolute; inset:0; z-index:35; pointer-events:none; }}
-  .actor-sprite {{ position:absolute; bottom:27%; object-fit:contain; transform-origin:center bottom; transition:filter 0.2s ease, opacity 0.2s ease; }}
-  .actor-sprite.is-speaking {{ z-index:32; opacity:1; filter:brightness(1.06) saturate(1.05) drop-shadow(0 16px 24px rgba(0,0,0,0.52)) drop-shadow(0 0 18px rgba(250,204,21,0.28)); }}
-  .actor-sprite.is-listening {{ z-index:18; opacity:0.84; filter:brightness(0.68) saturate(0.84) drop-shadow(0 10px 16px rgba(0,0,0,0.38)); }}
-  .actor-sprite.is-neutral {{ z-index:24; opacity:1; filter:drop-shadow(0 14px 20px rgba(0,0,0,0.45)); }}
+  .actor-sprite {{ position:absolute; bottom:27%; object-fit:contain; transform-origin:center bottom; opacity:1; transition:filter 0.2s ease; }}
+  .actor-sprite.is-speaking {{ z-index:32; opacity:1; filter:brightness(1.04) saturate(1.04) drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
+  .actor-sprite.is-listening {{ z-index:18; opacity:1; filter:brightness(0.65) saturate(0.85) drop-shadow(0 8px 14px rgba(0,0,0,0.28)); }}
+  .actor-sprite.is-neutral {{ z-index:24; opacity:1; filter:drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
   .slot-center_mid {{ left:50%; transform:translateX(-50%); height:52%; }}
   .slot-right_mid {{ right:4%; height:50%; }}
   .slot-left_mid {{ left:4%; height:50%; }}

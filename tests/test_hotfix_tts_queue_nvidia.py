@@ -39,9 +39,9 @@ from engine.cutout_drama import audio_mixer as am12  # noqa: E402
 from engine.cutout_drama import scene_renderer as sr12  # noqa: E402
 
 
-def _write_tone_wav(path: Path, dur_sec: float, sr: int = 24000, amp: float = 0.25) -> None:
+def _write_tone_wav(path: Path, dur_sec: float, sr: int = 24000, amp: float = 0.25, freq_hz: float = 120.0) -> None:
     t = np.linspace(0.0, dur_sec, int(sr * dur_sec), dtype=np.float32)
-    pcm = (np.sin(2.0 * math.pi * 220.0 * t) * amp * 32767.0).astype("<i2")
+    pcm = (np.sin(2.0 * math.pi * freq_hz * t) * amp * 32767.0).astype("<i2")
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)

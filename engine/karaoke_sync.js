@@ -30,7 +30,7 @@
         ".v92-k-pill{display:inline-block;max-width:100%;padding:12px 22px;border-radius:18px;" +
         "background:rgba(10,14,26,0.62);backdrop-filter:blur(4px);" +
         "box-shadow:0 8px 28px rgba(0,0,0,0.45);line-height:1.42;}" +
-        ".v92-k-word{display:inline-block;margin:0 3px;font-size:38px;font-weight:800;" +
+        ".v92-k-word{display:inline-block;margin:0;white-space:pre-wrap;font-size:38px;font-weight:800;" +
         "color:#f8fafc;opacity:0.82;transition:transform 0.08s ease-out,color 0.08s ease-out;" +
         "text-shadow:-3px -3px 0 #090d16,3px -3px 0 #090d16,-3px 3px 0 #090d16,3px 3px 0 #090d16,0 5px 14px rgba(0,0,0,0.85);}" +
         ".v92-k-word.past{color:#e2e8f0;opacity:0.96;}" +
@@ -45,7 +45,7 @@
         ".v92-k-pill{display:inline-block;max-width:100%;padding:14px 24px;border-radius:18px;" +
         "background:rgba(20,16,10,0.60);border:1px solid rgba(245,208,138,0.28);" +
         "box-shadow:0 8px 26px rgba(0,0,0,0.38);line-height:1.48;}" +
-        ".v92-k-word{display:inline-block;margin:0 3px;font-size:36px;font-weight:700;" +
+        ".v92-k-word{display:inline-block;margin:0;white-space:pre-wrap;font-size:36px;font-weight:700;" +
         "color:#f5f0e6;opacity:0.76;transition:color 0.12s ease,opacity 0.12s ease;" +
         "text-shadow:0 3px 10px rgba(0,0,0,0.85);}" +
         ".v92-k-word.past{color:#fef3c7;opacity:0.94;}" +
@@ -110,7 +110,7 @@
     var curLen = 0;
     for (var i = 0; i < words.length; i++) {
       var w = String((words[i] && words[i].w) || "");
-      var wLen = w.length + (cur.length ? 1 : 0);
+      var wLen = w.length;
       if (cur.length && (curLen + wLen > cap)) {
         pages.push(cur);
         cur = [words[i]];
@@ -164,7 +164,8 @@
       for (var i = 0; i < words.length; i++) {
         var sp = document.createElement("span");
         sp.className = "v92-k-word";
-        sp.textContent = words[i].w;
+        var txtChunk = String(words[i].w || "");
+        sp.textContent = (i === words.length - 1) ? txtChunk.replace(/\s+$/, "") : txtChunk;
         pillEl.appendChild(sp);
         wordSpans.push({ el: sp, s: words[i].s, e: words[i].e });
       }

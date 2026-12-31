@@ -31,7 +31,104 @@ from gemini_client import (  # noqa: E402
 )
 
 
-def _analyze_wav_health(wav_path: Path, text: str, qc_profile: str = "") -> Tuple[bool, str, float]:
+def estimate_median_f0_hz(wav_path: Path, fmin_hz: float = 75.0, fmax_hz: float = 350.0) -> float:
+    """
+    Pure-numpy voiced-frame autocorrelation fundamental frequency (F0) estimator (75–350 Hz).
+    Returns the median F0 in Hz across voiced frames, or 0.0 if unvoiced/unreadable.
+    """
+    p = Path(wav_path)
+    if not p.exists() or p.stat().st_size < 400:
+        return 0.0
+    try:
+        with wave.open(str(p), "rb") as wf:
+            sr = int(wf.getframerate() or 0)
+            n_frames = int(wf.getnframes())
+            sw = int(wf.getsampwidth())
+            ch = int(wf.getnchannels() or 1)
+            raw = wf.readframes(n_frames)
+        if sr <= 0 or sw != 2 or not raw:
+            return 0.0
+        samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+        if ch > 1:
+            samples = samples.reshape(-1, ch).mean(axis=1)
+        if len(samples) < int(sr * 0.12):
+            return 0.0
+
+        # Anti-aliased block-average decimation to ~8 kHz for fast, accurate 75-350 Hz ACF
+        step = max(1, int(round(sr / 8000.0)))
+        if step > 1:
+            usable = (len(samples) // step) * step
+            if usable < step * 64:
+                return 0.0
+            x = samples[:usable].reshape(-1, step).mean(axis=1)
+            eff_sr = float(sr) / float(step)
+        else:
+            x = samples
+            eff_sr = float(sr)
+
+        rms_global = float(np.sqrt(np.mean(x * x) + 1e-12))
+        if rms_global < 1e-4:
+            return 0.0
+
+        win = max(64, int(round(eff_sr * 0.040)))
+        hop = max(32, int(round(eff_sr * 0.020)))
+        if len(x) < win:
+            return 0.0
+
+        min_lag = max(1, int(np.floor(eff_sr / float(fmax_hz))))
+        max_lag = min(win - 2, int(np.ceil(eff_sr / float(fmin_hz))))
+        if max_lag <= min_lag:
+            return 0.0
+
+        total_frames = 1 + (len(x) - win) // hop
+        frame_stride = max(1, total_frames // 120)
+        energy_thr = (rms_global * 0.35) ** 2
+        n_fft = 1 << (2 * win - 1).bit_length()
+        f0s: List[float] = []
+
+        for fi in range(0, total_frames, frame_stride):
+            i0 = fi * hop
+            frame = x[i0 : i0 + win]
+            zf = frame - float(np.mean(frame))
+            e0 = float(np.dot(zf, zf))
+            if e0 < energy_thr * win:
+                continue
+            spec = np.fft.rfft(zf, n=n_fft)
+            ac = np.fft.irfft(spec * np.conj(spec), n=n_fft)[: max_lag + 1]
+            band = ac[min_lag : max_lag + 1] / (e0 + 1e-12)
+            rel_idx = int(np.argmax(band))
+            best_corr = float(band[rel_idx])
+            if best_corr < 0.32:
+                continue
+            best_lag = float(min_lag + rel_idx)
+            # 3-point parabolic refinement for sub-sample lag accuracy
+            if 0 < rel_idx < len(band) - 1:
+                y0 = float(band[rel_idx - 1])
+                y1 = float(band[rel_idx])
+                y2 = float(band[rel_idx + 1])
+                denom = y0 - 2.0 * y1 + y2
+                if abs(denom) > 1e-9:
+                    delta = 0.5 * (y0 - y2) / denom
+                    if abs(delta) <= 1.0:
+                        best_lag += delta
+            if best_lag > 0.0:
+                hz = eff_sr / best_lag
+                if fmin_hz <= hz <= fmax_hz:
+                    f0s.append(hz)
+
+        if not f0s:
+            return 0.0
+        return round(float(np.median(f0s)), 1)
+    except Exception:
+        return 0.0
+
+
+def _analyze_wav_health(
+    wav_path: Path,
+    text: str,
+    qc_profile: str = "",
+    expected_gender: str = "",
+) -> Tuple[bool, str, float]:
     if not wav_path.exists() or wav_path.stat().st_size < 2500:
         return False, "ไฟล์เสียงหายหรือเล็กเกินไป", 0.0
     prof = str(qc_profile or "").strip().upper()
@@ -101,6 +198,23 @@ def _analyze_wav_health(wav_path: Path, text: str, qc_profile: str = "") -> Tupl
                     f"เสียงยาวผิดปกติ/สงสัยอ่าน prompt หลุด ({dur:.1f}s จาก {clean_len} ตัวอักษร, เพดาน {max_short:.1f}s)",
                     dur,
                 )
+
+        exp_gender = str(expected_gender or "").strip().lower()
+        if exp_gender in ("male", "female"):
+            med_f0 = estimate_median_f0_hz(wav_path)
+            if exp_gender == "male" and med_f0 > 165.0:
+                return (
+                    False,
+                    f"เสียงชายหลุดสูงเป็นหญิง (median F0={med_f0:.1f}Hz > 165.0Hz)",
+                    dur,
+                )
+            if exp_gender == "female" and med_f0 > 0.0 and med_f0 < 155.0:
+                return (
+                    False,
+                    f"เสียงหญิงหลุดต่ำเป็นชาย (median F0={med_f0:.1f}Hz < 155.0Hz)",
+                    dur,
+                )
+
         return True, "OK", dur
     except Exception as ex:
         return False, f"อ่าน WAV ไม่ได้: {str(ex)[:60]}", 0.0

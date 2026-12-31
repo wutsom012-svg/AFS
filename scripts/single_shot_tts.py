@@ -243,39 +243,64 @@ def align_scene_boundaries(
 
 
 def split_thai_karaoke_chunks(text: str, max_chars_per_chunk: int = 11) -> List[str]:
-    s = re.sub(r"\s+", " ", str(text or "").strip())
+    s = re.sub(r"[\u200b\u200c\u200d\ufeff]+", "", str(text or ""))
+    s = re.sub(r"\s+", " ", s).strip()
     if not s:
         return []
-    tokens = []
+    # Normalize punctuation spacing cleanly (single space after !/? before text, no stray space before punctuation/combining marks)
+    s = re.sub(r"\s+([!?,…])", r"\1", s)
+    s = re.sub(r"\s+([\u0E30-\u0E3A\u0E47-\u0E4E])", r"\1", s)
+    s = re.sub(r"([!?]+)([\u0E00-\u0E7FA-Za-z0-9])", r"\1 \2", s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+
+    tokens: List[str] = []
     try:
         from pythainlp.tokenize import word_tokenize
-        tokens = [t for t in word_tokenize(s, engine="newmm") if t.strip()]
+
+        raw_toks = word_tokenize(s, engine="newmm", keep_whitespace=True)
+        for tk in raw_toks:
+            if not tk:
+                continue
+            if tk.isspace():
+                if tokens and not tokens[-1].endswith(" "):
+                    tokens[-1] += " "
+            else:
+                tokens.append(tk)
     except Exception:
         combining = set("ัิีึืุู็่้๊๋์ำะา")
-        for p in s.split(" "):
+        parts = s.split(" ")
+        for pi, p in enumerate(parts):
+            suffix = " " if pi < len(parts) - 1 else ""
             if len(p) <= max_chars_per_chunk:
-                tokens.append(p)
+                tokens.append(p + suffix)
             else:
                 i = 0
                 while i < len(p):
                     j = min(len(p), i + 7)
                     while j < len(p) and p[j] in combining:
                         j += 1
-                    tokens.append(p[i:j])
+                    seg = p[i:j]
+                    if j >= len(p):
+                        seg += suffix
+                    tokens.append(seg)
                     i = j
 
-    chunks = []
+    chunks: List[str] = []
     buf = ""
     for tk in tokens:
         if not buf:
             buf = tk
+        elif len(buf.strip()) + len(tk.strip()) <= max_chars_per_chunk and not buf.endswith(" "):
+            buf += tk
         elif len(buf) + len(tk) <= max_chars_per_chunk:
             buf += tk
         else:
-            chunks.append(buf.strip())
+            chunks.append(buf)
             buf = tk
     if buf.strip():
-        chunks.append(buf.strip())
+        chunks.append(buf.rstrip())
+    if chunks:
+        chunks[-1] = chunks[-1].rstrip()
     return chunks
 
 

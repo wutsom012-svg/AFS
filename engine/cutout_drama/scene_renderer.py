@@ -271,6 +271,9 @@ def prepare_stage_chapter_payload(chapter_timeline: Dict[str, Any]) -> Dict[str,
                         c_copy["emotion_fx"] = ""
                 else:
                     c_copy["emotion_fx"] = ""
+            if tpl == "spotlight_monologue":
+                c_copy["spotlight_target"] = spk if (c_type == "dialogue" and spk != "narrator") else ""
+
             if spk != "narrator":
                 last_emo_by_spk[spk] = emo
             enriched_cues.append(c_copy)

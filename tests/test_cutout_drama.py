@@ -310,10 +310,10 @@ class TestCutoutDramaMode12(unittest.TestCase):
         self.assertIn("Thai", prompt)
         self.assertIn("สามสิบวันต่อจากนี้", prompt)
 
-        # Build synthetic 24kHz L16 PCM payload (1.2s sine wave) -> must decode & resample cleanly to 48kHz
+        # Build synthetic 24kHz L16 PCM payload (1.2s male 120Hz sine wave) -> must decode & resample cleanly to 48kHz
         sr_in = 24000
         t_arr = np.linspace(0.0, 1.2, int(sr_in * 1.2), dtype=np.float32)
-        pcm_bytes = (np.sin(2.0 * np.pi * 220.0 * t_arr) * 16000.0).astype("<i2").tobytes()
+        pcm_bytes = (np.sin(2.0 * np.pi * 120.0 * t_arr) * 16000.0).astype("<i2").tobytes()
         b64_pcm = base64.b64encode(pcm_bytes).decode("ascii")
 
         calls: list[str] = []
@@ -523,13 +523,20 @@ class TestCutoutDramaMode12(unittest.TestCase):
 
         sr_in = 24000
         t_arr = np.linspace(0.0, 1.0, sr_in, dtype=np.float32)
-        pcm_bytes = (np.sin(2.0 * np.pi * 240.0 * t_arr) * 16000.0).astype("<i2").tobytes()
-        b64_pcm = base64.b64encode(pcm_bytes).decode("ascii")
+        b64_male = base64.b64encode(
+            (np.sin(2.0 * np.pi * 120.0 * t_arr) * 16000.0).astype("<i2").tobytes()
+        ).decode("ascii")
+        b64_female = base64.b64encode(
+            (np.sin(2.0 * np.pi * 220.0 * t_arr) * 16000.0).astype("<i2").tobytes()
+        ).decode("ascii")
 
         requested_voices: list[str] = []
 
         class _FakeResp:
             status_code = 200
+
+            def __init__(self, b64_data: str):
+                self._b64_data = b64_data
 
             def json(self):
                 return {
@@ -540,7 +547,7 @@ class TestCutoutDramaMode12(unittest.TestCase):
                                     {
                                         "inlineData": {
                                             "mimeType": "audio/L16;rate=24000",
-                                            "data": b64_pcm,
+                                            "data": self._b64_data,
                                         }
                                     }
                                 ]
@@ -552,7 +559,7 @@ class TestCutoutDramaMode12(unittest.TestCase):
         def fake_post(url, json=None, timeout=None):
             voice_name = json["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"]
             requested_voices.append(voice_name)
-            return _FakeResp()
+            return _FakeResp(b64_female if voice_name in ("Aoede", "Leda") else b64_male)
 
         am12._KEY_COOLDOWN_UNTIL.clear()
         am12._KEY_RR_INDEX = 0

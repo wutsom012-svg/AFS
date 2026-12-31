@@ -66,7 +66,7 @@ class TestPipelineModesWiring(unittest.TestCase):
             captured["text"] = txt
             sr = 24000
             t = np.linspace(0.0, 2.0, sr * 2, dtype=np.float32)
-            pcm = (np.sin(2.0 * math.pi * 220.0 * t) * 0.25 * 32767.0).astype("<i2")
+            pcm = (np.sin(2.0 * math.pi * 120.0 * t) * 0.25 * 32767.0).astype("<i2")
             with wave.open(str(out_wav), "wb") as wf:
                 wf.setnchannels(1)
                 wf.setsampwidth(2)
