@@ -35,8 +35,8 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import dharma_hybrid_engine as core
 
-HF_W = 720
-HF_H = 1280
+HF_W = 1080
+HF_H = 1920
 
 def _load_character_png_map_json() -> str:
     import base64
@@ -267,7 +267,7 @@ def build_hyperframes_html(script: dict, timeline_scenes: list, total_dur: float
 <html lang="th">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=1080, height=1920, initial-scale=1.0" />
   <title>__TITLE__</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -277,13 +277,13 @@ def build_hyperframes_html(script: dict, timeline_scenes: list, total_dur: float
 __FONT_FACES__
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      width: 100%; height: 100%; background: #07080c;
-      display: flex; align-items: center; justify-content: center;
+      width: 1080px; height: 1920px; background: #07080c;
       overflow: hidden; font-family: 'KanitLocal', 'Kanit', sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     #stage {
-      position: relative; width: __W__px; height: __H__px;
+      position: relative; width: 720px; height: 1280px;
+      transform: scale(1.5); transform-origin: top left;
       overflow: hidden; background: #0a0c12; color: #fffbf4;
     }
     #shots-layer { position: absolute; inset: 0; z-index: 1; }
