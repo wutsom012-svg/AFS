@@ -1614,9 +1614,11 @@ def build_intro_card(
 
         fade_d = min(0.35, dur * 0.25)
         fade_out_st = max(0.0, dur - fade_d)
+        from shared_media_core import build_smooth_ken_burns_filter
+
+        kb_vf = build_smooth_ken_burns_filter("zoom_in", num_frames=frames, width=w, height=h, fps=int(fps))
         vf = (
-            f"[0:v]scale={w}:{h},zoompan=z='min(zoom+0.0015,1.08)':d={frames}:"
-            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps={int(fps)}[bg];"
+            f"[0:v]{kb_vf}[bg];"
             f"[bg][1:v]overlay=0:0:shortest=1,"
             f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f}[v]"
         )

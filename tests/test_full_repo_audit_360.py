@@ -183,6 +183,8 @@ class TestAll12ModesWiringAndRegressionFixes(unittest.TestCase):
             self.assertEqual(wm_cfg[m]["aspect"], "9:16", m)
             if m == "08":
                 self.assertEqual(wm_cfg[m]["style"], "dvd_bounce")
+            elif m in {"05", "06", "10"}:
+                self.assertEqual(wm_cfg[m]["style"], "top_right", m)
             else:
                 self.assertEqual(wm_cfg[m]["style"], "top_left", m)
 

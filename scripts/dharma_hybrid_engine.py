@@ -1917,11 +1917,9 @@ def _render_shot_frame(img: Image.Image, local_prog: float, shot_idx: int, is_mo
     if is_montage:
         zoom = 1.02 + 0.045 * local_prog
         zw, zh = int(W * zoom), int(H * zoom)
-        z = img.resize((zw, zh), Image.BILINEAR)
-        jx = int(math.sin(local_prog * math.pi * 2.0 + shot_idx) * 3)
-        jy = int(math.cos(local_prog * math.pi * 1.5 + shot_idx) * 2)
-        cx = max(0, min(zw - W, (zw - W) // 2 + jx))
-        cy = max(0, min(zh - H, (zh - H) // 2 + jy))
+        z = img.resize((zw, zh), Image.BICUBIC)
+        cx = max(0, (zw - W) // 2)
+        cy = max(0, (zh - H) // 2)
         return z.crop((cx, cy, cx + W, cy + H))
 
     if move_type == 0:

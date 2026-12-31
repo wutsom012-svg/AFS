@@ -117,8 +117,16 @@ class TestCentralWatermarks(unittest.TestCase):
     def test_safe_zone_coordinates_9x16_and_16x9(self) -> None:
         self.assertEqual(smc.resolve_watermark_safe_coords("top_left", "9:16", is_text=False), ("42", "130"))
         self.assertEqual(smc.resolve_watermark_safe_coords("top_left", "9:16", is_text=True), ("42", "130"))
+        self.assertEqual(smc.resolve_watermark_safe_coords("top_right", "9:16", is_text=False), ("W-w-42", "130"))
+        self.assertEqual(smc.resolve_watermark_safe_coords("top_right", "9:16", is_text=True), ("w-tw-42", "130"))
         self.assertEqual(smc.resolve_watermark_safe_coords("top_right", "16:9", is_text=False), ("W-w-44", "36"))
         self.assertEqual(smc.resolve_watermark_safe_coords("top_right", "16:9", is_text=True), ("w-tw-44", "36"))
+
+        for mo in ("zoom_in", "zoom_out", "pan_left", "pan_right"):
+            kb = smc.build_smooth_ken_burns_filter(mo, num_frames=120, width=1280, height=720, fps=24)
+            self.assertTrue(kb.startswith("scale=3840:-1:flags=bicubic,zoompan="))
+            self.assertNotIn("sin(", kb)
+            self.assertNotIn("cos(", kb)
 
     @unittest.skipUnless(HAS_FFMPEG, "ffmpeg required for real watermark overlay test")
     def test_apply_mode_watermark_png_text_fallback_and_noop(self) -> None:
@@ -131,21 +139,21 @@ class TestCentralWatermarks(unittest.TestCase):
             mp4_9x16 = _make_solid_mp4(td_p / "in_9x16.mp4", 540, 960, dur=1.0)
             mp4_16x9 = _make_solid_mp4(td_p / "in_16x9.mp4", 640, 360, dur=1.0)
 
-            # 1) Missing 05.png -> text fallback (@jitklaaitua) at 9:16 safe zone y=130
+            # 1) Missing 05.png -> text fallback (@jitklaaitua) at 9:16 top_right safe zone (w-tw-42, y=130)
             out_txt = td_p / "out_05_txt.mp4"
             res_txt = smc.apply_mode_watermark(mp4_9x16, out_txt, "05", watermarks_dir=wm_dir)
             self.assertTrue(res_txt["applied"])
             self.assertEqual(res_txt["kind"], "text_fallback")
-            self.assertEqual((res_txt["x"], res_txt["y"]), ("42", "130"))
+            self.assertEqual((res_txt["x"], res_txt["y"]), ("w-tw-42", "130"))
             self.assertTrue(out_txt.is_file() and out_txt.stat().st_size > 1000)
 
-            # 2) Drop 05.png -> switches automatically to PNG logo overlay at x=42, y=130
+            # 2) Drop 05.png -> switches automatically to PNG logo overlay at W-w-42, y=130
             _make_padded_logo_png(wm_dir / "05.png")
             out_png = td_p / "out_05_png.mp4"
             res_png = smc.apply_mode_watermark(mp4_9x16, out_png, "05", watermarks_dir=wm_dir)
             self.assertTrue(res_png["applied"])
             self.assertEqual(res_png["kind"], "png")
-            self.assertEqual((res_png["x"], res_png["y"]), ("42", "130"))
+            self.assertEqual((res_png["x"], res_png["y"]), ("W-w-42", "130"))
             self.assertTrue(out_png.is_file() and out_png.stat().st_size > 1000)
 
             # 3) 16:9 mode 02 with 02.png -> top_right safe zone x=W-w-44, y=36

@@ -1594,15 +1594,10 @@ def _render_long_video_ffmpeg(
         n_fr = target_end_fr - rendered_frames
         exact_dur = n_fr / float(fps)
 
+        from shared_media_core import build_smooth_ken_burns_filter
+
         mo = motions[img_idx % 4]
-        if mo == "zoom_in":
-            zp = f"zoompan=z='1.0+0.10*on/{n_fr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n_fr}:s={width}x{height}:fps={fps}"
-        elif mo == "zoom_out":
-            zp = f"zoompan=z='1.10-0.10*on/{n_fr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n_fr}:s={width}x{height}:fps={fps}"
-        elif mo == "pan_left":
-            zp = f"zoompan=z='1.08':x='(iw-iw/zoom)*(1-on/{n_fr})':y='ih/2-(ih/zoom/2)':d={n_fr}:s={width}x{height}:fps={fps}"
-        else:
-            zp = f"zoompan=z='1.08':x='(iw-iw/zoom)*(on/{n_fr})':y='ih/2-(ih/zoom/2)':d={n_fr}:s={width}x{height}:fps={fps}"
+        zp = build_smooth_ken_burns_filter(mo, num_frames=n_fr, width=width, height=height, fps=fps)
 
         fade_tail = ""
         if r_idx == 0:
@@ -3651,6 +3646,10 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
 
         _srt_file = HF_PROJECT_DIR / f"{_safe_ep}.srt"
         _srt_src_segs = fine_cue_records if fine_cue_records else _cache_segs
+        if _srt_src_segs and total_dur > 0.5:
+            _last_end = float(_srt_src_segs[-1].get("end_sec") or 0.0)
+            if 0.0 < (total_dur - _last_end) <= 1.25:
+                _srt_src_segs[-1] = {**_srt_src_segs[-1], "end_sec": round(float(total_dur), 3)}
         _sc.write_srt_from_manifest({"segments": _srt_src_segs}, _srt_file)
         _srt_path_str = str(_srt_file.resolve())
 

@@ -661,14 +661,16 @@ def is_flat_or_gradient_image(img_or_path: Union[str, Path, Any]) -> Tuple[bool,
             rgb = im.convert("RGB")
             w, h = rgb.size
             crop = rgb.crop((int(w * 0.05), int(h * 0.12), max(1, int(w * 0.95)), max(1, int(h * 0.78))))
-            gray = crop.convert("L").resize((256, 256), Image.BILINEAR)
-            arr = np.asarray(gray, dtype=np.float32)
+            small = crop.resize((256, 256), Image.BILINEAR)
+            arr_rgb = np.asarray(small, dtype=np.float32)
+            arr = np.asarray(small.convert("L"), dtype=np.float32)
     else:
         rgb = img_or_path.convert("RGB")
         w, h = rgb.size
         crop = rgb.crop((int(w * 0.05), int(h * 0.12), max(1, int(w * 0.95)), max(1, int(h * 0.78))))
-        gray = crop.convert("L").resize((256, 256), Image.BILINEAR)
-        arr = np.asarray(gray, dtype=np.float32)
+        small = crop.resize((256, 256), Image.BILINEAR)
+        arr_rgb = np.asarray(small, dtype=np.float32)
+        arr = np.asarray(small.convert("L"), dtype=np.float32)
 
     gray_std = float(np.std(arr))
     hist, _ = np.histogram(arr, bins=256, range=(0, 256))
@@ -681,10 +683,17 @@ def is_flat_or_gradient_image(img_or_path: Union[str, Path, Any]) -> Tuple[bool,
     p95_grad = float(np.percentile(grad, 95))
     edge_ratio = float(np.mean(grad > 15.0))
 
+    cdx = np.max(np.abs(arr_rgb[:, 1:, :] - arr_rgb[:, :-1, :]), axis=2)
+    cdy = np.max(np.abs(arr_rgb[1:, :, :] - arr_rgb[:-1, :, :]), axis=2)
+    cgrad = cdx[:-1, :] + cdy[:, :-1]
+    cgrad_p95 = float(np.percentile(cgrad, 95))
+    lap = np.abs(arr[1:-1, 1:-1] * 4.0 - arr[:-2, 1:-1] - arr[2:, 1:-1] - arr[1:-1, :-2] - arr[1:-1, 2:])
+    lap_p95 = float(np.percentile(lap, 95))
+
     reason = ""
     if gray_std < 6.0 or (entropy < 1.5 and edge_ratio < 0.015):
         reason = "flat_solid"
-    elif mean_grad < 2.2 and p95_grad < 8.0 and edge_ratio < 0.012:
+    elif mean_grad < 2.2 and p95_grad < 8.0 and edge_ratio < 0.012 and (cgrad_p95 < 6.0 or lap_p95 < 4.0):
         reason = "smooth_gradient"
 
     stats = {
@@ -693,6 +702,8 @@ def is_flat_or_gradient_image(img_or_path: Union[str, Path, Any]) -> Tuple[bool,
         "mean_grad": round(mean_grad, 2),
         "p95_grad": round(p95_grad, 2),
         "edge_ratio": round(edge_ratio, 4),
+        "cgrad_p95": round(cgrad_p95, 2),
+        "lap_p95": round(lap_p95, 2),
         "reason": reason,
     }
     return bool(reason), stats

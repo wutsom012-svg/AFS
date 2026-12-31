@@ -38,7 +38,7 @@
   "05": {
     "handle": "@jitklaaitua",
     "logo": "05.png",
-    "style": "top_left",
+    "style": "top_right",
     "aspect": "9:16",
     "opacity": 0.24,
     "scale_width": 130,
@@ -47,7 +47,7 @@
   "06": {
     "handle": "",
     "logo": "06.png",
-    "style": "top_left",
+    "style": "top_right",
     "aspect": "9:16",
     "opacity": 0.22,
     "scale_width": 120,
@@ -84,7 +84,7 @@
   "10": {
     "handle": "",
     "logo": "10.png",
-    "style": "top_left",
+    "style": "top_right",
     "aspect": "9:16",
     "opacity": 0.20,
     "scale_width": 120,

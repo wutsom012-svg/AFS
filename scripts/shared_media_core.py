@@ -1039,7 +1039,7 @@ def resolve_watermark_safe_coords(
         # Default 16:9 safe zone: top_right -> x=W-w-44, y=36
         return (f"{W_var}-{w_var}-44", "36")
 
-    # 9:16 vertical safe zones: y=130 avoids top status/Live bar; top_left avoids right Like/Comment column
+    # 9:16 vertical safe zones: y=130 avoids top status/Live bar; top_right avoids top-left topic pills (Mode 05/06/10)
     if st == "top_right":
         return (f"{W_var}-{w_var}-42", "130")
     if st == "bottom_left":
@@ -1047,6 +1047,45 @@ def resolve_watermark_safe_coords(
     if st == "bottom_right":
         return (f"{W_var}-{w_var}-42", f"{H_var}-{h_var}-240")
     return ("42", "130")
+
+
+def build_smooth_ken_burns_filter(
+    motion: str,
+    *,
+    num_frames: int,
+    width: int,
+    height: int,
+    fps: int = 24,
+    supersample_width: int = 3840,
+    zoom_span: float = 0.08,
+) -> str:
+    """Build jitter-free FFmpeg Ken Burns filter with 3840px bicubic supersampling and pure linear zoom/pan (zero sin/cos)."""
+    n_fr = max(2, int(num_frames))
+    denom = max(1, n_fr - 1)
+    mo = str(motion or "zoom_in").strip().lower()
+    span = max(0.02, min(0.14, float(zoom_span)))
+    pre = f"scale={int(supersample_width)}:-1:flags=bicubic"
+    if mo == "zoom_out":
+        zp = (
+            f"zoompan=z='{1.0 + span:.2f}-{span:.2f}*on/{denom}':"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n_fr}:s={int(width)}x{int(height)}:fps={int(fps)}"
+        )
+    elif mo == "pan_left":
+        zp = (
+            f"zoompan=z='{1.0 + span:.2f}':"
+            f"x='(iw-iw/zoom)*(1-on/{denom})':y='ih/2-(ih/zoom/2)':d={n_fr}:s={int(width)}x{int(height)}:fps={int(fps)}"
+        )
+    elif mo == "pan_right":
+        zp = (
+            f"zoompan=z='{1.0 + span:.2f}':"
+            f"x='(iw-iw/zoom)*(on/{denom})':y='ih/2-(ih/zoom/2)':d={n_fr}:s={int(width)}x{int(height)}:fps={int(fps)}"
+        )
+    else:
+        zp = (
+            f"zoompan=z='1.0+{span:.2f}*on/{denom}':"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n_fr}:s={int(width)}x{int(height)}:fps={int(fps)}"
+        )
+    return f"{pre},{zp}"
 
 
 def apply_mode_watermark(
