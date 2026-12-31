@@ -51,16 +51,32 @@ def _write_tone_wav(path: Path, dur_sec: float, sr: int = 24000, amp: float = 0.
 
 class TestMode07AndMode12TtsHygieneAndQc(unittest.TestCase):
     def test_mode07_pure_thai_tts_no_voice_lock_leak(self) -> None:
+        import shutil
+        import subprocess
+
         captured: list[tuple[str, str]] = []
+        af_captured: list[str] = []
 
         def fake_gem(text_th: str, voice_name: str, out_wav: Path, **kwargs) -> bool:
             captured.append((text_th, voice_name))
             _write_tone_wav(out_wav, 2.2)
             return True
 
+        def fake_postproc(src_audio: Path, out_wav: Path, *, af_filter: str, **kwargs) -> None:
+            af_captured.append(af_filter)
+            shutil.copyfile(src_audio, out_wav)
+
+        def fake_subproc(cmd, **kwargs):
+            Path(cmd[-1]).write_bytes(b"ID3" + b"\x00" * 3000)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
         with tempfile.TemporaryDirectory() as td:
             out_mp3 = Path(td) / "s01.mp3"
-            with mock.patch.object(smc, "gemini_tts_with_cooldown", side_effect=fake_gem):
+            with (
+                mock.patch.object(smc, "gemini_tts_with_cooldown", side_effect=fake_gem),
+                mock.patch.object(smc, "postprocess_tts_to_wav", side_effect=fake_postproc),
+                mock.patch.object(asd.subprocess, "run", side_effect=fake_subproc),
+            ):
                 ok, eng = asd._synthesize_scene_voice_mp3(
                     "เช้าวันจันทร์ในออฟฟิศ พนักงานทุกคนกำลังง่วงนอนกันหมดเลย",
                     out_mp3,
@@ -69,6 +85,9 @@ class TestMode07AndMode12TtsHygieneAndQc(unittest.TestCase):
             self.assertTrue(ok, f"Expected Mode 07 TTS success, got {eng}")
             self.assertEqual(eng, "gemini:Orus")
             self.assertEqual(len(captured), 1)
+            self.assertEqual(len(af_captured), 1)
+            self.assertIn("loudnorm", af_captured[0])
+            self.assertIn("highpass", af_captured[0])
             sent_text, sent_voice = captured[0]
             self.assertEqual(sent_voice, "Orus")
             self.assertNotIn("Voice lock", sent_text)

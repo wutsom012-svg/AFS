@@ -76,7 +76,17 @@ class TestPipelineModesWiring(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             out_mp3 = Path(td) / "s01.mp3"
-            with mock.patch("shared_media_core.gemini_tts_with_cooldown", side_effect=fake_gem):
+            with (
+                mock.patch("shared_media_core.gemini_tts_with_cooldown", side_effect=fake_gem),
+                mock.patch(
+                    "shared_media_core.postprocess_tts_to_wav",
+                    side_effect=lambda src, dst, **_k: Path(dst).write_bytes(Path(src).read_bytes()),
+                ),
+                mock.patch(
+                    "asset_scene_director.subprocess.run",
+                    side_effect=lambda cmd, **_k: (Path(cmd[-1]).write_bytes(b"\x02" * 2500), _mock_proc(0))[1],
+                ),
+            ):
                 ok = asd._fallback_scene_tts_mp3("ทว่าเรื่องนี้เกิดในพุทธกาล", out_mp3, gender="MALE")
         self.assertTrue(ok)
         self.assertIn("ทะว่า", captured["text"])
