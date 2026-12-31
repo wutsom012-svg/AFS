@@ -41,7 +41,7 @@ SHORTFORM_7_MODES = ("05", "06", "07", "08", "09", "10", "11")
 class TestAll19WorkflowsIntegrity(unittest.TestCase):
     def test_19_workflows_yaml_inputs_le_10_zero_hf_paid_false_no_cron_collision(self) -> None:
         wf_paths = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
-        self.assertEqual(len(wf_paths), 19, f"Expected 19 workflows, found {len(wf_paths)}")
+        self.assertEqual(len(wf_paths), 20, f"Expected 20 workflows, found {len(wf_paths)}")
 
         seen_crons: dict[str, str] = {}
         for wf_p in wf_paths:
