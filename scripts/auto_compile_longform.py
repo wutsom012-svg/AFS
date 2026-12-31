@@ -326,17 +326,26 @@ def _concat_reencode_1280x720(clip_paths: list[Path], out_mp4: Path) -> None:
     )
 
 
-def _write_chapters_srt(kept: list[tuple[str, dict]], srt_path: Path) -> Path:
+def _write_chapters_srt(
+    kept: list[tuple[str, dict]],
+    srt_path: Path,
+    *,
+    actual_total_dur: float | None = None,
+) -> Path:
     import segment_cache as _sc
 
     lines: list[str] = []
     t = 0.0
+    n_items = len(kept)
     for idx, (name, prof) in enumerate(kept, start=1):
         dur = max(0.5, float(prof.get("duration") or 1.0))
+        end_t = t + dur
+        if idx == n_items and actual_total_dur and actual_total_dur > t + 0.5:
+            end_t = float(actual_total_dur)
         st = _sc.format_srt_timestamp(t)
-        en = _sc.format_srt_timestamp(t + dur)
+        en = _sc.format_srt_timestamp(end_t)
         lines.append(f"{idx}\n{st} --> {en}\n{title_of(Path(name))}")
-        t += dur
+        t = end_t
     srt_path.parent.mkdir(parents=True, exist_ok=True)
     srt_path.write_text("\n\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     return srt_path
@@ -391,8 +400,14 @@ def save_compilation_segment_cache(
                 except Exception:
                     pass
                 try:
+                    # Seek past 2-4s Intro title card and crop out bottom 28% burned subtitle zone for clean thumbnail artwork
+                    seek_s = min(max(8.0, dur * 0.15), max(0.5, dur - 6.0)) if dur > 12.0 else max(0.5, dur * 0.4)
                     ri = subprocess.run(
-                        ["ffmpeg", "-y", "-v", "error", "-ss", "0.5", "-i", str(src_clip), "-frames:v", "1", "-q:v", "3", str(img_cand)],
+                        [
+                            "ffmpeg", "-y", "-v", "error", "-ss", f"{seek_s:.2f}", "-i", str(src_clip),
+                            "-vf", "crop=iw:ih*0.72:0:0,scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+                            "-frames:v", "1", "-q:v", "3", str(img_cand),
+                        ],
                         capture_output=True, text=True, timeout=30,
                     )
                     if ri.returncode == 0 and img_cand.is_file() and img_cand.stat().st_size > 0:
@@ -450,7 +465,9 @@ def run_compilation_post_production(
         if not _pd.is_production_suite_enabled("92"):
             return {"enabled": False, "mode": "92"}
         safe_ep = _sc.safe_episode_slug(code)
-        srt_p = _write_chapters_srt(kept, outdir / f"{safe_ep}.srt")
+        actual_prof = probe_stream_profile(out_mp4) if out_mp4.is_file() else None
+        actual_dur = float(actual_prof.get("duration") or 0.0) if isinstance(actual_prof, dict) else 0.0
+        srt_p = _write_chapters_srt(kept, outdir / f"{safe_ep}.srt", actual_total_dur=(actual_dur if actual_dur > 0.5 else None))
         first_prof = kept[0][1] if kept else {}
         save_compilation_segment_cache(
             kept,
@@ -540,9 +557,17 @@ def main(argv=None) -> int:
     else:
         print("ℹ️ พบ stream profile ต่างกันเล็กน้อย (เช่น fps) -> re-encode 1280x720@24fps", flush=True)
         _concat_reencode_1280x720(clip_paths, out_mp4)
-    title = a.title or f"{a.channel or 'Channel'} Compilation"
+    _ch_titles = {
+        "01": "รวมตอนลูกถามแม่ตอบ",
+        "02": "รวมตอนพระไตรปิฎก",
+        "03": "รวมตอนสารคดีประวัติศาสตร์",
+        "04": "รวมตอนบทสนทนาอังกฤษ",
+    }
+    _ch_prefix = str(a.channel or "").strip()[:2]
+    title = a.title or _ch_titles.get(_ch_prefix) or f"{a.channel or 'Channel'} Compilation"
     (outdir / "title.txt").write_text(title, encoding="utf-8")
-    code = re.sub(r"\W+", "_", title)[:60] or "compilation"
+    _ascii_slug = re.sub(r"[^A-Za-z0-9_-]+", "_", title).strip("_")[:48]
+    code = _ascii_slug if _ascii_slug else f"COMP_{_ch_prefix or '92'}_{len(kept)}clips"
     _export_safe_ep_env(code)
 
     prod_bundle: dict = {}

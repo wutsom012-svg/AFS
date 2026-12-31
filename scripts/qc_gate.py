@@ -693,7 +693,7 @@ def is_flat_or_gradient_image(img_or_path: Union[str, Path, Any]) -> Tuple[bool,
     reason = ""
     if gray_std < 6.0 or (entropy < 1.5 and edge_ratio < 0.015):
         reason = "flat_solid"
-    elif mean_grad < 2.2 and p95_grad < 8.0 and edge_ratio < 0.012 and (cgrad_p95 < 6.0 or lap_p95 < 4.0):
+    elif mean_grad < 2.2 and p95_grad < 8.0 and edge_ratio < 0.012 and (cgrad_p95 < 6.0 and lap_p95 < 4.0):
         reason = "smooth_gradient"
 
     stats = {
