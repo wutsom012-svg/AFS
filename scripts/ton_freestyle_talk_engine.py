@@ -1046,7 +1046,7 @@ def build_freestyle_bundle(script: Dict[str, Any], out_dir: Path, bg_mode: str =
                     "audio_path": str(wav_p),
                     "scene_image_path": img_p,
                     "start_sec": round(st, 3),
-                    "end_sec": round(st + max(0.05, du), 3),
+                    "end_sec": round(st + max(0.05, du - 0.20), 3),
                 }
             )
         srt_file = out_dir / f"{safe_ep}.srt"

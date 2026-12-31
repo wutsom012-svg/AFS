@@ -63,6 +63,10 @@ class TestMode05Fixes(unittest.TestCase):
         self.assertIn("font-size:38px;", js_txt)
         self.assertIn("font-size:36px;", js_txt)
 
+    def test_mode05_srt_end_excludes_tts_pad_tail(self) -> None:
+        src = (SCRIPTS / "ton_freestyle_talk_engine.py").read_text(encoding="utf-8")
+        self.assertIn('"end_sec": round(st + max(0.05, du - 0.20), 3)', src)
+
 
 if __name__ == "__main__":
     unittest.main()
