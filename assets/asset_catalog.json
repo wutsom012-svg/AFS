@@ -1,10 +1,10 @@
 {
   "version": "v9.3-asset-bank",
-  "generated_at": "2026-12-23T15:59:00Z",
+  "generated_at": "2026-12-31T06:56:31Z",
   "summary": {
-    "total_assets": 41,
+    "total_assets": 50,
     "actors": 10,
-    "character_poses": 23,
+    "character_poses": 32,
     "backgrounds": 0,
     "props": 0,
     "comic_fx": 10,
@@ -88,6 +88,25 @@
         "drive_id": "",
         "size_bytes": 236490
       },
+      "angry": {
+        "name": "friend_angry.png",
+        "stem": "friend_angry",
+        "category": "characters",
+        "tags": [
+          "friend",
+          "angry"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "angry",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/friend_angry.png",
+        "drive_id": "",
+        "size_bytes": 246546
+      },
       "blink": {
         "name": "friend_blink.png",
         "stem": "friend_blink",
@@ -106,6 +125,44 @@
         "local_path": "assets/characters/friend_blink.png",
         "drive_id": "",
         "size_bytes": 216619
+      },
+      "laugh": {
+        "name": "friend_laugh.png",
+        "stem": "friend_laugh",
+        "category": "characters",
+        "tags": [
+          "friend",
+          "laugh"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "laugh",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/friend_laugh.png",
+        "drive_id": "",
+        "size_bytes": 41112
+      },
+      "shock": {
+        "name": "friend_shock.png",
+        "stem": "friend_shock",
+        "category": "characters",
+        "tags": [
+          "friend",
+          "shock"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "shock",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/friend_shock.png",
+        "drive_id": "",
+        "size_bytes": 39710
       },
       "step": {
         "name": "friend_step.png",
@@ -145,6 +202,25 @@
         "drive_id": "",
         "size_bytes": 222199
       },
+      "think": {
+        "name": "friend_think.png",
+        "stem": "friend_think",
+        "category": "characters",
+        "tags": [
+          "friend",
+          "think"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "think",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/friend_think.png",
+        "drive_id": "",
+        "size_bytes": 243530
+      },
       "ref": {
         "name": "friend.png",
         "stem": "friend",
@@ -182,6 +258,25 @@
         "local_path": "assets/characters/nen.png",
         "drive_id": "",
         "size_bytes": 243088
+      },
+      "shock": {
+        "name": "nen_shock.png",
+        "stem": "nen_shock",
+        "category": "characters",
+        "tags": [
+          "nen",
+          "shock"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "nen",
+        "pose": "shock",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/nen_shock.png",
+        "drive_id": "",
+        "size_bytes": 36343
       },
       "step": {
         "name": "nen_step.png",
@@ -259,6 +354,25 @@
         "drive_id": "",
         "size_bytes": 206583
       },
+      "angry": {
+        "name": "ton_angry.png",
+        "stem": "ton_angry",
+        "category": "characters",
+        "tags": [
+          "ton",
+          "angry"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "ton",
+        "pose": "angry",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/ton_angry.png",
+        "drive_id": "",
+        "size_bytes": 223049
+      },
       "blink": {
         "name": "ton_blink.png",
         "stem": "ton_blink",
@@ -277,6 +391,44 @@
         "local_path": "assets/characters/ton_blink.png",
         "drive_id": "",
         "size_bytes": 188818
+      },
+      "laugh": {
+        "name": "ton_laugh.png",
+        "stem": "ton_laugh",
+        "category": "characters",
+        "tags": [
+          "ton",
+          "laugh"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "ton",
+        "pose": "laugh",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/ton_laugh.png",
+        "drive_id": "",
+        "size_bytes": 231856
+      },
+      "shock": {
+        "name": "ton_shock.png",
+        "stem": "ton_shock",
+        "category": "characters",
+        "tags": [
+          "ton",
+          "shock"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "ton",
+        "pose": "shock",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/ton_shock.png",
+        "drive_id": "",
+        "size_bytes": 236113
       },
       "step": {
         "name": "ton_step.png",
@@ -315,6 +467,25 @@
         "local_path": "assets/characters/ton_talk.png",
         "drive_id": "",
         "size_bytes": 195257
+      },
+      "think": {
+        "name": "ton_think.png",
+        "stem": "ton_think",
+        "category": "characters",
+        "tags": [
+          "ton",
+          "think"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "ton",
+        "pose": "think",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/ton_think.png",
+        "drive_id": "",
+        "size_bytes": 214591
       },
       "ref": {
         "name": "ton.png",

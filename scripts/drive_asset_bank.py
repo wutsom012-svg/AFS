@@ -66,7 +66,7 @@ def parse_semantic_metadata(file_name: str, category: str, parent_hint: str = ""
     }
 
     if category == "characters":
-        pose_suffixes = ("_idle", "_step", "_talk", "_blink", "_walk", "_run", "_angry", "_shock", "_smirk", "_back", "_front", "_closeup", "_grab", "_ko")
+        pose_suffixes = ("_idle", "_step", "_talk", "_blink", "_walk", "_run", "_angry", "_shock", "_laugh", "_think", "_smirk", "_back", "_front", "_closeup", "_grab", "_ko")
         if domain in ("anime_ref", "dharma_ref"):
             actor = low_stem
             pose = "ref"
