@@ -158,8 +158,10 @@ jobs:
           TG_YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}
           TG_TRIPITAKA_BOT_TOKEN: ${{ secrets.TG_TRIPITAKA_BOT_TOKEN }}
           TG_TRIPITAKA_CHAT_ID: ${{ secrets.TG_TRIPITAKA_CHAT_ID }}
+          MODE_CODE: '03'
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
           GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
           PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
           ENABLE_PRODUCTION_SUITE: 'true'

@@ -257,10 +257,10 @@ class TestMode11ThaiMV(unittest.TestCase):
             wm_dir = Path(td) / "wm"
             wm_dir.mkdir()
             shutil.copy2(ROOT / "assets" / "watermarks" / "config.json", wm_dir / "config.json")
-            # Create a custom 11.png logo to verify engine loads PNG watermark at x=42, y=130
+            # Create a custom 09.png logo (shared by Mode 11 @mititamnan) to verify engine loads PNG watermark at x=42, y=130
             im_wm = Image.new("RGBA", (240, 120), (0, 0, 0, 0))
             ImageDraw.Draw(im_wm).rounded_rectangle((40, 20, 200, 100), radius=16, fill=(255, 255, 255, 255))
-            im_wm.save(wm_dir / "11.png", format="PNG")
+            im_wm.save(wm_dir / "09.png", format="PNG")
             wm_payload = tmr.load_mode11_watermark_payload(watermarks_dir=wm_dir)
             self.assertTrue(wm_payload["has_logo"])
 

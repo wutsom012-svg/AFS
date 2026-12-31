@@ -71,6 +71,7 @@ jobs:
       GAS_URL: ${{ secrets.GAS_URL }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
     steps:
       - name: Resolve Thai Inputs (แปลเมนูไทย -> รหัสระบบ)
         run: |

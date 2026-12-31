@@ -312,8 +312,10 @@ jobs:
           TG_YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}
           TG_TRIPITAKA_BOT_TOKEN: ${{ secrets.TG_TRIPITAKA_BOT_TOKEN }}
           TG_TRIPITAKA_CHAT_ID: ${{ secrets.TG_TRIPITAKA_CHAT_ID }}
+          MODE_CODE: '01'
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
         run: python scripts/deliver_tripitaka_clip.py
 
       - name: Upload Delivery Pack Artifact (7d)

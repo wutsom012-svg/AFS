@@ -1,4 +1,4 @@
-name: '10 🛠️ Dharma Studio (แผงรันมือ 11 แนว 2D/ธรรมะ)'
+name: '10 🛠️ Dharma Studio (แผงรันมือธรรมะสั้น 3 แนว)'
 env:
   PREFER_GEMINI_TTS: '1'
   CUSTOM_PROMPT: ${{ inputs.custom_prompt }}
@@ -16,22 +16,14 @@ env:
         type: string
         default: ''
       story_mode:
-        description: '3. เลือกแนวคลิป (มี 11 แนว 2D/ธรรมะ/Shadian ให้เลือก)'
+        description: '3. เลือกแนวคลิปธรรมะสั้น (ไม่ซ้ำโหมดอื่น)'
         required: true
         type: choice
         default: 🪷 ธรรมะ 60 วิ ฟอร์มยักษ์ (ไร้ต้น)
         options:
         - 🪷 ธรรมะ 60 วิ ฟอร์มยักษ์ (ไร้ต้น)
-        - 💬 พี่ต้น & เพื่อน ฟรีสไตล์ (คุยได้ทุกเรื่อง)
-        - 🚶 ต้น & เพื่อน เดินคุย 2D (นุ่มนวล)
-        - 💥 ต้น & เพื่อน คอมิก 2D (ตึกสั่น/ฮา)
-        - 🙏 เณรน้อย & พี่ธรรม เดินคุย 2D
         - 🎬 ละครธรรมะซีนีมาติก 35mm (ไร้ต้น)
-        - 📖 สารคดีพระไตรปิฎกจริงจัง
-        - ⚡ ฮุคชีวิตยุคใหม่ ตบเข้าพระไตรปิฎก
-        - 🎭 ผู้กำกับ Shadian (เย่เสี่ยวเสวี่ย)
         - 🌌 ศิลปะธรรมะเหนือจริง (กรอบดำ)
-        - 🎲 สุ่มแนวคลิปอัตโนมัติ
       execution_stage:
         description: '4. ขั้นตอนทำงาน (ผลิตคลิปเต็ม หรือเขียนบทอย่างเดียว) (แนะนำปล่อยเดิม)'
         required: true
@@ -48,31 +40,18 @@ env:
         options:
         - 📊 ดึงจากชีต / รหัสตอน
         - 🎲 สุ่มคิดเรื่องใหม่เอง
-      casting_mode:
-        description: '6. โหมดตัวละคร ใช้เฉพาะแนว Shadian (แนะนำปล่อยเดิม)'
-        required: false
-        type: choice
-        default: 📝 คิดบทก่อน เช็กตัวละครขาด
-        options:
-        - 📝 คิดบทก่อน เช็กตัวละครขาด
-        - 🎭 ใช้เฉพาะตัวละครที่มีอยู่แล้ว
       use_single_shot_tts:
-        description: '7. เสียงพากย์เดียวทั้งตอน (แนะนำปล่อยเดิม = ติ๊กไว้)'
+        description: '6. เสียงพากย์เดียวทั้งตอน (แนะนำปล่อยเดิม = ติ๊กไว้)'
         required: false
         default: true
         type: boolean
       enable_v92_motion_fx:
-        description: '8. เอฟเฟกต์จังหวะ + ซับคาราโอเกะ (แนะนำปล่อยเดิม = ติ๊กไว้)'
+        description: '7. เอฟเฟกต์จังหวะ + ซับคาราโอเกะ (แนะนำปล่อยเดิม = ติ๊กไว้)'
         required: false
         default: true
         type: boolean
-      use_github_characters:
-        description: '9. ใช้ตัวละครจากคลัง GitHub เฉพาะแนวเดินคุย (แนะนำปล่อยเดิม)'
-        required: false
-        default: false
-        type: boolean
       use_paid_image:
-        description: '10. ใช้คีย์จ่ายเงินเจนภาพ/ปก/Nano Banana (ปิดไว้ = ใช้ตัวฟรี)'
+        description: '8. ใช้คีย์จ่ายเงินเจนภาพ/ปก/Nano Banana (ปิดไว้ = ใช้ตัวฟรี)'
         required: false
         default: false
         type: boolean
@@ -103,8 +82,6 @@ jobs:
       DISABLE_SINGLE_SHOT_TTS: ${{ github.event.inputs.use_single_shot_tts == 'false' && 'true' || 'false' }}
       ENABLE_V92_MOTION_FX: ${{ github.event.inputs.enable_v92_motion_fx || 'true' }}
       COMIC_ACTION_FX: 'false'
-      USE_GITHUB_CHARACTERS: ${{ github.event.inputs.use_github_characters || 'false' }}
-      CASTING_MODE: ${{ github.event.inputs.casting_mode || 'SCRIPT_FIRST_CASTING' }}
       MAX_PAID_IMAGES_PER_RUN: '8'
       NANO_BANANA_MODEL: gemini-3.1-flash-lite-image
       GEMINI_FREE_KEYS: ${{ secrets.GEMINI_API_KEYS }}
@@ -118,6 +95,7 @@ jobs:
       KIE_API_KEY: ${{ secrets.KIE_API_KEY }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
       ANIME_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       ANIME_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
@@ -138,16 +116,8 @@ jobs:
         RAW_MODE="${{ inputs.story_mode }}"
         case "$RAW_MODE" in
           *"ธรรมะ 60 วิ"*|*DHARMA_60S_PURE*) CODE_MODE="DHARMA_60S_PURE" ;;
-          *"ฟรีสไตล์"*|*TON_FREESTYLE_TALK*) CODE_MODE="TON_FREESTYLE_TALK" ;;
-          *"ต้น & เพื่อน เดินคุย"*|*WALK_TON_FRIEND*) CODE_MODE="WALK_TON_FRIEND" ;;
-          *"ต้น & เพื่อน คอมิก"*|*COMIC_TON_FRIEND*) CODE_MODE="COMIC_TON_FRIEND" ;;
-          *"เณรน้อย"*|*WALK_NEN_DHARMA*) CODE_MODE="WALK_NEN_DHARMA" ;;
           *"ละครธรรมะซีนีมาติก"*|*CLASSIC_STORY_PREMIUM*) CODE_MODE="CLASSIC_STORY_PREMIUM" ;;
-          *"สารคดีพระไตรปิฎก"*|*TRIPITAKA_SERIES*) CODE_MODE="TRIPITAKA_SERIES" ;;
-          *"ฮุคชีวิตยุคใหม่"*|*HOOK_TRIPITAKA*) CODE_MODE="HOOK_TRIPITAKA" ;;
-          *"Shadian"*|*"เย่เสี่ยวเสวี่ย"*|*SHADIAN_ASSET_DIRECTOR*) CODE_MODE="SHADIAN_ASSET_DIRECTOR" ;;
           *"ศิลปะธรรมะเหนือจริง"*|*SURREAL_DHARMA_ART*) CODE_MODE="SURREAL_DHARMA_ART" ;;
-          *"สุ่มแนวคลิป"*|*AUTO_RANDOM*) CODE_MODE="AUTO_RANDOM" ;;
           *) CODE_MODE="DHARMA_60S_PURE" ;;
         esac
 
@@ -163,17 +133,10 @@ jobs:
           *) CODE_SRC="SHEET" ;;
         esac
 
-        RAW_CAST="${{ inputs.casting_mode }}"
-        case "$RAW_CAST" in
-          *"ที่มีอยู่แล้ว"*|*USE_EXISTING_ONLY*) CODE_CAST="USE_EXISTING_ONLY" ;;
-          *) CODE_CAST="SCRIPT_FIRST_CASTING" ;;
-        esac
-
         echo "STORY_MODE=${CODE_MODE}" >> "$GITHUB_ENV"
         echo "EXECUTION_STAGE=${CODE_STAGE}" >> "$GITHUB_ENV"
         echo "SCRIPT_SOURCE=${CODE_SRC}" >> "$GITHUB_ENV"
-        echo "CASTING_MODE=${CODE_CAST}" >> "$GITHUB_ENV"
-        echo "🇹🇭 [Thai Panel Resolved] MODE=${CODE_MODE} | STAGE=${CODE_STAGE} | SOURCE=${CODE_SRC} | CAST=${CODE_CAST}"
+        echo "🇹🇭 [Thai Panel Resolved] MODE=${CODE_MODE} | STAGE=${CODE_STAGE} | SOURCE=${CODE_SRC}"
     - name: Checkout Repo
       uses: actions/checkout@v4
     - name: Setup Python
@@ -210,41 +173,19 @@ jobs:
       run: |
         if [ "$STORY_MODE" = "DHARMA_60S_PURE" ]; then
           python scripts/dharma_pure_60s_engine.py
-        elif [ "$STORY_MODE" = "TRIPITAKA_SERIES" ]; then
-          SOURCE_MODE=SUTTACENTRAL CLIP_LENGTH=SHORT python scripts/tripitaka_84000_engine.py
-        elif [ "$STORY_MODE" = "TON_FREESTYLE_TALK" ]; then
-          python scripts/ton_freestyle_talk_engine.py
-        elif [ "$STORY_MODE" = "SHADIAN_ASSET_DIRECTOR" ]; then
-          python scripts/asset_scene_director.py
-          if [ ! -f "_hf_project/meta.json" ] && [ -f "episodes/SHADIAN_LATEST/director_script.json" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add episodes/SHADIAN_LATEST/director_script.json assets/asset_catalog.json
-            git diff --cached --quiet || (git commit -m "chore(v9.3): save script-first draft waiting for character casting [skip ci]" && bash scripts/safe_git_push.sh main || true)
-          fi
         else
           python scripts/dharma_hyperframes_engine.py
         fi
-    - name: Save 84000.org Tripitaka Cursor (จำหน้าถัดไปเฉพาะโหมดพระไตรปิฎก)
-      if: env.STORY_MODE == 'TRIPITAKA_SERIES'
-      run: |
-        if git status --porcelain episodes/tipitaka_84000_cursor.json | grep -q .; then
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add episodes/tipitaka_84000_cursor.json
-          git commit -m "chore(tripitaka): advance 84000.org cursor to next page [skip ci]"
-          bash scripts/safe_git_push.sh main || true
-        fi
     - name: Render Final MP4 via HyperFrames Runner (HTML5 + GSAP)
-      if: (env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW') && env.CAST_WAITING != 'true' && env.SKIP_HF_RENDER != 'true'
+      if: (env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW') && env.SKIP_HF_RENDER != 'true'
       run: |
         if [ -f "_hf_project/meta.json" ]; then
           node scripts/hf_render_runner.mjs
         else
-          echo "ℹ️ ข้ามการเรนเดอร์ (หยุดรอตัวละครใหม่หรือไม่มีโปรเจกต์ _hf_project)"
+          echo "ℹ️ ข้ามการเรนเดอร์ (ไม่มีโปรเจกต์ _hf_project)"
         fi
     - name: Deliver MP4 to Google Drive & Telegram (V10.4 Exact 9:16 + Audio Check)
-      if: (success() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW') && env.CAST_WAITING != 'true'
+      if: success() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'
       run: |
         python scripts/deliver_dharma_clip.py
     - name: Upload MP4 & Preview Artifact

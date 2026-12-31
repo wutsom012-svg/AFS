@@ -2043,10 +2043,10 @@ def load_mode08_watermark_payload(watermarks_dir: Path | str | None = None) -> d
             include_opacity_in_png=False,
         )
     except Exception as ex:
-        print(f"⚠️ [Mode 08 Watermark] fallback to @wureq badge: {ex}", flush=True)
+        print(f"⚠️ [Mode 08 Watermark] fallback to @wureqphysics badge: {ex}", flush=True)
         return {
             "mode": "08",
-            "handle": "@wureq",
+            "handle": "@wureqphysics",
             "style": "dvd_bounce",
             "aspect": "9:16",
             "opacity": 0.25,
@@ -2188,8 +2188,8 @@ def render_arcade_mode(
         raise RuntimeError(dbg_reason)
 
     rendered_texts = [str(x) for x in (dbg_final.get("texts") or [])]
-    if "@wureq" not in rendered_texts:
-        raise RuntimeError("Missing @wureq channel watermark in rendered frames")
+    if "@wureqphysics" not in rendered_texts:
+        raise RuntimeError("Missing @wureqphysics channel watermark in rendered frames")
     thai_hit = [t for t in rendered_texts if THAI_CHAR_RE.search(t)]
     if thai_hit:
         raise RuntimeError(f"Thai characters leaked into Mode 08 UI: {thai_hit[:3]}")
@@ -2244,7 +2244,7 @@ def render_arcade_mode(
         f"Title: {title}\n"
         f"Summary: {enforce_english_only(dbg_final.get('summary') or plan.get('summary'), title)}\n"
         f"Duration: {actual_dur:.2f}s\n"
-        f"Watermark: @wureq\n"
+        f"Watermark: @wureqphysics\n"
         "Language: 100% English Short-form (YouTube Shorts + TikTok + Facebook Reels)\n"
         "Required hashtags: #oddlysatisfying #physics #asmr #simulation #shorts\n"
     )

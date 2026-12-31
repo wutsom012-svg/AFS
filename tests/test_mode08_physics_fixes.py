@@ -426,7 +426,7 @@ class TestMode08PhysicsFixes(unittest.TestCase):
         self.assertIn("globalCompositeOperation", core_src)
         self.assertIn("shadowBlur", core_src)
         self.assertIn("destination-out", core_src)
-        self.assertIn("@wureq", core_src)
+        self.assertIn("@wureqphysics", core_src)
 
         for mode in phr.ARCADE_GAME_MODES:
             with self.subTest(game_mode=mode):
@@ -442,7 +442,7 @@ class TestMode08PhysicsFixes(unittest.TestCase):
                 self.assertEqual(dbg["floorViolations"], 0, dbg)
 
                 texts = dbg["texts"]
-                self.assertIn("@wureq", texts, f"Missing @wureq in {mode}")
+                self.assertIn("@wureqphysics", texts, f"Missing @wureqphysics in {mode}")
                 blob = "\n".join(texts + [plan["title"], plan["caption"], plan["summary"]])
                 self.assertIsNone(phr.THAI_CHAR_RE.search(blob), f"Thai leaked in {mode}: {blob}")
 
@@ -475,7 +475,7 @@ class TestMode08PhysicsFixes(unittest.TestCase):
 
                 wm = dbg.get("watermark")
                 self.assertIsInstance(wm, dict, f"Missing watermark state in {mode}")
-                self.assertEqual(wm["text"], "@wureq")
+                self.assertEqual(wm["text"], "@wureqphysics")
                 self.assertGreaterEqual(wm["opacity"], 0.22)
                 self.assertLessEqual(wm["opacity"], 0.28)
                 self.assertGreaterEqual(wm["speed"], 85.0)
@@ -597,7 +597,7 @@ console.log(JSON.stringify({
         ok, reason = phr._check_physics_frames_active(jpegs, expected_size=(1080, 1920))
         self.assertTrue(ok, reason)
         self.assertGreater(len(events), 0)
-        self.assertIn("@wureq", dbg["texts"])
+        self.assertIn("@wureqphysics", dbg["texts"])
         self.assertNotEqual((wm_start["x"], wm_start["y"]), (wm_end["x"], wm_end["y"]))
 
     def test_audio_synth_48khz_instruments_polyphony_and_mastering(self) -> None:

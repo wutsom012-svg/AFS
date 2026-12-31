@@ -460,10 +460,23 @@ def send_health_report_telegram(
     bot_token: str = "",
     chat_id: str = "",
     timeout: int = 20,
+    mode_code: str = "96",
 ) -> bool:
     """Send preflight report to Telegram when token and chat ID are configured."""
     tok = str(bot_token or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
     cid = str(chat_id or os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+    thread_id = None
+    try:
+        import shared_media_core as _smc
+
+        tok, cid, thread_id, _lbl, _matched = _smc.resolve_telegram_route(
+            mode_code or os.environ.get("MODE_CODE") or "96",
+            bot_token=tok,
+            chat_id=cid,
+            channel_label="HealthCheck",
+        )
+    except Exception:
+        thread_id = None
     if not tok or not cid:
         print("ℹ️ [HealthCheck] ข้ามการส่ง Telegram (ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)", flush=True)
         return False
@@ -472,10 +485,13 @@ def send_health_report_telegram(
         return False
 
     url = f"https://api.telegram.org/bot{tok}/sendMessage"
+    payload = {"chat_id": cid, "text": str(report_text or "")[:4000]}
+    if thread_id is not None:
+        payload["message_thread_id"] = str(thread_id)
     try:
         resp = requests.post(
             url,
-            data={"chat_id": cid, "text": str(report_text or "")[:4000]},
+            data=payload,
             timeout=timeout,
         )
         ok = resp.status_code == 200

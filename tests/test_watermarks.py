@@ -61,20 +61,33 @@ class TestCentralWatermarks(unittest.TestCase):
 
         self.assertEqual(cfg["01"]["handle"], "@lukthammaetob")
         self.assertEqual(cfg["02"]["handle"], "@suttadailyth")
+        self.assertEqual(cfg["02"]["logo"], "02.png")
         self.assertEqual(cfg["03"]["handle"], "@khalaprawat")
+        self.assertEqual(cfg["03"]["logo"], "03.png")
         self.assertEqual(cfg["04"]["handle"], "")
-        self.assertEqual(cfg["05"]["handle"], "@jitklaaitua")
-        self.assertEqual(cfg["06"]["handle"], "")
-        self.assertEqual(cfg["07"]["handle"], "@rongkuan2d")
-        self.assertEqual(cfg["08"]["handle"], "@wureq")
+        self.assertEqual(cfg["05"]["handle"], "@mititamnan")
+        self.assertEqual(cfg["05"]["logo"], "09.png")
+        self.assertEqual(cfg["05"]["style"], "top_right")
+        self.assertEqual(cfg["06"]["handle"], "@suttadailyth")
+        self.assertEqual(cfg["06"]["logo"], "02.png")
+        self.assertEqual(cfg["06"]["style"], "top_right")
+        self.assertEqual(cfg["07"]["handle"], "@mititamnan")
+        self.assertEqual(cfg["07"]["logo"], "09.png")
+        self.assertEqual(cfg["08"]["handle"], "@wureqphysics")
+        self.assertEqual(cfg["08"]["logo"], "08.png")
         self.assertEqual(cfg["08"]["style"], "dvd_bounce")
         self.assertEqual(cfg["08"]["speed_px_s"], 96)
         self.assertEqual(cfg["08"]["scale_width"], 170)
         self.assertEqual(cfg["09"]["handle"], "@mititamnan")
-        self.assertEqual(cfg["10"]["handle"], "")
-        self.assertEqual(cfg["11"]["handle"], "@wureq")
+        self.assertEqual(cfg["09"]["logo"], "09.png")
+        self.assertEqual(cfg["10"]["handle"], "@suttadailyth")
+        self.assertEqual(cfg["10"]["logo"], "02.png")
+        self.assertEqual(cfg["10"]["style"], "top_right")
+        self.assertEqual(cfg["11"]["handle"], "@mititamnan")
+        self.assertEqual(cfg["11"]["logo"], "09.png")
         self.assertEqual(cfg["11"]["style"], "top_left")
         self.assertEqual(cfg["11"]["opacity"], 0.22)
+        self.assertEqual(cfg["92"]["handle"], "@suttadailyth")
         self.assertEqual(cfg["92"]["logo"], "02.png")
 
         for m in expected_modes:
@@ -139,7 +152,7 @@ class TestCentralWatermarks(unittest.TestCase):
             mp4_9x16 = _make_solid_mp4(td_p / "in_9x16.mp4", 540, 960, dur=1.0)
             mp4_16x9 = _make_solid_mp4(td_p / "in_16x9.mp4", 640, 360, dur=1.0)
 
-            # 1) Missing 05.png -> text fallback (@jitklaaitua) at 9:16 top_right safe zone (w-tw-42, y=130)
+            # 1) Missing 09.png -> text fallback (@mititamnan) at 9:16 top_right safe zone (w-tw-42, y=130)
             out_txt = td_p / "out_05_txt.mp4"
             res_txt = smc.apply_mode_watermark(mp4_9x16, out_txt, "05", watermarks_dir=wm_dir)
             self.assertTrue(res_txt["applied"])
@@ -147,8 +160,8 @@ class TestCentralWatermarks(unittest.TestCase):
             self.assertEqual((res_txt["x"], res_txt["y"]), ("w-tw-42", "130"))
             self.assertTrue(out_txt.is_file() and out_txt.stat().st_size > 1000)
 
-            # 2) Drop 05.png -> switches automatically to PNG logo overlay at W-w-42, y=130
-            _make_padded_logo_png(wm_dir / "05.png")
+            # 2) Drop 09.png -> Mode 05 switches automatically to PNG logo overlay at W-w-42, y=130
+            _make_padded_logo_png(wm_dir / "09.png")
             out_png = td_p / "out_05_png.mp4"
             res_png = smc.apply_mode_watermark(mp4_9x16, out_png, "05", watermarks_dir=wm_dir)
             self.assertTrue(res_png["applied"])
@@ -216,7 +229,7 @@ class TestCentralWatermarks(unittest.TestCase):
             # Fallback when 08.png is absent
             fb_payload = phr.load_mode08_watermark_payload(watermarks_dir=wm_dir)
             self.assertFalse(fb_payload["has_logo"])
-            self.assertEqual(fb_payload["handle"], "@wureq")
+            self.assertEqual(fb_payload["handle"], "@wureqphysics")
             self.assertEqual(fb_payload["opacity"], 0.25)
             self.assertEqual(fb_payload["speed_px_s"], 96.0)
 

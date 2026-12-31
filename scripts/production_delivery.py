@@ -1045,6 +1045,25 @@ def deliver_companions_to_drive(
     return results
 
 
+def resolve_telegram_destination(
+    mode_code: str,
+    *,
+    bot_token: str = "",
+    chat_id: str = "",
+    channel_label: str = "Telegram",
+    routes_json: Optional[str] = None,
+) -> Tuple[str, str, Optional[int], str, bool]:
+    """Resolve Telegram destination for ``mode_code`` via ``TELEGRAM_ROUTES_JSON`` with safe fallback."""
+    mc = segment_cache.normalize_mode_code(mode_code) if mode_code else ""
+    return shared_media_core.resolve_telegram_route(
+        mc or mode_code,
+        bot_token=bot_token,
+        chat_id=chat_id,
+        routes_json=routes_json,
+        channel_label=channel_label,
+    )
+
+
 def send_video_to_telegram(
     video_path: Union[str, Path],
     caption: str,
@@ -1053,18 +1072,32 @@ def send_video_to_telegram(
     chat_id: str,
     filename: Optional[str] = None,
     channel_label: str = "Telegram",
+    message_thread_id: Optional[int] = None,
+    mode_code: str = "",
 ) -> bool:
-    """Send any MP4 to Telegram with real ffprobe width/height/duration and supports_streaming=true."""
+    """Send any MP4 to Telegram with real ffprobe width/height/duration, optional topic thread, and supports_streaming=true."""
+    eff_tok, eff_chat, eff_tid, eff_lbl = bot_token, chat_id, message_thread_id, channel_label
+    if mode_code and eff_tid is None:
+        r_tok, r_chat, r_tid, r_lbl, matched = resolve_telegram_destination(
+            mode_code, bot_token=bot_token, chat_id=chat_id, channel_label=channel_label
+        )
+        if matched:
+            eff_tok, eff_chat, eff_tid, eff_lbl = r_tok, r_chat, r_tid, r_lbl
     vp = Path(video_path)
     vw, vh, vdur = shared_media_core.ffprobe_video_meta(vp)
+    kwargs: Dict[str, Any] = {
+        "filename": filename or vp.name,
+        "meta": {"width": vw, "height": vh, "total_duration": vdur},
+        "channel_label": eff_lbl,
+    }
+    if eff_tid is not None:
+        kwargs["message_thread_id"] = eff_tid
     return shared_media_core.send_telegram_video(
         vp,
         caption,
-        bot_token,
-        chat_id,
-        filename=filename or vp.name,
-        meta={"width": vw, "height": vh, "total_duration": vdur},
-        channel_label=channel_label,
+        eff_tok,
+        eff_chat,
+        **kwargs,
     )
 
 
@@ -1076,17 +1109,26 @@ def deliver_companions_to_telegram(
     chat_id: str,
     channel_label: str = "Telegram",
     title: str = "",
+    message_thread_id: Optional[int] = None,
+    mode_code: str = "",
 ) -> Dict[str, bool]:
     """Send ``_thumb.jpg``, ``_caption.txt``, and ``_SHORT.mp4`` to Telegram without raising."""
     results: Dict[str, bool] = {}
-    if not (bot_token and chat_id):
+    eff_mode = segment_cache.normalize_mode_code(str(mode_code or bundle.get("mode") or ""))
+    eff_tok, eff_chat, eff_tid, eff_lbl = bot_token, chat_id, message_thread_id, channel_label
+    if eff_mode and eff_tid is None:
+        r_tok, r_chat, r_tid, r_lbl, matched = resolve_telegram_destination(
+            eff_mode, bot_token=bot_token, chat_id=chat_id, channel_label=channel_label
+        )
+        if matched:
+            eff_tok, eff_chat, eff_tid, eff_lbl = r_tok, r_chat, r_tid, r_lbl
+    if not (eff_tok and eff_chat):
         return results
     label = title or episode_code
-    mode_code = segment_cache.normalize_mode_code(str(bundle.get("mode") or ""))
     prof = bundle.get("delivery_profile")
     if not isinstance(prof, dict):
-        prof = get_mode_delivery_profile(mode_code, str(bundle.get("aspect_ratio") or ""))
-    if mode_code == "08":
+        prof = get_mode_delivery_profile(eff_mode, str(bundle.get("aspect_ratio") or ""))
+    if eff_mode == "08":
         cap_header = "📝 Captions (YouTube Shorts + TikTok + Reels)"
     else:
         cap_header = (
@@ -1095,14 +1137,17 @@ def deliver_companions_to_telegram(
             else "📝 แคปชั่น Shorts + TikTok + Reels"
         )
 
+    tid_kw: Dict[str, Any] = {"message_thread_id": eff_tid} if eff_tid is not None else {}
+
     thumb_raw = str(bundle.get("thumb_path") or "").strip()
     if thumb_raw and Path(thumb_raw).is_file():
         results["thumb_path"] = shared_media_core.send_telegram_photo(
             Path(thumb_raw),
             f"🖼️ ปกตอน {label}",
-            bot_token,
-            chat_id,
-            channel_label=channel_label,
+            eff_tok,
+            eff_chat,
+            channel_label=eff_lbl,
+            **tid_kw,
         )
 
     cap_raw = str(bundle.get("caption_path") or "").strip()
@@ -1110,10 +1155,11 @@ def deliver_companions_to_telegram(
         results["caption_path"] = shared_media_core.send_telegram_document(
             Path(cap_raw),
             f"{cap_header} | {label}",
-            bot_token,
-            chat_id,
+            eff_tok,
+            eff_chat,
             filename=Path(cap_raw).name,
-            channel_label=channel_label,
+            channel_label=eff_lbl,
+            **tid_kw,
         )
 
     short_raw = str(bundle.get("short_mp4_path") or "").strip()
@@ -1123,11 +1169,12 @@ def deliver_companions_to_telegram(
         results["short_mp4_path"] = shared_media_core.send_telegram_video(
             sp,
             f"✂️ คลิปไฮไลต์ 9:16 | {label}",
-            bot_token,
-            chat_id,
+            eff_tok,
+            eff_chat,
             filename=sp.name,
             meta={"width": sw, "height": sh, "total_duration": sdur},
-            channel_label=channel_label,
+            channel_label=eff_lbl,
+            **tid_kw,
         )
     return results
 

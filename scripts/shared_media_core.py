@@ -627,6 +627,141 @@ def compress_for_telegram(mp4_path: Path, dur: int, max_mb: float = 48.5) -> Pat
     return mp4_path
 
 
+def _normalize_telegram_mode_key(mode_code: Any) -> str:
+    raw = str(mode_code or "").strip()
+    if raw.isdigit() and len(raw) == 1:
+        return raw.zfill(2)
+    return raw
+
+
+def _parse_thread_id(val: Any) -> Optional[int]:
+    if val is None or isinstance(val, bool):
+        return None
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        tid = int(s)
+        return tid if tid > 0 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def resolve_telegram_route(
+    mode_code: Any,
+    *,
+    bot_token: str = "",
+    chat_id: str = "",
+    routes_json: Optional[str] = None,
+    channel_label: str = "",
+) -> Tuple[str, str, Optional[int], str, bool]:
+    """Resolve ``(bot_token, chat_id, message_thread_id, label, matched_route)`` from ``TELEGRAM_ROUTES_JSON``.
+
+    Supports:
+      - ``{"08": "-100123456"}`` (per-mode chat/group/channel ID)
+      - ``{"08": {"chat_id": "-100123456", "thread_id": 12}}`` (Forum Topics via ``message_thread_id``)
+      - Optional ``"default"`` key inside ``TELEGRAM_ROUTES_JSON``.
+    Falls back cleanly to ``(bot_token or TELEGRAM_BOT_TOKEN, chat_id or TELEGRAM_CHAT_ID, None, channel_label, False)``.
+    """
+    eff_tok = str(bot_token or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    eff_chat = str(chat_id or os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+    eff_label = str(channel_label or "Telegram").strip()
+
+    raw_json = os.environ.get("TELEGRAM_ROUTES_JSON", "") if routes_json is None else str(routes_json)
+    raw_json = str(raw_json or "").strip()
+    if not raw_json:
+        return eff_tok, eff_chat, None, eff_label, False
+
+    try:
+        parsed = json.loads(raw_json)
+    except Exception as ex:
+        print(f"⚠️ [TG Route] TELEGRAM_ROUTES_JSON ไม่ถูกต้อง (fallback ค่าเดิม): {str(ex)[:80]}", flush=True)
+        return eff_tok, eff_chat, None, eff_label, False
+
+    if not isinstance(parsed, dict):
+        return eff_tok, eff_chat, None, eff_label, False
+
+    norm_map: Dict[str, Any] = {}
+    for k, v in parsed.items():
+        nk = _normalize_telegram_mode_key(k)
+        if nk:
+            norm_map[nk] = v
+            norm_map[str(k).strip()] = v
+
+    mc = _normalize_telegram_mode_key(mode_code)
+    entry = None
+    matched_key = ""
+    for cand in (mc, str(mode_code or "").strip(), "default", "DEFAULT"):
+        if cand and cand in norm_map:
+            entry = norm_map[cand]
+            matched_key = cand
+            break
+
+    if entry is None:
+        return eff_tok, eff_chat, None, eff_label, False
+
+    route_tok = eff_tok
+    route_chat = ""
+    thread_id: Optional[int] = None
+    route_label = eff_label
+
+    if isinstance(entry, (str, int)) and not isinstance(entry, bool):
+        route_chat = str(entry).strip()
+    elif isinstance(entry, dict):
+        route_chat = str(entry.get("chat_id") or entry.get("chat") or "").strip()
+        thread_id = _parse_thread_id(
+            entry.get("thread_id") if entry.get("thread_id") is not None else entry.get("message_thread_id")
+        )
+        custom_tok = str(entry.get("bot_token") or "").strip()
+        if custom_tok:
+            route_tok = custom_tok
+        custom_lbl = str(entry.get("label") or entry.get("name") or "").strip()
+        if custom_lbl:
+            route_label = custom_lbl
+
+    if not route_chat:
+        return eff_tok, eff_chat, None, eff_label, False
+
+    if route_label == eff_label:
+        topic_tag = f"#topic:{thread_id}" if thread_id is not None else ""
+        route_label = f"{eff_label} [route:{matched_key}{topic_tag}]"
+
+    return route_tok, route_chat, thread_id, route_label, True
+
+
+def send_telegram_message(
+    text: str,
+    bot_token: str,
+    chat_id: str,
+    *,
+    message_thread_id: Optional[int] = None,
+    channel_label: str = "Telegram",
+    timeout: Union[int, Tuple[int, int]] = (15, 30),
+) -> bool:
+    """Send a text message to Telegram (with optional ``message_thread_id``); never raises."""
+    if not (bot_token and chat_id):
+        print(f"⚠️ [Core TG Msg] ข้อมูล bot_token หรือ chat_id ไม่ครบ", flush=True)
+        return False
+    payload: Dict[str, str] = {"chat_id": str(chat_id), "text": str(text or "")[:4000]}
+    tid = _parse_thread_id(message_thread_id)
+    if tid is not None:
+        payload["message_thread_id"] = str(tid)
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{bot_token}/sendMessage",
+            data=payload,
+            timeout=timeout,
+        )
+        if r.status_code != 200:
+            safe_txt = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", str(r.text or "")[:160])
+            print(f"⚠️ [{channel_label}] sendMessage HTTP {r.status_code}: {safe_txt}", flush=True)
+        return r.status_code == 200
+    except Exception as ex:
+        safe_ex = re.sub(r"bot[0-9A-Za-z:_-]+", "bot***", str(ex)[:120])
+        print(f"⚠️ [{channel_label}] sendMessage error: {safe_ex}", flush=True)
+        return False
+
+
 def send_telegram_video(
     mp4_path: Path,
     caption: str,
@@ -635,6 +770,7 @@ def send_telegram_video(
     filename: Optional[str] = None,
     meta: Optional[dict] = None,
     channel_label: str = "Telegram",
+    message_thread_id: Optional[int] = None,
 ) -> bool:
     if not (bot_token and chat_id and mp4_path.exists()):
         print(f"⚠️ [Core TG] ข้อมูลไม่ครบหรือไม่พบไฟล์ {mp4_path}", flush=True)
@@ -654,6 +790,9 @@ def send_telegram_video(
         "height": str(vh),
         "duration": str(vdur),
     }
+    tid = _parse_thread_id(message_thread_id)
+    if tid is not None:
+        payload_data["message_thread_id"] = str(tid)
     retry_backoffs = (5, 15)
     max_attempts = 1 + len(retry_backoffs)
     try:
@@ -723,6 +862,7 @@ def send_telegram_photo(
     bot_token: str,
     chat_id: str,
     channel_label: str = "Telegram",
+    message_thread_id: Optional[int] = None,
 ) -> bool:
     """Send an image (e.g. ``<ep>_thumb.jpg``) to Telegram with retries; never raises."""
     p = Path(photo_path)
@@ -732,12 +872,16 @@ def send_telegram_photo(
     retry_backoffs = (5, 15)
     max_attempts = 1 + len(retry_backoffs)
     mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
+    payload_data: Dict[str, str] = {"chat_id": chat_id, "caption": str(caption or "")[:1000]}
+    tid = _parse_thread_id(message_thread_id)
+    if tid is not None:
+        payload_data["message_thread_id"] = str(tid)
     for attempt in range(1, max_attempts + 1):
         try:
             with open(p, "rb") as pf:
                 r = requests.post(
                     f"https://api.telegram.org/bot{bot_token}/sendPhoto",
-                    data={"chat_id": chat_id, "caption": str(caption or "")[:1000]},
+                    data=payload_data,
                     files={"photo": (p.name, pf, mime)},
                     timeout=(20, 90),
                 )
@@ -762,6 +906,7 @@ def send_telegram_document(
     chat_id: str,
     filename: Optional[str] = None,
     channel_label: str = "Telegram",
+    message_thread_id: Optional[int] = None,
 ) -> bool:
     """Send a document (e.g. ``<ep>_caption.txt``) to Telegram with retries; never raises."""
     p = Path(doc_path)
@@ -773,12 +918,16 @@ def send_telegram_document(
     mime = "application/json" if ext == ".json" else ("text/plain; charset=utf-8" if ext in (".txt", ".srt", ".md") else "application/octet-stream")
     retry_backoffs = (5, 15)
     max_attempts = 1 + len(retry_backoffs)
+    payload_data: Dict[str, str] = {"chat_id": chat_id, "caption": str(caption or "")[:1000]}
+    tid = _parse_thread_id(message_thread_id)
+    if tid is not None:
+        payload_data["message_thread_id"] = str(tid)
     for attempt in range(1, max_attempts + 1):
         try:
             with open(p, "rb") as df:
                 r = requests.post(
                     f"https://api.telegram.org/bot{bot_token}/sendDocument",
-                    data={"chat_id": chat_id, "caption": str(caption or "")[:1000]},
+                    data=payload_data,
                     files={"document": (fname, df, mime)},
                     timeout=(20, 90),
                 )

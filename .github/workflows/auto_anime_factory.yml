@@ -336,6 +336,10 @@ jobs:
         ASPECT_RATIO: ${{ needs.plan-and-script.outputs.aspect_ratio || '9:16' }}
         VOICE_TONE: ${{ needs.plan-and-script.outputs.voice_tone || '' }}
         TELEGRAM_TARGET: ${{ needs.plan-and-script.outputs.telegram_target || 'AUTO (พระพุทธเจ้า/คลิปเดี่ยว -> ซีรีย์ยาวลงยูทูป | นิยาย -> Animerender)' }}
+        MODE_CODE: '09'
+        TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
         ANIME_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         ANIME_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}

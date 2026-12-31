@@ -45,8 +45,10 @@ jobs:
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
           PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
+          MODE_CODE: '96'
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
           DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
           CF_ACCOUNTS: ${{ secrets.CF_ACCOUNTS }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}

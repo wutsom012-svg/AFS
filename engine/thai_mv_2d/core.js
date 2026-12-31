@@ -112,7 +112,7 @@
     var uri = wm.logo_data_uri || wm.logoDataUri || "";
     if (uri) {
       var img = document.createElement("img");
-      img.alt = wm.handle || "@wureq";
+      img.alt = wm.handle || "@mititamnan";
       img.style.width = Math.max(48, Number(wm.scale_width || 130)) + "px";
       _wmReadyPromise = new Promise(function (resolve) {
         img.onload = function () { resolve(true); };

@@ -172,6 +172,10 @@ jobs:
         CUSTOM_CAPTION: ${{ env.BATTLE_CAPTION }}
         ASPECT_RATIO: '9:16'
         TELEGRAM_TARGET: ${{ env.EFF_TELEGRAM_TARGET }}
+        MODE_CODE: '08'
+        TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
         ANIME_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         ANIME_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
@@ -328,6 +332,10 @@ jobs:
         CUSTOM_CAPTION: ${{ env.PHYSICS_CAPTION }}
         ASPECT_RATIO: ${{ env.EFF_ASPECT_RATIO }}
         TELEGRAM_TARGET: ${{ env.EFF_TELEGRAM_TARGET }}
+        MODE_CODE: '08'
+        TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
         ANIME_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         ANIME_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
@@ -430,6 +438,10 @@ jobs:
         CUSTOM_CAPTION: ${{ env.COOKING_CAPTION }}
         ASPECT_RATIO: ${{ env.COOKING_ASPECT }}
         TELEGRAM_TARGET: ${{ env.EFF_TELEGRAM_TARGET }}
+        MODE_CODE: '08'
+        TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
         ANIME_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         ANIME_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}

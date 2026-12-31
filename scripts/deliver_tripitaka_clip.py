@@ -14,7 +14,7 @@ if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 from dharma_drive_sync import fetch_sheet_control_settings, resolve_drive_subfolder, upload_mp4_to_drive
-from shared_media_core import send_telegram_video
+from shared_media_core import resolve_telegram_route, send_telegram_message, send_telegram_video
 
 
 def _update_sheet_mp4_link(ep_code: str, title: str, drive_url: str) -> None:
@@ -135,18 +135,31 @@ def main() -> None:
     tg_yt_chat = os.environ.get("TG_YOUTUBE_CHAT_ID", "").strip()
     tg_trip_tok = os.environ.get("TG_TRIPITAKA_BOT_TOKEN", "").strip()
     tg_trip_chat = os.environ.get("TG_TRIPITAKA_CHAT_ID", "").strip()
-    if tg_target == "YOUTUBE" and tg_yt_tok and tg_yt_chat:
-        bot_tok, chat_id = tg_yt_tok, tg_yt_chat
+    rt_tok, rt_chat, thread_id, rt_lbl, route_matched = resolve_telegram_route(
+        mode_code,
+        bot_token=os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(),
+        chat_id=os.environ.get("TELEGRAM_CHAT_ID", "").strip(),
+        channel_label=f"Mode {mode_code} Telegram",
+    )
+    if route_matched and rt_tok and rt_chat:
+        bot_tok, chat_id, channel_lbl = rt_tok, rt_chat, rt_lbl
+    elif tg_target == "YOUTUBE" and tg_yt_tok and tg_yt_chat:
+        bot_tok, chat_id, thread_id = tg_yt_tok, tg_yt_chat, None
         channel_lbl = "ช่องซีรีส์ยาวลงยูทูป (TG_YOUTUBE)"
     elif tg_trip_tok and tg_trip_chat:
-        bot_tok, chat_id = tg_trip_tok, tg_trip_chat
+        bot_tok, chat_id, thread_id = tg_trip_tok, tg_trip_chat, None
         channel_lbl = "ช่องพระไตรปิฎกแยก (TG_TRIPITAKA)"
     else:
         bot_tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+        thread_id = None
         channel_lbl = "ช่องหลัก (Fallback)"
 
-    has_dedicated = (tg_target == "YOUTUBE" and bool(tg_yt_tok and tg_yt_chat)) or bool(tg_trip_tok and tg_trip_chat)
+    has_dedicated = (
+        route_matched
+        or (tg_target == "YOUTUBE" and bool(tg_yt_tok and tg_yt_chat))
+        or bool(tg_trip_tok and tg_trip_chat)
+    )
     is_standalone_mode = mode_code in ("01", "02", "03", "04")
     if not bool(cfg.get("send_telegram", True)) and not has_dedicated and not is_standalone_mode:
         print("⏸️ ข้ามการส่ง Telegram (ถูกตั้งค่าปิดไว้ในชีต)", flush=True)
@@ -175,7 +188,16 @@ def main() -> None:
     tg_filename = f"{ep_code}_DRAFT_{run_id}.mp4" if (is_draft and run_id) else (f"{ep_code}_DRAFT.mp4" if is_draft else f"{ep_code}.mp4")
     ok_tg = False
     try:
-        ok_tg = send_telegram_video(mp4_cand, cap, bot_tok, chat_id, filename=tg_filename, meta=meta, channel_label=channel_lbl)
+        ok_tg = send_telegram_video(
+            mp4_cand,
+            cap,
+            bot_tok,
+            chat_id,
+            filename=tg_filename,
+            meta=meta,
+            channel_label=channel_lbl,
+            message_thread_id=thread_id,
+        )
     except Exception as _tg_ex:
         print(f"⚠️ ส่งคลิปเข้า Telegram ({channel_lbl}) ล้มเหลว/หมดเวลา: {str(_tg_ex)[:140]}", flush=True)
         ok_tg = False
@@ -184,14 +206,13 @@ def main() -> None:
         if drive_url:
             print(f"ℹ️ อัปโหลดขึ้น Drive สำเร็จแล้ว ({drive_url}) — ส่งข้อความสำรองพร้อมลิงก์ Drive เข้า Telegram แทนโดยไม่ให้ workflow ล้ม", flush=True)
         fallback_msg = cap + "\n\n⚠️ ส่งไฟล์วิดีโอเข้า Telegram ไม่สำเร็จ/หมดเวลา (หรือไฟล์ใหญ่เกิน 50 MB) — โหลดไฟล์เต็มได้จาก Google Drive ด้านบน หรือ GitHub Actions Artifacts ครับ"
-        try:
-            requests.post(
-                f"https://api.telegram.org/bot{bot_tok}/sendMessage",
-                data={"chat_id": chat_id, "text": fallback_msg[:4000]},
-                timeout=(15, 30),
-            )
-        except Exception as _ex:
-            print(f"⚠️ แจ้งเตือนข้อความสำรองไม่สำเร็จ: {type(_ex).__name__}", flush=True)
+        send_telegram_message(
+            fallback_msg,
+            bot_tok,
+            chat_id,
+            message_thread_id=thread_id,
+            channel_label=channel_lbl,
+        )
 
     if prod_bundle and not is_draft and bot_tok and chat_id:
         try:
@@ -204,6 +225,8 @@ def main() -> None:
                 chat_id=chat_id,
                 channel_label=channel_lbl,
                 title=title,
+                message_thread_id=thread_id,
+                mode_code=mode_code,
             )
         except Exception as _ct_ex:
             print(f"⚠️ [Companion Telegram] ข้ามชั่วคราว: {str(_ct_ex)[:120]}", flush=True)

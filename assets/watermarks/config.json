@@ -36,8 +36,8 @@
     "shadow": true
   },
   "05": {
-    "handle": "@jitklaaitua",
-    "logo": "05.png",
+    "handle": "@mititamnan",
+    "logo": "09.png",
     "style": "top_right",
     "aspect": "9:16",
     "opacity": 0.24,
@@ -45,8 +45,8 @@
     "shadow": true
   },
   "06": {
-    "handle": "",
-    "logo": "06.png",
+    "handle": "@suttadailyth",
+    "logo": "02.png",
     "style": "top_right",
     "aspect": "9:16",
     "opacity": 0.22,
@@ -54,8 +54,8 @@
     "shadow": true
   },
   "07": {
-    "handle": "@rongkuan2d",
-    "logo": "07.png",
+    "handle": "@mititamnan",
+    "logo": "09.png",
     "style": "top_left",
     "aspect": "9:16",
     "opacity": 0.24,
@@ -63,7 +63,7 @@
     "shadow": true
   },
   "08": {
-    "handle": "@wureq",
+    "handle": "@wureqphysics",
     "logo": "08.png",
     "style": "dvd_bounce",
     "aspect": "9:16",
@@ -82,8 +82,8 @@
     "shadow": true
   },
   "10": {
-    "handle": "",
-    "logo": "10.png",
+    "handle": "@suttadailyth",
+    "logo": "02.png",
     "style": "top_right",
     "aspect": "9:16",
     "opacity": 0.20,
@@ -91,8 +91,8 @@
     "shadow": true
   },
   "11": {
-    "handle": "@wureq",
-    "logo": "11.png",
+    "handle": "@mititamnan",
+    "logo": "09.png",
     "style": "top_left",
     "aspect": "9:16",
     "opacity": 0.22,

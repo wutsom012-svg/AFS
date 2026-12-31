@@ -58,8 +58,10 @@ jobs:
       PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       TG_YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
       TG_YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}
+      MODE_CODE: '92'
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
     steps:
     - name: Resolve Thai Inputs (แปลเมนูไทย -> โฟลเดอร์ Drive)
       run: |

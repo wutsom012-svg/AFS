@@ -24,11 +24,11 @@
 | `02` | `@suttadailyth` | `02.png` | `top_right` | `16:9` | `0.20` | `120` |
 | `03` | `@khalaprawat` | `03.png` | `top_right` | `16:9` | `0.20` | `120` |
 | `04` | *(ว่าง)* | `04.png` | `top_right` | `16:9` | `0.22` | `120` |
-| `05` | `@jitklaaitua` | `05.png` | `top_right` | `9:16` | `0.24` | `130` |
-| `06` | *(ว่าง)* | `06.png` | `top_right` | `9:16` | `0.22` | `120` |
-| `07` | `@rongkuan2d` | `07.png` | `top_left` | `9:16` | `0.24` | `130` |
-| `08` | `@wureq` | `08.png` | `dvd_bounce` | `9:16` | `0.25` | `170` |
+| `05` | `@mititamnan` | `09.png` | `top_right` | `9:16` | `0.24` | `130` |
+| `06` | `@suttadailyth` | `02.png` | `top_right` | `9:16` | `0.22` | `120` |
+| `07` | `@mititamnan` | `09.png` | `top_left` | `9:16` | `0.24` | `130` |
+| `08` | `@wureqphysics` | `08.png` | `dvd_bounce` | `9:16` | `0.25` | `170` |
 | `09` | `@mititamnan` | `09.png` | `top_left` | `9:16` | `0.24` | `130` |
-| `10` | *(ว่าง)* | `10.png` | `top_right` | `9:16` | `0.20` | `120` |
-| `11` | `@wureq` | `11.png` | `top_left` | `9:16` | `0.22` | `130` |
+| `10` | `@suttadailyth` | `02.png` | `top_right` | `9:16` | `0.20` | `120` |
+| `11` | `@mititamnan` | `09.png` | `top_left` | `9:16` | `0.22` | `130` |
 | `92` | `@suttadailyth` | `02.png` | `top_right` | `16:9` | `0.20` | `120` |

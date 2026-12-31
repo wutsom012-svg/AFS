@@ -166,8 +166,62 @@ def detect_is_dharma() -> bool:
     return hits >= 2
 
 
+def _infer_mode_code(mp4_path: Path | None = None, bundle: dict | None = None) -> str:
+    explicit = str(os.getenv("MODE_CODE", "") or "").strip()
+    if explicit:
+        return explicit.zfill(2) if explicit.isdigit() and len(explicit) == 1 else explicit
+    if isinstance(bundle, dict) and str(bundle.get("mode") or "").strip():
+        bm = str(bundle.get("mode")).strip()
+        return bm.zfill(2) if bm.isdigit() and len(bm) == 1 else bm
+    tgt = str(os.getenv("TELEGRAM_TARGET", TELEGRAM_TARGET) or "").strip().upper()
+    ep_u = str(os.getenv("EP_NUMBER", EP_NUMBER) or "").strip().upper()
+    fn_u = (mp4_path.name.upper() if mp4_path is not None else "") + " " + str(os.getenv("VIDEO_FILE", VIDEO_FILE_HINT) or "").upper()
+    if tgt.startswith("PHYSICS") or "PHYSICS" in ep_u or "PHYSICS" in fn_u or "ARCADE" in fn_u:
+        return "08"
+    if ep_u.startswith("MV11") or "MV11" in fn_u or "THAI_MV" in fn_u:
+        return "11"
+    if tgt.startswith("YOUTUBE_DHARMA"):
+        return "02"
+    if tgt.startswith("ANIME") or ep_u.startswith("EP") or "ANIME" in fn_u:
+        return "09"
+    return "02" if detect_is_dharma() else "09"
+
+
+def resolve_destination_route(mp4_path: Path | None = None, bundle: dict | None = None):
+    """Resolve ``(bot_token, chat_id, group_label, message_thread_id)`` honoring ``TELEGRAM_ROUTES_JSON`` first."""
+    import sys as _sys
+
+    _sc_dir = str(Path(__file__).resolve().parent)
+    if _sc_dir not in _sys.path:
+        _sys.path.insert(0, _sc_dir)
+    import shared_media_core as _smc
+
+    mode_code = _infer_mode_code(mp4_path=mp4_path, bundle=bundle)
+    base_tok = (
+        str(os.getenv("TELEGRAM_BOT_TOKEN", "") or "").strip()
+        or str(os.getenv("ANIME_BOT_TOKEN", "") or "").strip()
+        or ANIME_BOT_TOKEN
+    )
+    base_chat = (
+        str(os.getenv("TELEGRAM_CHAT_ID", "") or "").strip()
+        or str(os.getenv("ANIME_CHAT_ID", "") or "").strip()
+        or ANIME_CHAT_ID
+    )
+    r_tok, r_chat, r_thread, r_lbl, matched = _smc.resolve_telegram_route(
+        mode_code,
+        bot_token=base_tok,
+        chat_id=base_chat,
+        channel_label=f"Mode {mode_code}",
+    )
+    if matched and r_tok and r_chat:
+        return r_tok, r_chat, r_lbl, r_thread
+
+    bot_token, chat_id, group_label = resolve_destination()
+    return bot_token, chat_id, group_label, None
+
+
 def resolve_destination():
-    tgt = TELEGRAM_TARGET.upper()
+    tgt = str(os.getenv("TELEGRAM_TARGET", TELEGRAM_TARGET) or "AUTO").strip().upper()
     if tgt.startswith("PHYSICS"):
         route = "PHYSICS"
     elif tgt.startswith("YOUTUBE_DHARMA"):
@@ -177,26 +231,46 @@ def resolve_destination():
     else:
         route = "YOUTUBE_DHARMA" if detect_is_dharma() else "ANIME"
 
+    phys_tok = str(os.getenv("PHYSICS_BOT_TOKEN", PHYSICS_BOT_TOKEN) or "").strip()
+    phys_chat = str(os.getenv("PHYSICS_CHAT_ID", PHYSICS_CHAT_ID) or "").strip()
+    yt_tok = str(os.getenv("YOUTUBE_BOT_TOKEN", YOUTUBE_BOT_TOKEN) or "").strip()
+    yt_chat = str(os.getenv("YOUTUBE_CHAT_ID", YOUTUBE_CHAT_ID) or "").strip()
+    an_tok = str(os.getenv("ANIME_BOT_TOKEN", ANIME_BOT_TOKEN) or os.getenv("TELEGRAM_BOT_TOKEN", "") or "").strip()
+    an_chat = str(os.getenv("ANIME_CHAT_ID", ANIME_CHAT_ID) or os.getenv("TELEGRAM_CHAT_ID", "") or "").strip()
+
     if route == "PHYSICS":
-        if PHYSICS_BOT_TOKEN and PHYSICS_CHAT_ID:
-            return PHYSICS_BOT_TOKEN, PHYSICS_CHAT_ID, "เกมฟิสิกส์ (Physics Series)"
+        if phys_tok and phys_chat:
+            return phys_tok, phys_chat, "เกมฟิสิกส์ (Physics Series)"
         print("⚠️ ยังไม่ได้ใส่ Secret TG_PHYSICS_BOT_TOKEN หรือ TG_PHYSICS_CHAT_ID -> ส่งสำรองเข้ากลุ่ม Animerender แทน", flush=True)
 
     if route == "YOUTUBE_DHARMA":
-        if YOUTUBE_BOT_TOKEN and YOUTUBE_CHAT_ID:
-            return YOUTUBE_BOT_TOKEN, YOUTUBE_CHAT_ID, "ซีรีย์ยาวลงยูทูป (พระพุทธเจ้า/ธรรมะ)"
+        if yt_tok and yt_chat:
+            return yt_tok, yt_chat, "ซีรีย์ยาวลงยูทูป (พระพุทธเจ้า/ธรรมะ)"
         print("⚠️ ยังไม่ได้ใส่ Secret TG_YOUTUBE_BOT_TOKEN หรือ TG_YOUTUBE_CHAT_ID -> ส่งสำรองเข้ากลุ่ม Animerender แทน", flush=True)
 
-    assert ANIME_BOT_TOKEN and ANIME_CHAT_ID, "❌ ไม่พบ Telegram Bot Token หรือ Chat ID สำหรับส่งวิดีโอ"
-    return ANIME_BOT_TOKEN, ANIME_CHAT_ID, "Animerender (อนิเมะ/นิยาย)"
+    assert an_tok and an_chat, "❌ ไม่พบ Telegram Bot Token หรือ Chat ID สำหรับส่งวิดีโอ"
+    return an_tok, an_chat, "Animerender (อนิเมะ/นิยาย)"
 
 
 def main():
     mp4_path = find_latest_mp4()
     assert mp4_path is not None, "❌ ไม่พบไฟล์ MP4 ล่าสุดสำหรับส่งเข้า Telegram"
 
+    bundle = None
+    try:
+        import sys as _pd_sys
+
+        _sc_dir = str(Path(__file__).resolve().parent)
+        if _sc_dir not in _pd_sys.path:
+            _pd_sys.path.insert(0, _sc_dir)
+        import production_delivery as _pd
+
+        bundle = _pd.load_delivery_bundle()
+    except Exception:
+        bundle = None
+
     send_path = compress_if_over_limit(mp4_path)
-    bot_token, chat_id, group_label = resolve_destination()
+    bot_token, chat_id, group_label, message_thread_id = resolve_destination_route(mp4_path=mp4_path, bundle=bundle)
 
     if CUSTOM_CAPTION:
         caption = CUSTOM_CAPTION
@@ -219,6 +293,16 @@ def main():
     retry_backoffs = (5, 15)
     max_attempts = 1 + len(retry_backoffs)
     resp = None
+    post_data = {
+        "chat_id": chat_id,
+        "caption": caption,
+        "supports_streaming": "true",
+        "width": str(vw),
+        "height": str(vh),
+        "duration": str(vdur),
+    }
+    if message_thread_id is not None:
+        post_data["message_thread_id"] = str(int(message_thread_id))
     try:
         for attempt in range(1, max_attempts + 1):
             try:
@@ -231,14 +315,7 @@ def main():
                             files_dict["thumbnail"] = (thumb_path.name, tf_handle, "image/jpeg")
                         resp = requests.post(
                             url,
-                            data={
-                                "chat_id": chat_id,
-                                "caption": caption,
-                                "supports_streaming": "true",
-                                "width": str(vw),
-                                "height": str(vh),
-                                "duration": str(vdur),
-                            },
+                            data=post_data,
                             files=files_dict,
                             timeout=(25, 90),
                         )
@@ -275,15 +352,9 @@ def main():
             send_path.unlink(missing_ok=True)
 
     try:
-        import sys as _pd_sys
-
-        _sc_dir = str(Path(__file__).resolve().parent)
-        if _sc_dir not in _pd_sys.path:
-            _pd_sys.path.insert(0, _sc_dir)
-        import production_delivery as _pd
-
-        bundle = _pd.load_delivery_bundle()
         if bundle:
+            import production_delivery as _pd
+
             _pd.deliver_companions_to_telegram(
                 EP_NUMBER or mp4_path.stem,
                 bundle,
@@ -291,6 +362,7 @@ def main():
                 chat_id=chat_id,
                 channel_label=group_label,
                 title=str(bundle.get("title") or EP_NUMBER or mp4_path.stem),
+                message_thread_id=message_thread_id,
             )
     except Exception as _ce:
         print(f"⚠️ [Companion Telegram] ข้ามชั่วคราว: {str(_ce)[:100]}", flush=True)

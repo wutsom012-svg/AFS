@@ -129,6 +129,10 @@ jobs:
           CUSTOM_CAPTION: ${{ env.MV_CAPTION }}
           ASPECT_RATIO: '9:16'
           TELEGRAM_TARGET: 'ANIME'
+          MODE_CODE: '11'
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
           ANIME_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ANIME_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}

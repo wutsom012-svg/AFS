@@ -467,7 +467,17 @@ def run_compilation_post_production(
         safe_ep = _sc.safe_episode_slug(code)
         actual_prof = probe_stream_profile(out_mp4) if out_mp4.is_file() else None
         actual_dur = float(actual_prof.get("duration") or 0.0) if isinstance(actual_prof, dict) else 0.0
-        srt_p = _write_chapters_srt(kept, outdir / f"{safe_ep}.srt", actual_total_dur=(actual_dur if actual_dur > 0.5 else None))
+        target_srt_end = actual_dur
+        if out_mp4.is_file() and actual_dur > 1.0:
+            try:
+                import qc_gate as _qc
+
+                speech_end = float(_qc.detect_actual_speech_end_sec(out_mp4) or 0.0)
+                if speech_end > 0.5 and abs(actual_dur - speech_end) <= 2.5:
+                    target_srt_end = speech_end
+            except Exception:
+                pass
+        srt_p = _write_chapters_srt(kept, outdir / f"{safe_ep}.srt", actual_total_dur=(target_srt_end if target_srt_end > 0.5 else None))
         first_prof = kept[0][1] if kept else {}
         save_compilation_segment_cache(
             kept,
@@ -604,6 +614,21 @@ def main(argv=None) -> int:
     main_tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     main_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     tg_tok, tg_chat = (yt_tok, yt_chat) if (yt_tok and yt_chat) else (main_tok, main_chat)
+    tg_thread_id = None
+    tg_label = "Mode 92 Compilation"
+    try:
+        import shared_media_core as _smc
+
+        rt_tok, rt_chat, rt_tid, rt_lbl, rt_matched = _smc.resolve_telegram_route(
+            "92",
+            bot_token=main_tok or tg_tok,
+            chat_id=main_chat or tg_chat,
+            channel_label="Mode 92 Compilation",
+        )
+        if rt_matched and rt_tok and rt_chat:
+            tg_tok, tg_chat, tg_thread_id, tg_label = rt_tok, rt_chat, rt_tid, rt_lbl
+    except Exception:
+        pass
     if prod_bundle and prod_bundle.get("enabled") and tg_tok and tg_chat:
         try:
             import production_delivery as _pd
@@ -620,15 +645,19 @@ def main(argv=None) -> int:
                     bot_token=tg_tok,
                     chat_id=tg_chat,
                     filename=f"{code}.mp4",
-                    channel_label="Mode 92 Compilation",
+                    channel_label=tg_label,
+                    message_thread_id=tg_thread_id,
+                    mode_code="92",
                 )
             _pd.deliver_companions_to_telegram(
                 code,
                 prod_bundle,
                 bot_token=tg_tok,
                 chat_id=tg_chat,
-                channel_label="Mode 92 Compilation",
+                channel_label=tg_label,
                 title=title,
+                message_thread_id=tg_thread_id,
+                mode_code="92",
             )
         except Exception as _ct_ex:
             print(f"⚠️ [Mode 92 Companion Telegram] ข้ามชั่วคราว: {str(_ct_ex)[:120]}", flush=True)

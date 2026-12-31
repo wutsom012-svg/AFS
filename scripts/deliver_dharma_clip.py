@@ -15,7 +15,7 @@ if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 from dharma_drive_sync import fetch_sheet_control_settings, resolve_drive_subfolder, upload_mp4_to_drive
-from shared_media_core import send_telegram_video
+from shared_media_core import resolve_telegram_route, send_telegram_message, send_telegram_video
 
 
 def _infer_mode_code(meta: dict, story_mode: str) -> str:
@@ -104,14 +104,18 @@ def main() -> None:
             except Exception as _cd_ex:
                 print(f"⚠️ [Companion Drive] ข้ามชั่วคราว: {str(_cd_ex)[:120]}", flush=True)
 
+    bot_tok, chat_id, thread_id, route_lbl, route_matched = resolve_telegram_route(
+        mode_code,
+        bot_token=os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(),
+        chat_id=os.environ.get("TELEGRAM_CHAT_ID", "").strip(),
+        channel_label="Dharma Telegram",
+    )
     is_standalone_mode = mode_code in ("05", "06", "07")
     force_tg = os.environ.get("FORCE_SEND_TELEGRAM", "").strip().lower() in ("1", "true", "yes")
-    if not bool(cfg.get("send_telegram", True)) and not is_standalone_mode and not force_tg:
+    if not bool(cfg.get("send_telegram", True)) and not is_standalone_mode and not force_tg and not route_matched:
         print("⏸️ ข้ามการส่ง Telegram ตามตั้งค่าในแท็บตั้งค่าการผลิตของชีต", flush=True)
         return
 
-    bot_tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     base_cap = str(meta.get("caption") or f"🎬 [{ep_code}] {title}").strip()
     if prod_bundle.get("qc_passed") is True:
         base_cap = f"{base_cap}\n✅ QC Gate: PASS"
@@ -122,23 +126,31 @@ def main() -> None:
 
     ok_tg = False
     try:
-        ok_tg = send_telegram_video(mp4_cand, base_cap, bot_tok, chat_id, filename=f"{ep_code}.mp4", meta=meta, channel_label="Dharma Telegram")
+        ok_tg = send_telegram_video(
+            mp4_cand,
+            base_cap,
+            bot_tok,
+            chat_id,
+            filename=f"{ep_code}.mp4",
+            meta=meta,
+            channel_label=route_lbl,
+            message_thread_id=thread_id,
+        )
     except Exception as _tg_ex:
-        print(f"⚠️ ส่งคลิปเข้า Dharma Telegram ล้มเหลว/หมดเวลา: {str(_tg_ex)[:140]}", flush=True)
+        print(f"⚠️ ส่งคลิปเข้า {route_lbl} ล้มเหลว/หมดเวลา: {str(_tg_ex)[:140]}", flush=True)
         ok_tg = False
 
     if not ok_tg and bot_tok and chat_id:
         if drive_url:
             print(f"ℹ️ อัปโหลดขึ้น Drive สำเร็จแล้ว ({drive_url}) — ส่งข้อความสำรองพร้อมลิงก์ Drive เข้า Telegram แทนโดยไม่ให้ workflow ล้ม", flush=True)
         fallback_msg = base_cap + "\n\n⚠️ ส่งไฟล์วิดีโอเข้า Telegram ไม่สำเร็จ/หมดเวลา — โหลดไฟล์เต็มได้จาก Google Drive ด้านบน หรือ GitHub Actions Artifacts ครับ"
-        try:
-            requests.post(
-                f"https://api.telegram.org/bot{bot_tok}/sendMessage",
-                data={"chat_id": chat_id, "text": fallback_msg[:4000]},
-                timeout=(15, 30),
-            )
-        except Exception as _ex:
-            print(f"⚠️ แจ้งเตือนข้อความสำรองไม่สำเร็จ: {type(_ex).__name__}", flush=True)
+        send_telegram_message(
+            fallback_msg,
+            bot_tok,
+            chat_id,
+            message_thread_id=thread_id,
+            channel_label=route_lbl,
+        )
 
     if prod_bundle and bot_tok and chat_id:
         try:
@@ -149,8 +161,10 @@ def main() -> None:
                 prod_bundle,
                 bot_token=bot_tok,
                 chat_id=chat_id,
-                channel_label="Dharma Telegram",
+                channel_label=route_lbl,
                 title=title,
+                message_thread_id=thread_id,
+                mode_code=mode_code,
             )
         except Exception as _ct_ex:
             print(f"⚠️ [Companion Telegram] ข้ามชั่วคราว: {str(_ct_ex)[:120]}", flush=True)

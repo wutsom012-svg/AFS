@@ -10,8 +10,17 @@ on:
         required: false
         type: string
         default: ''
+      visual_style:
+        description: '2. สไตล์ภาพ 2D ของพี่ต้น & เพื่อน'
+        type: choice
+        required: false
+        default: '💬 ฟรีสไตล์คุยหน้าตรง 2D (แนะนำ)'
+        options:
+          - '💬 ฟรีสไตล์คุยหน้าตรง 2D (แนะนำ)'
+          - '🚶 เดินคุย 2D นุ่มนวล (ต้น & เพื่อน)'
+          - '💥 คอมิก 2D ตึกสั่น (ต้น & เพื่อน)'
       execution_stage:
-        description: '2. ขั้นตอนทำงาน (แนะนำปล่อยเดิม)'
+        description: '3. ขั้นตอนทำงาน (แนะนำปล่อยเดิม)'
         type: choice
         required: false
         default: '🎬 ผลิตคลิปเต็ม (แนะนำ)'
@@ -39,6 +48,7 @@ jobs:
     env:
       MODE_CODE: '05'
       STORY_MODE: TON_FREESTYLE_TALK
+      VISUAL_STYLE_RAW: ${{ inputs.visual_style || 'TON_FREESTYLE_TALK' }}
       CHANNEL_PROFILE: PSYCH_COMEDY
       DRIVE_SUBFOLDER: 05_จิตวิทยาเรื่องรอบตัว_2D
       EXECUTION_STAGE_RAW: ${{ inputs.execution_stage || 'FULL_VIDEO' }}
@@ -60,6 +70,7 @@ jobs:
       DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
     steps:
       - name: Resolve Thai Inputs (แปลเมนูไทย -> รหัสระบบ)
         run: |
@@ -67,8 +78,16 @@ jobs:
             *"เขียนบทอย่างเดียว"*|*SCRIPT_ONLY*) CODE_STAGE="SCRIPT_ONLY_REVIEW" ;;
             *) CODE_STAGE="FULL_VIDEO" ;;
           esac
+          COMIC_FX="false"
+          case "$VISUAL_STYLE_RAW" in
+            *"เดินคุย"*|*WALK_TON_FRIEND*) CODE_MODE="WALK_TON_FRIEND" ;;
+            *"คอมิก"*|*"ตึกสั่น"*|*COMIC_TON_FRIEND*) CODE_MODE="COMIC_TON_FRIEND"; COMIC_FX="true" ;;
+            *) CODE_MODE="TON_FREESTYLE_TALK" ;;
+          esac
           echo "EXECUTION_STAGE=${CODE_STAGE}" >> "$GITHUB_ENV"
-          echo "🧠 [Psych Comedy 2D] STAGE=${CODE_STAGE}"
+          echo "STORY_MODE=${CODE_MODE}" >> "$GITHUB_ENV"
+          echo "COMIC_ACTION_FX=${COMIC_FX}" >> "$GITHUB_ENV"
+          echo "🧠 [Psych Comedy 2D] MODE=${CODE_MODE} | COMIC_FX=${COMIC_FX} | STAGE=${CODE_STAGE}"
 
       - name: Checkout Repo
         uses: actions/checkout@v4
@@ -100,7 +119,12 @@ jobs:
           npx playwright install chromium --with-deps
 
       - name: Build Script, Audio & HyperFrames Bundle
-        run: python scripts/ton_freestyle_talk_engine.py
+        run: |
+          if [ "$STORY_MODE" = "TON_FREESTYLE_TALK" ]; then
+            python scripts/ton_freestyle_talk_engine.py
+          else
+            python scripts/dharma_hyperframes_engine.py
+          fi
 
       - name: QC 2D Bundle (block broken assets)
         if: env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW' && hashFiles('_hf_project/meta.json') != ''

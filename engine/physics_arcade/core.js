@@ -1,10 +1,10 @@
-/* Deterministic Canvas2D core for Mode 08 Viral Physics Arcade (100% English, @wureq) */
+/* Deterministic Canvas2D core for Mode 08 Viral Physics Arcade (100% English, @wureqphysics) */
 (function (root) {
   "use strict";
 
   var FONT_DISPLAY = '"Montserrat", "Inter", "Liberation Sans", "DejaVu Sans", sans-serif';
   var FONT_UI = '"Inter", "Montserrat", "Liberation Sans", "DejaVu Sans", sans-serif';
-  var WATERMARK_TEXT = "@wureq";
+  var WATERMARK_TEXT = "@wureqphysics";
   var WATERMARK_OPACITY = 0.25;
   var WATERMARK_COLORS = [
     "#7dd3fc", // pastel sky cyan
@@ -459,7 +459,7 @@
     var scaleW = Number(opt.scale_width || opt.scaleWidth || 0);
     var w = hasLogo
       ? clamp(Math.round(scaleW || 170), 64, 260)
-      : Math.min(200, Math.max(150, Math.round(width * 0.185)));
+      : Math.min(260, Math.max(180, Math.round(width * 0.22)));
     var h;
     if (hasLogo) {
       var lw = Number(opt.logo_width || opt.logoWidth || 0);
@@ -762,7 +762,7 @@
           return;
         }
 
-        // Seamless fallback: Retro TV / DVD screensaver rounded @wureq badge (8c7ec96)
+        // Seamless fallback: Retro TV / DVD screensaver rounded @wureqphysics badge
         var cx = wm.x + wm.w * 0.5;
         var cy = wm.y + wm.h * 0.5;
 
@@ -778,11 +778,11 @@
         ctx.strokeStyle = col;
         ctx.stroke();
 
-        ctx.font = "800 30px " + FONT_DISPLAY;
+        ctx.font = "800 26px " + FONT_DISPLAY;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = col;
-        ctx.fillText(wm.text || WATERMARK_TEXT, cx, cy + 1);
+        ctx.fillText(wm.text || WATERMARK_TEXT, cx, cy + 1, Math.max(80, wm.w - 20));
 
         ctx.restore();
       },
