@@ -19,7 +19,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-from scipy import signal
+
+try:
+    from scipy import signal
+except ImportError:
+    signal = None  # type: ignore[assignment]
 
 from . import REPO_ROOT
 from .story_writer import sanitize_thai_narration, split_thai_subtitle_lines
