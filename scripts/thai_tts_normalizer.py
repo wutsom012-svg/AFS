@@ -136,7 +136,63 @@ COMMON_ACRONYM_TTS_MAP = (
     ("TGAT", "ทีแกท"),
     ("TPAT", "ทีแพท"),
     ("TCAS", "ทีแคส"),
+    ("A-Level", "เอเลเวล"),
+    ("O-NET", "โอเน็ต"),
 )
+
+# Mode 05 / Psychology Thai-English loanwords (applied cleanly across all modes)
+PSYCH_LOANWORD_TTS_MAP = {
+    "spotlight effect": "สปอตไลท์ เอฟเฟกต์",
+    "dunning-kruger effect": "ดันนิ่ง ครูเกอร์ เอฟเฟกต์",
+    "dunning-kruger": "ดันนิ่ง ครูเกอร์",
+    "confirmation bias": "คอนเฟอร์เมชัน ไบแอส",
+    "impostor syndrome": "อิมพอสเตอร์ ซินโดรม",
+    "bystander effect": "บายสแตนเดอร์ เอฟเฟกต์",
+    "placebo effect": "พลาซีโบ เอฟเฟกต์",
+    "halo effect": "เฮโล เอฟเฟกต์",
+    "zeigarnik effect": "ไซการ์นิก เอฟเฟกต์",
+    "barnum effect": "บาร์นัม เอฟเฟกต์",
+    "dopamine detox": "โดพามีน ดีท็อกซ์",
+    "comfort zone": "คอมฟอร์ต โซน",
+    "growth mindset": "โกรท ไมนด์เซ็ต",
+    "fixed mindset": "ฟิกซ์ ไมนด์เซ็ต",
+    "self-esteem": "เซลฟ์ เอสตีม",
+    "deep work": "ดีป เวิร์ก",
+    "flow state": "โฟลว์ สเตต",
+    "red flag": "เรด แฟล็ก",
+    "green flag": "กรีน แฟล็ก",
+    "gaslighting": "แก๊สไลต์ติ้ง",
+    "overthinking": "โอเวอร์ธิงกิ้ง",
+    "procrastination": "โพรแครสติเนชัน",
+    "multitasking": "มัลติทาสกิ้ง",
+    "mindfulness": "ไมนด์ฟูลเนส",
+    "dopamine": "โดพามีน",
+    "burnout": "เบิร์นเอาต์",
+    "introvert": "อินโทรเวิร์ต",
+    "extrovert": "เอกซ์โทรเวิร์ต",
+    "toxic": "ท็อกซิก",
+    "fomo": "โฟโม่",
+}
+
+# Mode 03 / 17th-century Thai-European historical pronunciation rules
+HISTORY_17C_TTS_MAP = {
+    "เจ้าพระยาโกษาธิบดี (ปาน)": "เจ้าพระยา โกสาธิบดี ปาน",
+    "เชอวาลิเยร์ เดอ โชมองต์": "เชอวาลิเยร์ เดอ โชมอง",
+    "เดอ โชมองต์": "เดอ โชมอง",
+    "เมอร์กูร์ กาลงต์": "เมอร์กูร์ กาลอง",
+    "เมอร์คูร์ กาลงต์": "เมอร์กูร์ กาลอง",
+    "พระราชวังแวร์ซายส์": "พระราชวัง แวร์ซาย",
+    "วังแวร์ซายส์": "วัง แวร์ซาย",
+    "แวร์ซายส์": "แวร์ซาย",
+    "แหลมกู๊ดโฮป": "แหลม กู๊ดโฮป",
+    "โกษาปาน": "โกสา ปาน",
+    "พระเจ้าหลุยส์ที่ 14": "พระเจ้าหลุยส์ ที่สิบสี่",
+    "พระเจ้าหลุยส์ที่ ๑๔": "พระเจ้าหลุยส์ ที่สิบสี่",
+    "ออกญาวิไชเยนทร์": "ออกญา วิไชเยน",
+    "ออกพระวิสุทธสุนทร": "ออกพระ วิสุดทะสุนทอน",
+    "บาทหลวงเดอ ชัวซี": "บาดหลวง เดอ ชัวซี",
+    "ท่าเรือแบรสต์": "ท่าเรือ แบรสต์",
+}
 
 
 def normalize_for_tts(
@@ -166,6 +222,16 @@ def normalize_for_tts(
             flags=re.IGNORECASE,
         )
 
+    # Apply psychology/modern Thai-English loanwords across all modes (longest match first)
+    for en_p in sorted(PSYCH_LOANWORD_TTS_MAP.keys(), key=len, reverse=True):
+        th_p = PSYCH_LOANWORD_TTS_MAP[en_p]
+        s = re.sub(
+            rf"(?<![A-Za-z]){re.escape(en_p)}(?![A-Za-z])",
+            lambda _m, _tp=th_p: f" {_tp} ",
+            s,
+            flags=re.IGNORECASE,
+        )
+
     mode_u = str(mode or "ANIME").upper()
     if "DHARMA" not in mode_u:
         for en_w in sorted(ANIME_EN_LOANWORD_MAP.keys(), key=len, reverse=True):
@@ -178,6 +244,7 @@ def normalize_for_tts(
             )
 
     mapping = dict(COMMON_TTS_MAP)
+    mapping.update(HISTORY_17C_TTS_MAP)
     if "DHARMA" in mode_u:
         mapping.update(DHARMA_TTS_MAP)
     else:

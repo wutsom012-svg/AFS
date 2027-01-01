@@ -17,7 +17,7 @@ import threading
 import wave
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import requests
@@ -411,13 +411,54 @@ def _synthesize_scene_voice_verified(text: str, speaker: str, out_wav: Path, key
     return dur, engine
 
 
-FINAL_TAIL_PAD_SEC = 0.60
+FINAL_TAIL_PAD_SEC = 0.70
+WALK_POSE_HOLD_SEC = 2.50
+
+COMIC_SFX_BY_MOOD = {
+    "question": "pop_boing",
+    "epiphany": "sparkle_ding",
+    "tense": "dun_dun",
+    "shock": "gasp_hit",
+}
+
+
+def pick_comic_sfx_events(
+    scenes: List[Dict[str, Any]],
+    starts: List[float],
+    durs: List[float],
+    raw_inline_sfx: Optional[List[List[Dict[str, Any]]]] = None,
+) -> List[Tuple[float, str]]:
+    """Build timestamped comic SFX events from inline `[sfx=...]` tags plus tasteful mood cues."""
+    events: List[Tuple[float, str]] = []
+    if starts:
+        events.append((0.08, "whoosh_in"))
+    last_auto_t = -99.0
+    for idx, (sc, st, du) in enumerate(zip(scenes, starts, durs)):
+        explicit_sfx = str(sc.get("sfx") or "").strip().lower()
+        inline_list = (raw_inline_sfx[idx] if raw_inline_sfx and idx < len(raw_inline_sfx) else []) or []
+        had_explicit = False
+        if explicit_sfx and explicit_sfx != "none":
+            events.append((round(st + 0.08, 3), explicit_sfx))
+            had_explicit = True
+        for ev in inline_list:
+            cue = str(ev.get("sfx") or "").strip().lower()
+            if cue and cue != "none":
+                ratio = max(0.0, min(1.0, float(ev.get("position_ratio", 0.5))))
+                events.append((round(st + du * ratio, 3), cue))
+                had_explicit = True
+        if not had_explicit and (st - last_auto_t) >= 6.5:
+            mood = str(sc.get("mood") or "warm").strip().lower()
+            cue = COMIC_SFX_BY_MOOD.get(mood)
+            if cue:
+                events.append((round(st + 0.12, 3), cue))
+                last_auto_t = st
+    return events
 
 
 def _synthesize_cozy_bgm(dur_sec: float, out_wav: Path) -> bool:
     repo_root = Path(__file__).resolve().parent.parent
     cands: List[Path] = []
-    # Prefer unified CC0 audio kit (`assets/audio/bgm/comedy_light.mp3`) first
+    # 1) Prefer unified CC0 audio kit (`assets/audio/bgm/comedy_light.mp3`)
     try:
         import audio_mastering as _am
 
@@ -426,8 +467,19 @@ def _synthesize_cozy_bgm(dur_sec: float, out_wav: Path) -> bool:
             cands.append(kit_bgm)
     except Exception:
         pass
+    # 2) Shared mood selector (automatically handles fallbacks & missing-asset queue)
     if not cands:
-        for d in (repo_root / "assets" / "audio" / "bgm", repo_root / "assets" / "bgm" / "dharma", repo_root / "assets" / "bgm"):
+        try:
+            import shared_media_core as _smc
+
+            picked = _smc.select_bgm_for_mood("comedy", mode="05", min_tracks=1)
+            if picked and Path(picked).is_file() and Path(picked).stat().st_size > 20_000:
+                cands.append(Path(picked))
+        except Exception:
+            pass
+    # 3) Local repo directories
+    if not cands:
+        for d in (repo_root / "assets" / "audio" / "bgm", repo_root / "assets" / "bgm" / "comedy", repo_root / "assets" / "bgm" / "dharma", repo_root / "assets" / "bgm"):
             if d.exists():
                 cands.extend(
                     p for p in sorted(d.iterdir())
@@ -451,7 +503,12 @@ def _synthesize_cozy_bgm(dur_sec: float, out_wav: Path) -> bool:
     return r.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 4000
 
 
-def _build_master_audio(scene_wavs: List[Path], out_wav: Path, work_dir: Path) -> Tuple[List[float], List[float], float]:
+def _build_master_audio(
+    scene_wavs: List[Path],
+    out_wav: Path,
+    work_dir: Path,
+    sfx_events: Optional[List[Tuple[float, str]]] = None,
+) -> Tuple[List[float], List[float], float]:
     import shared_media_core as _smc
 
     durs = [_probe_duration(w) for w in scene_wavs]
@@ -464,7 +521,7 @@ def _build_master_audio(scene_wavs: List[Path], out_wav: Path, work_dir: Path) -
 
     voice_only = work_dir / "voice_concat.wav"
     _smc.concat_wav_files(scene_wavs, voice_only, list_file=work_dir / "concat_list.txt", channels=2)
-    # Pad final voice audio cleanly by +0.60s tail so the last Thai syllable is never clipped
+    # Pad final voice audio cleanly by +0.70s tail hold so the last Thai syllable is never clipped
     voice_padded = work_dir / "voice_concat_padded.wav"
     try:
         r_pad = subprocess.run(
@@ -482,6 +539,7 @@ def _build_master_audio(scene_wavs: List[Path], out_wav: Path, work_dir: Path) -
     except Exception:
         pass
 
+    bgm_used = False
     bgm_path = work_dir / "cozy_bgm.wav"
     if _synthesize_cozy_bgm(total_dur, bgm_path) and bgm_path.exists() and bgm_path.stat().st_size > 4000:
         import audio_mastering as _am
@@ -498,17 +556,26 @@ def _build_master_audio(scene_wavs: List[Path], out_wav: Path, work_dir: Path) -
             ["ffmpeg", "-y", "-v", "error", "-i", str(voice_only), "-i", str(bgm_path), "-filter_complex", fc, "-map", "[aout]", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)],
             check=True,
         )
+        bgm_used = True
     else:
         print("ℹ️ [Ton Freestyle] ไม่พบไฟล์ BGM จริงใน assets/audio/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
-        try:
-            import shared_media_core as _smc
-
-            _smc.select_bgm_for_mood("comedy", mode="05", min_tracks=1)
-        except Exception:
-            pass
         shutil.copyfile(voice_only, out_wav)
+
+    sfx_mixed = 0
+    if sfx_events:
+        try:
+            import audio_mastering as _am
+
+            if _am.mix_sfx_events_into_wav(out_wav, list(sfx_events), sfx_gain_db=-7.0):
+                sfx_mixed = len(sfx_events)
+        except Exception as _sx:
+            print(f"⚠️ [Mode 05 SFX overlay] skip: {str(_sx)[:90]}", flush=True)
+
     m_rms = _wav_rms(out_wav)
-    print(f"🔊 [Master Audio Verified] {out_wav.name} | {total_dur:.2f}s (+{FINAL_TAIL_PAD_SEC:.2f}s tail) | RMS={m_rms:.0f}", flush=True)
+    print(
+        f"🔊 [Master Audio Verified] {out_wav.name} | {total_dur:.2f}s (+{FINAL_TAIL_PAD_SEC:.2f}s tail) | BGM={bgm_used} | SFX={sfx_mixed} | RMS={m_rms:.0f}",
+        flush=True,
+    )
     assert m_rms > 120.0, f"❌ Master audio เงียบผิดปกติ (RMS={m_rms:.1f})"
     return starts, durs, total_dur
 
@@ -590,6 +657,8 @@ def build_freestyle_walk_html(
         {
             "title": str(script.get("title") or ""),
             "badge": str(script.get("badge") or ""),
+            "pose_hold_sec": WALK_POSE_HOLD_SEC,
+            "tail_hold_sec": FINAL_TAIL_PAD_SEC,
             "total_dur": round(total_dur, 3),
             "is_green": is_green,
             "scenes": timeline_scenes,
@@ -663,75 +732,103 @@ def build_freestyle_walk_html(
       display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
     .gc-txt { font-size: 20px; line-height: 1.3; font-weight: 600; color: #1e293b; }
+    /* Unified 2.5D dialogue layout (Mode 06/12 parity): characters strictly ABOVE bottom dark subtitle box */
     #walk-stage {
-      position: absolute; left: 0; right: 0; bottom: 430px; height: 400px;
+      position: absolute; left: 0; right: 0; bottom: 206px; height: 420px;
       z-index: 20; pointer-events: none;
       display: flex; align-items: flex-end; justify-content: space-between;
-      padding: 0 18px;
+      padding: 0 20px;
+    }
+    #walk-fg-bar {
+      position: absolute; left: 0; right: 0; bottom: 196px; height: 14px;
+      z-index: 26; pointer-events: none; display: __BG_DISP__;
+      background: linear-gradient(180deg, rgba(226, 186, 120, 0.92) 0%, rgba(120, 78, 36, 0.96) 55%, rgba(56, 34, 16, 0.98) 100%);
+      border-top: 2px solid rgba(255, 236, 194, 0.72);
+      box-shadow: 0 -6px 18px rgba(8, 10, 16, 0.45), 0 4px 12px rgba(0, 0, 0, 0.55);
     }
     .walk-actor {
-      position: relative; width: 325px; height: 410px; transform-origin: center bottom;
-      transition: filter 0.22s ease;
+      position: relative; width: 315px; height: 410px; transform-origin: center bottom;
+      transition: filter 0.25s ease;
     }
     .walk-actor.is-speaking {
       z-index: 26;
-      filter: brightness(1.07) saturate(1.06) drop-shadow(0 0 16px rgba(250, 204, 21, 0.30));
+      filter: brightness(1.03) saturate(1.04) drop-shadow(0 0 14px rgba(250, 204, 21, 0.26));
     }
     .walk-actor.is-listening {
       z-index: 16;
-      filter: brightness(0.68) saturate(0.82);
+      filter: brightness(0.72) saturate(0.86);
     }
     .walk-actor.face-right .sprite-frame { transform: scaleX(-1); }
     .sprite-stack { position: relative; width: 100%; height: 100%; transform-origin: center bottom; }
     .sprite-frame {
       position: absolute; inset: 0; width: 100%; height: 100%;
       object-fit: contain; object-position: bottom center;
-      filter: drop-shadow(0 16px 24px rgba(0,0,0,0.48));
+      filter: drop-shadow(0 14px 20px rgba(0,0,0,0.40));
     }
     .emote-pop {
-      position: absolute; top: 10px; right: 32px; font-size: 44px;
+      position: absolute; top: 10px; right: 24px; font-size: 42px;
       opacity: 0; transform: scale(0.4); filter: drop-shadow(0 4px 10px rgba(0,0,0,0.45));
     }
+    /* Bottom dark subtitle box strictly in bottom safe zone (bottom:80px stage = 120px @ 1080x1920, width:88%) */
     #sub-layer {
-      position: absolute; left: 40px; right: 108px; bottom: 265px; min-height: 130px;
-      display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
-      text-align: center; z-index: 40; pointer-events: none;
+      position: absolute; left: 6%; right: 6%; width: 88%; bottom: 80px; min-height: 78px;
+      display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch;
+      z-index: 45; pointer-events: none;
     }
     .sub-block {
       position: absolute; bottom: 0; left: 0; right: 0;
-      display: flex; flex-direction: column; align-items: center;
+      display: flex; flex-direction: column; align-items: flex-start;
       opacity: 0; visibility: hidden;
     }
+    .sub-block.side-left { align-items: flex-start; }
+    .sub-block.side-right { align-items: flex-end; }
     .sub-speaker {
+      position: relative; z-index: 48;
       display: inline-flex; align-items: center;
-      padding: 5px 18px; border-radius: 999px; margin-bottom: 8px;
-      background: rgba(15, 23, 42, 0.92); color: #fde047;
-      border: 1.5px solid rgba(250, 204, 21, 0.7);
-      font-size: 20px; font-weight: 700;
+      padding: 4px 16px; margin-bottom: -8px;
+      background: rgba(15, 23, 42, 0.95); color: #fde047;
+      border: 1.5px solid rgba(250, 204, 21, 0.78);
+      font-size: 16px; font-weight: 700;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+    .sub-block.side-left .sub-speaker {
+      align-self: flex-start; margin-left: 10px; border-radius: 10px 10px 10px 4px;
+    }
+    .sub-block.side-right .sub-speaker {
+      align-self: flex-end; margin-right: 10px; border-radius: 10px 10px 4px 10px;
     }
     .sub-text {
-      font-size: 32px; font-weight: 700; line-height: 1.44; color: #ffffff;
-      paint-order: stroke fill;
-      -webkit-text-stroke: 5px rgba(10, 14, 24, 0.95);
-      text-shadow: 0 4px 14px rgba(0, 0, 0, 0.85);
-      background: transparent; backdrop-filter: none;
-      padding: 4px 10px; border-radius: 0;
-      border: none;
-      display: inline-block; max-width: 95%;
+      width: 100%; max-width: 100%;
+      font-family: "IBM Plex Sans Thai", "Noto Sans Thai", "Kanit", sans-serif;
+      font-size: 24px; font-weight: 600; line-height: 1.38; color: #ffffff;
+      text-align: center;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.90);
+      background: rgba(10, 14, 24, 0.88);
+      border: 1px solid rgba(250, 204, 21, 0.28);
+      border-radius: 14px;
+      padding: 13px 16px 11px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.50);
+      word-break: keep-all; overflow-wrap: break-word;
+    }
+    #end-fade-curtain {
+      position: absolute; inset: 0; z-index: 90; pointer-events: none;
+      background: #0a0e18; opacity: 0; display: __BG_DISP__;
     }
   </style>
 </head>
 <body>
-  <div id="stage" data-composition-id="ep_stage" data-start="0" data-duration="__DUR__" data-width="1080" data-height="1920">
+  <div id="stage" data-composition-id="ep_stage" data-expect-characters="true" data-start="0" data-duration="__DUR__" data-width="1080" data-height="1920">
     <div id="camera-rig">
       <div id="shots-layer"></div>
       <div id="scrim"></div>
       <div id="walk-stage"></div>
+      <div id="walk-fg-bar"></div>
     </div>
     <div id="top-progress-track"><div id="top-progress-bar"></div></div>
     <div id="topic-pill">__BADGE__</div>
     <div id="cards-layer"></div>
     <div id="sub-layer"></div>
+    <div id="end-fade-curtain"></div>
   </div>
   <script>
     const DATA = __PAYLOAD__;
@@ -842,23 +939,39 @@ def build_freestyle_walk_html(
         tl.to(emoteEl, { opacity: 0, y: -16, duration: 0.26, ease: "power2.in" }, scStart + Math.min(scDur - 0.15, 1.5));
       }
 
-      const beats = Math.max(2, Math.floor((scDur - 0.15) / 0.22));
-      for (let b = 0; b < beats; b++) {
-        const bt = scStart + b * 0.22;
-        const isOpen = (b % 2 === 0);
-        if (spTalk) {
-          tl.set(spTalk, { opacity: isOpen ? 1 : 0 }, bt);
-          if (spBase) tl.set(spBase, { opacity: isOpen ? 0 : 1 }, bt);
-        }
-        if (bobEl) {
-          tl.to(bobEl, { y: isOpen ? -8 : -1, rotation: isOpen ? -1.2 : 1.0, duration: 0.11, ease: "sine.inOut" }, bt);
-        }
-      }
+      // Calm pose-hold cadence (2.2-3.0s hold, max 1-2 switches per shot) + subtle breathing (scaleY 1.00 -> 1.012)
+      const POSE_HOLD_SEC = Math.max(2.2, Math.min(3.0, Number(DATA.pose_hold_sec || 2.5)));
+      const maxSwitches = Math.min(2, Math.floor((scDur - 0.8) / POSE_HOLD_SEC));
       if (spTalk) {
-        tl.set(spTalk, { opacity: 0 }, scStart + scDur);
-        if (spBase) tl.set(spBase, { opacity: 1 }, scStart + scDur);
+        tl.set(spTalk, { opacity: 1 }, scStart);
+        if (spBase) tl.set(spBase, { opacity: 0 }, scStart);
+        for (let sw = 1; sw <= maxSwitches; sw++) {
+          const swT = scStart + sw * POSE_HOLD_SEC;
+          if (swT + 0.45 < scStart + scDur) {
+            const showTalk = (sw % 2 === 0);
+            tl.set(spTalk, { opacity: showTalk ? 1 : 0 }, swT);
+            if (spBase) tl.set(spBase, { opacity: showTalk ? 0 : 1 }, swT);
+          }
+        }
       }
-      if (bobEl) tl.to(bobEl, { y: 0, rotation: 0, duration: 0.14 }, scStart + scDur);
+      if (bobEl) {
+        const breathHalf = 1.15;
+        const breathCycles = Math.max(1, Math.floor(scDur / (breathHalf * 2)));
+        for (let bc = 0; bc < breathCycles; bc++) {
+          const bt0 = scStart + bc * (breathHalf * 2);
+          if (bt0 + 0.35 >= scStart + scDur) break;
+          const upDur = Math.min(breathHalf, (scStart + scDur - bt0) * 0.5);
+          tl.to(bobEl, { scaleY: 1.012, y: 0, duration: upDur, ease: "sine.inOut" }, bt0);
+          tl.to(bobEl, { scaleY: 1.0, y: 0, duration: upDur, ease: "sine.inOut" }, bt0 + upDur);
+        }
+      }
+      const isLastSceneTalk = (scIdx === DATA.scenes.length - 1);
+      const settleAt = isLastSceneTalk ? Math.min(DATA.total_dur, scStart + scDur + 0.15) : (scStart + scDur);
+      if (spTalk) {
+        tl.set(spTalk, { opacity: 0 }, settleAt);
+        if (spBase) tl.set(spBase, { opacity: 1 }, settleAt);
+      }
+      if (bobEl) tl.to(bobEl, { scaleY: 1.0, y: 0, rotation: 0, duration: 0.20 }, settleAt);
 
       if (!DATA.is_green) {
         const shots = sc.shots || [];
@@ -917,16 +1030,20 @@ def build_freestyle_walk_html(
           });
           cardsLayer.appendChild(card);
           tl.fromTo(card, { y: 16, scale: 0.96, autoAlpha: 0 }, { y: 0, scale: 1, autoAlpha: 1, duration: 0.32, ease: "power3.out" }, scStart + 0.08);
-          tl.to(card, { y: -10, autoAlpha: 0, duration: 0.28, ease: "power2.in" }, Math.max(scStart + 0.7, scStart + scDur - 0.26));
+          if (!isLastSceneTalk) {
+            tl.to(card, { y: -10, autoAlpha: 0, duration: 0.28, ease: "power2.in" }, Math.max(scStart + 0.7, scStart + scDur - 0.26));
+          }
         }
       }
 
       const spkLabel = isLeftSpk ? "เพื่อน" : "พี่ต้น";
+      const sideCls = isLeftSpk ? "side-left" : "side-right";
       (sc.subtitles || []).forEach((sub) => {
         const block = document.createElement("div");
-        block.className = "sub-block";
+        block.className = "sub-block " + sideCls;
         const spkEl = document.createElement("div");
         spkEl.className = "sub-speaker";
+        spkEl.dataset.speakerSide = isLeftSpk ? "left" : "right";
         spkEl.textContent = spkLabel;
         const txtEl = document.createElement("div");
         txtEl.className = "sub-text";
@@ -945,6 +1062,11 @@ def build_freestyle_walk_html(
       });
     });
 
+    if (!DATA.is_green) {
+      const endFadeDur = Math.min(0.55, Math.max(0.35, Number(DATA.tail_hold_sec || 0.7) * 0.78));
+      const endFadeAt = Math.max(0, Number(DATA.total_dur || 1) - endFadeDur);
+      tl.fromTo("#end-fade-curtain", { opacity: 0 }, { opacity: 1, duration: endFadeDur, ease: "power2.inOut" }, endFadeAt);
+    }
     tl.to({}, { duration: 0.01 }, DATA.total_dur);
     window.__timelines["ep_stage"] = tl;
     if (!window.__HYPERFRAMES__) tl.play();
@@ -977,16 +1099,36 @@ def build_freestyle_bundle(script: Dict[str, Any], out_dir: Path, bg_mode: str =
 
     scene_wavs: List[Path] = []
     engines: List[str] = []
+    raw_inline_sfx: List[List[Dict[str, Any]]] = []
     for idx, sc in enumerate(scenes, start=1):
         spk = "friend" if str(sc.get("speaker") or "").lower().startswith("f") else "ton"
         sc["speaker"] = spk
+        raw_txt = str(sc.get("text") or "")
+        inline_evs: List[Dict[str, Any]] = []
+        try:
+            import audio_mastering as _am_sfx
+
+            raw_txt, inline_evs = _am_sfx.extract_inline_sfx_tags(raw_txt)
+            sc["text"] = raw_txt
+        except Exception:
+            pass
+        raw_inline_sfx.append(inline_evs)
         wp = work_dir / f"s{idx:02d}_{spk}.wav"
-        _, eng = _synthesize_scene_voice_verified(str(sc.get("text") or ""), spk, wp, keys, idx)
+        _, eng = _synthesize_scene_voice_verified(raw_txt, spk, wp, keys, idx)
         scene_wavs.append(wp)
         engines.append(eng)
 
+    # Pre-compute scene starts/durations for comic inline + mood SFX stingers
+    est_durs = [_probe_duration(w) for w in scene_wavs]
+    est_starts: List[float] = []
+    _cur = 0.0
+    for _d in est_durs:
+        est_starts.append(_cur)
+        _cur += _d
+    sfx_events = pick_comic_sfx_events(scenes, est_starts, est_durs, raw_inline_sfx=raw_inline_sfx)
+
     master_wav = out_dir / "master_audio.wav"
-    starts, durs, total_dur = _build_master_audio(scene_wavs, master_wav, work_dir)
+    starts, durs, total_dur = _build_master_audio(scene_wavs, master_wav, work_dir, sfx_events=sfx_events)
 
     shot_jobs: List[Tuple[int, int, str]] = []
     g_i = 0
@@ -1102,6 +1244,7 @@ def build_freestyle_bundle(script: Dict[str, Any], out_dir: Path, bg_mode: str =
         "episode_code": ep_code,
         "mode_code": mode_code,
         "story_mode": "TON_FREESTYLE_TALK",
+        "expect_characters": True,
         "aspect_ratio": "9:16",
         "title": str(script.get("title") or ep_code),
         "hashtags": str(script.get("hashtags") or "#พี่ต้นและเพื่อน"),
@@ -1116,6 +1259,7 @@ def build_freestyle_bundle(script: Dict[str, Any], out_dir: Path, bg_mode: str =
         "script_path": str(script_json_path.resolve()) if script_json_path.is_file() else "",
         "bg_mode": bg_mode,
         "bg_shots_ok": len(shot_files),
+        "sfx_events_count": len(sfx_events),
         "scene_images": [
             str(shot_files[k].resolve())
             for k in sorted(shot_files)

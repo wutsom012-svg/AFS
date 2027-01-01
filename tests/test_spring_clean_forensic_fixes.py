@@ -275,5 +275,175 @@ class TestMode12SchemaQueueAndTTSFixes(unittest.TestCase):
                 self.assertIn("gasp_hit", summary["sfx_fired"])
 
 
+class TestProductionPolishAndUnified25DCore(unittest.TestCase):
+    def test_mode06_pose_hold_no_title_truncation_no_flash_and_tail_hold(self) -> None:
+        # 1) Pose-hold interval >= 2.2s and tail hold == 0.70s
+        self.assertGreaterEqual(dhe.WALK_POSE_HOLD_SEC, 2.2)
+        self.assertLessEqual(dhe.WALK_POSE_HOLD_SEC, 3.0)
+        self.assertAlmostEqual(dhe.FINAL_TAIL_HOLD_SEC, 0.70, places=2)
+
+        # 2) Long Thai title never truncates mid-word and auto-scales down for 2-line wrap
+        long_title = "คนโกรธอยากให้เขาทุกข์ แต่ตัวเอง พังก่อน"
+        self.assertEqual(dhe._pick_responsive_title_font_px("สั้นมาก"), 34)
+        self.assertLess(dhe._pick_responsive_title_font_px(long_title), 30)
+
+        script = {
+            "title": long_title,
+            "sutta_ref": "โกธนาสูตร",
+            "scenes": [
+                {
+                    "id": 1,
+                    "start": 0.0,
+                    "dur": 5.0,
+                    "mood": "calm",
+                    "speaker": "nen",
+                    "speaker_name": "เณรน้อย",
+                    "hero_quote": long_title,
+                    "shots": ["./assets/bg_01.png"],
+                    "subtitles": [{"s": 0.1, "e": 4.8, "text": "ทดสอบซีนแรก"}],
+                },
+                {
+                    "id": 2,
+                    "start": 5.0,
+                    "dur": 5.5,
+                    "mood": "warm",
+                    "speaker": "dharma",
+                    "speaker_name": "พี่ธรรม",
+                    "hero_quote": "",
+                    "bullet_card": ["วางความโกรธลง", "ใจเย็นลงก่อนพูด"],
+                    "shots": ["./assets/bg_02.png"],
+                    "subtitles": [{"s": 0.1, "e": 5.2, "text": "ทดสอบซีนสุดท้าย"}],
+                },
+            ],
+        }
+        html = dhe.build_hyperframes_html(
+            script,
+            script["scenes"],
+            total_dur=11.2,
+            mode_key="NEN_DHARMA_WALK",
+            has_local_fonts=False,
+        )
+        # Full title preserved intact (zero mid-word truncation like "พังก่")
+        self.assertIn(long_title, html)
+        self.assertIn("word-break: keep-all;", html)
+        # Calm pose-hold + breathing (zero 0.30s arm flapping)
+        self.assertIn("const POSE_HOLD_SEC = Math.max(2.2", html)
+        self.assertIn("scaleY: 1.012", html)
+        self.assertNotIn("Math.floor(scDur / 0.30)", html)
+        # Locked opening header from t=0.0s (no 0:00->0:01 flash) & Scene 1 hero_quote overlap guard
+        self.assertIn('tl.set(["#opening-title .ot-eyebrow", "#opening-title .ot-main"], { y: 0, scale: 1, autoAlpha: 1 }, 0);', html)
+        self.assertIn("scIdx > 0 && scStart >= 3.55", html)
+        # 0.70s tail hold + final summary card preserved + smooth end fade curtain
+        self.assertIn('"tail_hold_sec": 0.7', html)
+        self.assertIn('id="end-fade-curtain"', html)
+        self.assertIn("if (!isLastSceneCard)", html)
+
+        # Ensure source code no longer slices hero_quote at [:36]
+        src = (SCRIPTS_DIR / "dharma_hyperframes_engine.py").read_text(encoding="utf-8")
+        self.assertNotIn('sc.get("hero_quote") or "")[:36]', src)
+
+    def test_mode05_bgm_ducking_comic_sfx_unified_25d_layout_and_loanwords(self) -> None:
+        import ton_freestyle_talk_engine as m05
+
+        self.assertGreaterEqual(m05.WALK_POSE_HOLD_SEC, 2.2)
+        self.assertAlmostEqual(m05.FINAL_TAIL_PAD_SEC, 0.70, places=2)
+
+        # 1) Comic inline SFX scheduling + mood cues
+        scenes = [
+            {"id": 1, "speaker": "friend", "mood": "question", "text": "ทำไมคนชอบคิดถึง Spotlight Effect [sfx=pop_boing]"},
+            {"id": 2, "speaker": "ton", "mood": "epiphany", "text": "เพราะสมองเราหลอกตัวเอง [sfx=sparkle_ding]"},
+        ]
+        inline_list = [[{"sfx": "pop_boing", "position_ratio": 0.9}], [{"sfx": "sparkle_ding", "position_ratio": 0.85}]]
+        evs = m05.pick_comic_sfx_events(scenes, [0.0, 4.0], [4.0, 4.5], raw_inline_sfx=inline_list)
+        cues = [c for _, c in evs]
+        self.assertIn("whoosh_in", cues)
+        self.assertIn("pop_boing", cues)
+        self.assertIn("sparkle_ding", cues)
+
+        # 2) Unified 2.5D HTML layout: bottom dark subtitle box, side-aligned speaker pill, calm pose-hold
+        html = m05.build_freestyle_walk_html(
+            {"title": "Spotlight Effect", "badge": "จิตวิทยา 1 นาที"},
+            [
+                {"id": 1, "speaker": "friend", "mood": "question", "start": 0.0, "dur": 4.0, "shots": [], "subtitles": [{"s": 0.1, "e": 3.8, "html": "ทดสอบ"}]},
+                {"id": 2, "speaker": "ton", "mood": "warm", "start": 4.0, "dur": 4.0, "shots": [], "subtitles": [{"s": 4.1, "e": 7.8, "html": "ตอบกลับ"}]},
+            ],
+            total_dur=8.7,
+            chars_b64={"ton": "data:image/png;base64,AAA", "friend": "data:image/png;base64,BBB"},
+        )
+        self.assertIn('data-expect-characters="true"', html)
+        self.assertIn("bottom: 206px;", html)
+        self.assertIn("bottom: 80px;", html)
+        self.assertIn("background: rgba(10, 14, 24, 0.88);", html)
+        self.assertIn(".sub-block.side-left .sub-speaker", html)
+        self.assertIn(".sub-block.side-right .sub-speaker", html)
+        self.assertIn("const POSE_HOLD_SEC = Math.max(2.2", html)
+        self.assertIn("scaleY: 1.012", html)
+        self.assertNotIn("/ 0.22", html)
+        self.assertIn('id="end-fade-curtain"', html)
+
+        # 3) Loanword normalization in Mode 05 & shared normalizer
+        norm_psych = m05.normalize_freestyle_tts("ปรากฏการณ์ Spotlight Effect กับ Confirmation Bias และ Burnout")
+        self.assertIn("สปอตไลท์ เอฟเฟกต์", norm_psych)
+        self.assertIn("คอนเฟอร์เมชัน ไบแอส", norm_psych)
+        self.assertIn("เบิร์นเอาต์", norm_psych)
+        self.assertNotIn("Spotlight Effect", norm_psych)
+
+    def test_mode07_khao_shirt_opaque_compact_props_and_side_aligned_pill(self) -> None:
+        import numpy as np
+        from PIL import Image
+        import qc_2d_bundle
+
+        # 1) m07_khao_neutral.png white undershirt must be 100% solid opaque (0% transparent shirt bleed)
+        khao_idle = ROOT / "assets" / "sprites" / "m07" / "m07_khao_neutral.png"
+        self.assertTrue(khao_idle.is_file())
+        self.assertEqual(qc_2d_bundle.check_character_png(khao_idle), [])
+        arr = np.asarray(Image.open(khao_idle).convert("RGBA"))
+        h, w, _ = arr.shape
+        chest = arr[int(h * 0.45):int(h * 0.80), int(w * 0.30):int(w * 0.55), 3]
+        self.assertEqual(float((chest < 128).mean()), 0.0, "khao idle white shirt still has transparent bleed!")
+
+        # 2) Dialogue-matched prop filter disables mismatched/blank props and keeps exact matches
+        self.assertFalse(asd._prop_matches_dialogue("hanging_id_tag", "วันนี้เรื่องชีวิตมันเหนื่อยจริงๆ"))
+        self.assertFalse(asd._prop_matches_dialogue("coffee_cup", "ทำไมคนเราถึงชอบผัดวันประกันพรุ่ง"))
+        self.assertFalse(asd._prop_matches_dialogue("alarm_clock", "ลองวางแผนการเงินกันเถอะ"))
+        self.assertTrue(asd._prop_matches_dialogue("coffee_cup", "แวะนั่งจิบกาแฟคาเฟ่ก่อนเข้างาน"))
+        self.assertTrue(asd._prop_matches_dialogue("alarm_clock", "ตั้งนาฬิกาปลุกตีห้าแต่ยังตื่นสาย"))
+
+        # 3) Compact floating .fg-prop badge above heads & side-aligned speaker pill
+        src = (SCRIPTS_DIR / "asset_scene_director.py").read_text(encoding="utf-8")
+        self.assertIn("top:17%;", src)
+        self.assertIn("max-width:240px;", src)
+        self.assertIn(".speaker-pill.side-right", src)
+        self.assertIn('data-speaker-side="{speaker_side}"', src)
+        self.assertNotIn("Math.sin(localT * 6.5)", src)
+
+    def test_mode03_17th_century_history_tts_rules_and_mode12_alevel_plus_mode08_lock(self) -> None:
+        # Mode 03: 17th-century Thai-European historical pronunciation rules
+        hist_in = "คณะทูตโกษาปานและเชอวาลิเยร์ เดอ โชมองต์ ลงบันทึกในเมอร์กูร์ กาลงต์ ผ่านแหลมกู๊ดโฮปสู่พระราชวังแวร์ซายส์เข้าเฝ้าพระเจ้าหลุยส์ที่ 14"
+        hist_out = ttn.normalize_for_tts(hist_in, mode="DHARMA")
+        for expected in (
+            "โกสา ปาน",
+            "เชอวาลิเยร์ เดอ โชมอง",
+            "เมอร์กูร์ กาลอง",
+            "แหลม กู๊ดโฮป",
+            "พระราชวัง แวร์ซาย",
+            "พระเจ้าหลุยส์ ที่สิบสี่",
+        ):
+            self.assertIn(expected, hist_out, f"Missing 17c pronunciation rule {expected!r} in {hist_out!r}")
+
+        # Mode 12: TGAT, TPAT, A-Level, TCAS
+        m12_out = ttn.normalize_for_tts("เตรียมสอบ TGAT TPAT A-Level และ TCAS", mode="DHARMA")
+        for expected in ("ทีแกท", "ทีแพท", "เอเลเวล", "ทีแคส"):
+            self.assertIn(expected, m12_out)
+
+        # Mode 08: ramp_rank_drop locked disabled from random rotation
+        import physics_hydrogen_render as phr
+
+        self.assertNotIn("ramp_rank_drop", phr.ARCADE_GAME_MODES)
+        self.assertNotEqual(phr.resolve_arcade_game_mode("ramp_rank_drop"), "ramp_rank_drop")
+        for s in range(25):
+            self.assertNotEqual(phr.resolve_arcade_game_mode("random", seed=s), "ramp_rank_drop")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -381,6 +381,33 @@ def _scene_has_monk_speech(text: str) -> bool:
     return bool(_MONK_SPEECH_RE.search(str(text or "")))
 
 
+_PROP_DIALOGUE_KEYWORDS: Dict[str, Tuple[str, ...]] = {
+    "coffee_cup": ("กาแฟ", "คาเฟ่", "แก้ว", "ชา", "ลาเต้", "อเมริกาโน", "จิบ", "ดื่ม"),
+    "alarm_clock": ("นาฬิกา", "ปลุก", "ตื่น", "นอน", "สาย", "ตี", "โมง", "เดดไลน์"),
+    "countdown_calendar": ("ปฏิทิน", "นับถอยหลัง", "เดดไลน์", "กำหนด", "เหลือเวลา"),
+    "exam_score_sheet": ("ข้อสอบ", "คะแนน", "ผลสอบ", "เกรด", "กระดาษคำตอบ", "สอบ"),
+    "smartphone_tcas": ("มือถือ", "โทรศัพท์", "แชต", "ไลน์", "หน้าจอ", "แจ้งเตือน", "แอป", "โซเชียล"),
+    "stack_books": ("หนังสือ", "ตำรา", "อ่านหนังสือ", "ติว", "ชีต", "กองหนังสือ"),
+    "pencil_highlighter": ("ปากกา", "ดินสอ", "ไฮไลต์", "จดโน้ต", "ขีดเส้น"),
+    "hanging_id_tag": ("บัตรพนักงาน", "ป้ายชื่อ", "บัตรประจำตัว"),
+}
+
+
+def _prop_matches_dialogue(prop_name: str, narration: str) -> bool:
+    """Only allow Mode 07 floating prop badges when the prop genuinely matches the scene's dialogue."""
+    stem = Path(str(prop_name or "").strip().lower()).stem
+    if not stem or stem in ("null", "none", "blank_tag", "empty_tag"):
+        return False
+    narr = str(narration or "").strip().lower()
+    if not narr:
+        return False
+    kws = _PROP_DIALOGUE_KEYWORDS.get(stem)
+    if kws is not None:
+        return any(kw in narr for kw in kws)
+    # Unknown prop: only allow if its stem token appears directly in the text
+    return stem.replace("_", " ") in narr or stem in narr
+
+
 def build_director_prompt(catalog: Dict[str, Any], casting_mode: str, custom_prompt: str) -> str:
     from drive_asset_bank import format_catalog_for_prompt
 
@@ -1341,6 +1368,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         scene_monk_speech = _scene_has_monk_speech(scene_narr)
 
         mid_html, fg_html = [], []
+        speaker_side = "left"
         for ac in sc.get("actors") or []:
             if not isinstance(ac, dict):
                 continue
@@ -1351,6 +1379,8 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
 
             # Active speaker uses talk/emotion sprite when available; listener dims cleanly
             is_active = (active_spk == a_name)
+            if is_active:
+                speaker_side = "right" if "right" in slot else ("left" if "left" in slot else "center")
             pose_try = a_pose
             use_monk_robe = (a_name in ("monk", "m06_monk")) or (a_name == "dharma" and scene_monk_speech)
             ap_img = _resolve_shadian_actor_sprite(a_name, pose_try, catalog, monk_speech=use_monk_robe)
@@ -1390,7 +1420,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
 
         fg_prop_html = ""
         fg_prop_name = str(sc.get("fg_prop") or "").strip()
-        if fg_prop_name and fg_prop_name.lower() not in ("null", "none"):
+        if fg_prop_name and fg_prop_name.lower() not in ("null", "none") and _prop_matches_dialogue(fg_prop_name, scene_narr):
             p_path = resolve_asset_to_local(fg_prop_name, catalog, category="props")
             p_uri = _img_to_data_uri(p_path)
             if p_uri:
@@ -1399,7 +1429,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         safe_spk_lbl = spk_badge_lbl.replace('"', "&quot;") if active_spk != "narrator" else ""
         init_cls = " active" if idx == 1 else ""
         rendered_scenes_html.append(
-            f'<section class="shadian-scene{init_cls}" id="scene-{idx}" data-speaker="{active_spk}" data-speaker-label="{safe_spk_lbl}" data-start="{tm["start"]}" data-end="{tm["end"]}">\n'
+            f'<section class="shadian-scene{init_cls}" id="scene-{idx}" data-speaker="{active_spk}" data-speaker-side="{speaker_side}" data-speaker-label="{safe_spk_lbl}" data-start="{tm["start"]}" data-end="{tm["end"]}">\n'
             f'  <div class="camera-world">\n'
             f'    <div class="bg-layer" style="{bg_style}"></div>\n'
             f'    <div class="scene-scrim"></div>\n'
@@ -1462,7 +1492,8 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     border-top:2px solid rgba(255,238,200,0.68);
     box-shadow:0 -8px 20px rgba(8,12,22,0.42), 0 6px 14px rgba(0,0,0,0.52);
   }}
-  .fg-prop {{ position:absolute; left:50%; bottom:265px; transform:translateX(-50%) scale(0.95); width:84%; max-height:30%; object-fit:contain; z-index:28; filter:drop-shadow(0 12px 24px rgba(0,0,0,0.42)); }}
+  /* Compact floating prop badge strictly ABOVE character heads (top:17%, y<=28%, max-width:240px) — never overlaps cast */
+  .fg-prop {{ position:absolute; left:50%; top:17%; bottom:auto; transform:translateX(-50%) scale(0.95); max-width:240px; max-height:200px; width:auto; height:auto; padding:12px; border-radius:22px; background:rgba(15,23,42,0.72); border:1.5px solid rgba(250,204,21,0.48); object-fit:contain; z-index:28; filter:drop-shadow(0 10px 20px rgba(0,0,0,0.42)); }}
   .fg-actors {{ position:absolute; inset:0; z-index:35; pointer-events:none; }}
   /* Characters strictly ABOVE the subtitle box (bottom:260px) so subtitles NEVER cut across character bodies */
   .actor-sprite {{ position:absolute; bottom:260px; object-fit:contain; object-position:bottom center; transform-origin:center bottom; opacity:1; transition:filter 0.2s ease; }}
@@ -1491,7 +1522,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     width:88%; max-width:950px; z-index:60; pointer-events:none;
     display:flex; flex-direction:column; align-items:flex-start;
   }}
-  /* Speaker name pill docked strictly to the top-left edge of the subtitle box (never over character faces/sides) */
+  /* Speaker name pill docked strictly to the subtitle box edge matching the speaking character's side */
   .speaker-pill {{
     position:relative; z-index:65; align-self:flex-start;
     margin-left:14px; margin-bottom:-8px;
@@ -1501,6 +1532,10 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     font-size:22px; font-weight:700; letter-spacing:0.4px;
     box-shadow:0 6px 16px rgba(0,0,0,0.48);
     display:none;
+  }}
+  .speaker-pill.side-right {{
+    align-self:flex-end; margin-left:0; margin-right:14px;
+    border-radius:12px 12px 4px 12px;
   }}
   .speaker-pill.visible {{ display:inline-flex; align-items:center; }}
   .plain-subtitle-bar {{
@@ -1566,9 +1601,10 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             }}
             var spkSprites = sc.querySelectorAll(".actor-sprite.is-speaking");
             for (var k = 0; k < spkSprites.length; k++) {{
-              var bob = Math.sin(localT * 6.5) * 3.5;
+              // Calm 2.5s breathing (scaleY 1.000 -> 1.012) — zero rapid flapping/bouncing
+              var breathY = 1.0 + 0.006 * (1 - Math.cos(localT * Math.PI / 1.25));
               var isCenter = spkSprites[k].className.indexOf("center") !== -1;
-              spkSprites[k].style.transform = (isCenter ? "translateX(-50%) " : "") + "translateY(" + (-3 + bob).toFixed(2) + "px) scale(1.03)";
+              spkSprites[k].style.transform = (isCenter ? "translateX(-50%) " : "") + "scaleX(1.03) scaleY(" + (1.03 * breathY).toFixed(4) + ")";
             }}
             var lstSprites = sc.querySelectorAll(".actor-sprite.is-listening");
             for (var m = 0; m < lstSprites.length; m++) {{
@@ -1578,7 +1614,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             var propEl = sc.querySelector(".fg-prop");
             if (propEl) {{
               var popP = Math.min(1, localT / 0.28);
-              var popScale = 0.85 + 0.15 * (1 - Math.pow(1 - popP, 3));
+              var popScale = 0.88 + 0.12 * (1 - Math.pow(1 - popP, 3));
               propEl.style.transform = "translateX(-50%) scale(" + popScale.toFixed(3) + ")";
             }}
           }}
@@ -1616,14 +1652,18 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         }}
         if (spkPill) {{
           var spkKey = activeScene ? String(activeScene.dataset.speaker || "narrator") : "narrator";
+          var spkSide = activeScene ? String(activeScene.dataset.speakerSide || "left") : "left";
           var spkLbl = activeScene ? String(activeScene.dataset.speakerLabel || "") : "";
           if (activeSub && spkLbl && spkKey !== "narrator") {{
             if (spkPill.textContent !== spkLbl) spkPill.textContent = spkLbl;
             spkPill.dataset.speaker = spkKey;
+            spkPill.dataset.speakerSide = spkSide;
+            spkPill.classList.toggle("side-right", spkSide === "right");
             spkPill.classList.add("visible");
           }} else {{
             spkPill.textContent = "";
             spkPill.classList.remove("visible");
+            spkPill.classList.remove("side-right");
           }}
         }}
       }}

@@ -448,8 +448,8 @@ class TestModes06_07_08_10_AndFreshPolicy(unittest.TestCase):
             self.assertTrue(vb.allows_visual_bank_scene_reuse(m_stage))
             self.assertFalse(vb.is_full_screen_narrative_mode(m_stage))
 
-        # Mode 05 & Mode 09 +0.60s tail padding parity
-        self.assertAlmostEqual(m05.FINAL_TAIL_PAD_SEC, 0.60, places=2)
+        # Mode 05 (>=0.70s tail hold) & Mode 09 (+0.60s tail padding parity)
+        self.assertGreaterEqual(m05.FINAL_TAIL_PAD_SEC, 0.70)
         r9_src = (SCRIPTS_DIR / "render_from_sheet.py").read_text(encoding="utf-8")
         self.assertIn("FINAL_TAIL_PAD_SEC = 0.60", r9_src)
 

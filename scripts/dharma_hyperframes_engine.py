@@ -241,6 +241,19 @@ def _v7_sync_drive_and_sheet(script_data: dict, mode_key: str, img_files: list, 
         print(f"⚠️ V7 Drive/Sheet sync skipped: {e}", flush=True)
 
 HF_FPS = 24
+FINAL_TAIL_HOLD_SEC = 0.70
+WALK_POSE_HOLD_SEC = 2.50
+
+
+def _pick_responsive_title_font_px(text: str, base_px: int = 34, mid_px: int = 28, compact_px: int = 24) -> int:
+    """Auto-scale Thai header/title font size when text wraps to 2 lines so words never truncate."""
+    clean = re.sub(r"\s+", " ", str(text or "")).strip()
+    n = len(clean)
+    if n <= 18:
+        return base_px
+    if n <= 32:
+        return mid_px
+    return compact_px
 
 
 def synthesize_mode_ambient(dur_sec: float, mode_key: str, out_wav: Path) -> bool:
@@ -291,7 +304,7 @@ def build_jcut_master_audio(
         starts.append(cur)
         step = max(0.8, dur - (overlap if idx < len(scene_durs) - 1 else 0.0))
         cur += step
-    total_dur = starts[-1] + scene_durs[-1] + 0.60
+    total_dur = starts[-1] + scene_durs[-1] + FINAL_TAIL_HOLD_SEC
 
     voice_track = work_dir / "master_voice_only.wav"
     if len(scene_wavs) == 1:
@@ -386,7 +399,9 @@ def clamp_global_subtitles(scenes_meta: list) -> list:
 
 
 def build_hyperframes_html(script: dict, timeline_scenes: list, total_dur: float, mode_key: str, has_local_fonts: bool) -> str:
-    title_safe = html_lib.escape(core.sanitize_display_text(script.get("title") or "ธรรมใกล้ใจ"))
+    raw_title = core.sanitize_display_text(script.get("title") or "ธรรมใกล้ใจ")
+    title_safe = html_lib.escape(raw_title)
+    title_font_px = _pick_responsive_title_font_px(raw_title, base_px=34, mid_px=28, compact_px=24)
     is_montage = "MONTAGE" in str(mode_key or "").upper()
 
     font_faces = ""
@@ -399,10 +414,12 @@ def build_hyperframes_html(script: dict, timeline_scenes: list, total_dur: float
 
     payload_json = json.dumps(
         {
-            "title": core.sanitize_display_text(script.get("title") or "ธรรมใกล้ใจ"),
+            "title": raw_title,
             "sutta_ref": core.sanitize_display_text(script.get("sutta_ref") or ""),
             "mode": mode_key,
             "is_montage": is_montage,
+            "pose_hold_sec": WALK_POSE_HOLD_SEC,
+            "tail_hold_sec": FINAL_TAIL_HOLD_SEC,
             "total_dur": round(total_dur, 3),
             "scenes": timeline_scenes,
         },
@@ -445,13 +462,14 @@ __FONT_FACES__
       display: flex; align-items: center; justify-content: center; padding: 0 54px;
     }
     .hq-box {
-      position: absolute; max-width: 600px; text-align: center; opacity: 0; visibility: hidden;
-      padding: 20px 26px; border-radius: 18px; background: rgba(16, 14, 12, 0.46);
+      position: absolute; max-width: 624px; text-align: center; opacity: 0; visibility: hidden;
+      padding: 18px 24px; border-radius: 18px; background: rgba(16, 14, 12, 0.56);
       backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
     }
     .hq-text {
-      font-size: 38px; line-height: 1.32; font-weight: 700; color: #fffaf0;
+      font-size: 32px; line-height: 1.32; font-weight: 700; color: #fffaf0;
       text-shadow: 0 4px 22px rgba(0, 0, 0, 0.85);
+      white-space: normal; word-break: keep-all; overflow-wrap: break-word; text-wrap: balance;
     }
     .hq-underline { display: block; width: 160px; height: 10px; margin: 12px auto 0; }
     #mood-grade {
@@ -489,23 +507,30 @@ __FONT_FACES__
       color: rgba(255, 248, 234, 0.72); text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
       z-index: 15; opacity: 0; visibility: hidden;
     }
+    /* Locked consistent opening header from t=0.0s (no 0:00->0:01 title flash, clean 2-line wrap) */
     #opening-title {
-      position: absolute; top: 148px; left: 48px; right: 48px;
+      position: absolute; top: 102px; left: 42px; right: 42px;
       text-align: center; z-index: 20; pointer-events: none;
     }
     .ot-eyebrow {
       font-size: 15px; font-weight: 400; letter-spacing: 5px; color: #f4d69c;
-      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65); margin-bottom: 12px; opacity: 0; visibility: hidden;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65); margin-bottom: 10px; opacity: 1; visibility: visible;
     }
     .ot-line {
       width: 96px; height: 2px; margin: 0 auto;
       background: linear-gradient(90deg, transparent, #e8c27c, transparent);
-      transform-origin: center; opacity: 0; visibility: hidden;
+      transform-origin: center; opacity: 0.9; visibility: visible;
     }
     .ot-main {
-      margin: 16px 0; font-size: 36px; line-height: 1.28; font-weight: 700; color: #fffcf5;
-      text-shadow: 0 4px 20px rgba(0, 0, 0, 0.72), 0 1px 4px rgba(0, 0, 0, 0.9);
-      opacity: 0; visibility: hidden;
+      margin: 12px auto; max-width: 632px;
+      font-size: __TITLE_FONT_PX__px; line-height: 1.30; font-weight: 700; color: #fffcf5;
+      text-shadow: 0 4px 20px rgba(0, 0, 0, 0.76), 0 1px 4px rgba(0, 0, 0, 0.92);
+      white-space: normal; word-break: keep-all; overflow-wrap: break-word; text-wrap: balance;
+      opacity: 1; visibility: visible;
+    }
+    #end-fade-curtain {
+      position: absolute; inset: 0; z-index: 90; pointer-events: none;
+      background: #07080c; opacity: 0;
     }
     /* Layer 4.5: Mode 12-Parity 2.5D Two-Shot Stage positioned strictly ABOVE subtitle box (Zero Overlap) */
     #walk-stage {
@@ -747,6 +772,7 @@ __FONT_FACES__
     <div id="surreal-particles"></div>
     <div id="cards-layer"></div>
     <div id="sub-layer"></div>
+    <div id="end-fade-curtain"></div>
   </div>
   <script>
     const DATA = __PAYLOAD__;
@@ -767,13 +793,13 @@ __FONT_FACES__
       tl.set("#film-grain", { x: gx, y: gy }, g / 6);
     }
 
-    tl.fromTo(".ot-eyebrow", { y: 14, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.55, ease: "power3.out" }, 0.12);
-    tl.fromTo(".ot-line", { scaleX: 0, autoAlpha: 0 }, { scaleX: 1, autoAlpha: 0.9, duration: 0.65, ease: "power3.out" }, 0.22);
-    tl.fromTo(".ot-main", { y: 24, scale: 0.96, autoAlpha: 0 }, { y: 0, scale: 1, autoAlpha: 1, duration: 0.72, ease: "power3.out" }, 0.28);
+    // Lock ONE consistent header title cleanly visible from t=0.0s (no 0:00->0:01 flash/snap)
+    tl.set(["#opening-title .ot-eyebrow", "#opening-title .ot-main"], { y: 0, scale: 1, autoAlpha: 1 }, 0);
+    tl.set("#opening-title .ot-line", { scaleX: 1, autoAlpha: 0.9 }, 0);
     tl.to(["#opening-title .ot-eyebrow", "#opening-title .ot-line", "#opening-title .ot-main"], {
-      y: -14, autoAlpha: 0, filter: "blur(6px)", duration: 0.65, ease: "power2.in", stagger: 0.04
-    }, 2.95);
-    tl.fromTo("#brand-watermark", { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.6, ease: "power2.out" }, 3.55);
+      y: -12, autoAlpha: 0, filter: "blur(5px)", duration: 0.55, ease: "power2.in", stagger: 0.03
+    }, 3.05);
+    tl.fromTo("#brand-watermark", { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.55, ease: "power2.out" }, 3.55);
 
     const MOOD_BG = {
       sad: "radial-gradient(circle at 50% 35%, rgba(64, 112, 185, 0.28), rgba(10, 16, 32, 0.65))",
@@ -943,27 +969,40 @@ __FONT_FACES__
             tl.to(emoteEl, { opacity: 0, y: -20, duration: 0.35, ease: "power2.in" }, scStart + Math.min(scDur - 0.15, 2.0));
           }
 
-          // Smooth mouth/talk sprite alternation + subtle bounce (no distortion)
-          const beats = Math.max(2, Math.floor(scDur / 0.30));
-          for (let b = 0; b < beats; b++) {
-            const bt = scStart + b * 0.30;
-            if (bt + 0.15 < scStart + scDur) {
-              const isOpen = (b % 2 === 0);
-              if (spTalk) {
-                tl.set(spTalk, { opacity: isOpen ? 1 : 0 }, bt);
-                if (spBase) tl.set(spBase, { opacity: isOpen ? 0 : 1 }, bt);
-                if (spStep) tl.set(spStep, { opacity: 0 }, bt);
-              }
-              if (bobEl) {
-                tl.to(bobEl, { y: isOpen ? -6 : -1, duration: 0.15, ease: "sine.inOut" }, bt);
+          // Calm pose-hold cadence (2.2-3.0s hold, max 1-2 switches per shot) + subtle breathing (scaleY 1.00 -> 1.012)
+          const POSE_HOLD_SEC = Math.max(2.2, Math.min(3.0, Number(DATA.pose_hold_sec || 2.5)));
+          const maxSwitches = Math.min(2, Math.floor((scDur - 0.8) / POSE_HOLD_SEC));
+          if (spTalk) {
+            tl.set(spTalk, { opacity: 1 }, scStart);
+            if (spBase) tl.set(spBase, { opacity: 0 }, scStart);
+            if (spStep) tl.set(spStep, { opacity: 0 }, scStart);
+            for (let sw = 1; sw <= maxSwitches; sw++) {
+              const swT = scStart + sw * POSE_HOLD_SEC;
+              if (swT + 0.45 < scStart + scDur) {
+                const showTalk = (sw % 2 === 0);
+                tl.set(spTalk, { opacity: showTalk ? 1 : 0 }, swT);
+                if (spBase) tl.set(spBase, { opacity: showTalk ? 0 : 1 }, swT);
               }
             }
           }
-          if (spTalk) {
-            tl.set(spTalk, { opacity: 0 }, scStart + scDur);
-            if (spBase) tl.set(spBase, { opacity: 1 }, scStart + scDur);
+          if (bobEl) {
+            const breathHalf = 1.15;
+            const breathCycles = Math.max(1, Math.floor(scDur / (breathHalf * 2)));
+            for (let bc = 0; bc < breathCycles; bc++) {
+              const bt0 = scStart + bc * (breathHalf * 2);
+              if (bt0 + 0.35 >= scStart + scDur) break;
+              const upDur = Math.min(breathHalf, (scStart + scDur - bt0) * 0.5);
+              tl.to(bobEl, { scaleY: 1.012, y: 0, duration: upDur, ease: "sine.inOut" }, bt0);
+              tl.to(bobEl, { scaleY: 1.0, y: 0, duration: upDur, ease: "sine.inOut" }, bt0 + upDur);
+            }
           }
-          if (bobEl) tl.to(bobEl, { y: 0, rotation: 0, duration: 0.18 }, scStart + scDur);
+          const isLastSceneTalk = (scIdx === DATA.scenes.length - 1);
+          const settleAt = isLastSceneTalk ? Math.min(DATA.total_dur, scStart + scDur + 0.15) : (scStart + scDur);
+          if (spTalk) {
+            tl.set(spTalk, { opacity: 0 }, settleAt);
+            if (spBase) tl.set(spBase, { opacity: 1 }, settleAt);
+          }
+          if (bobEl) tl.to(bobEl, { scaleY: 1.0, y: 0, rotation: 0, duration: 0.22 }, settleAt);
         }
       }
 
@@ -1063,19 +1102,30 @@ __FONT_FACES__
 
         cardsLayer.appendChild(card);
 
+        const isLastSceneCard = (scIdx === DATA.scenes.length - 1);
         tl.fromTo(card, { y: 22, scale: 0.96, autoAlpha: 0 }, { y: 0, scale: 1, autoAlpha: 1, duration: 0.48, ease: "power3.out" }, scStart + 0.15);
         itemEls.forEach((el, bi) => {
           const revealT = scStart + 0.35 + (bi / Math.max(1, itemEls.length)) * (scDur * 0.48);
           tl.fromTo(el, { x: -16, autoAlpha: 0 }, { x: 0, autoAlpha: 1, duration: 0.38, ease: "back.out(1.4)" }, revealT);
         });
-        tl.to(card, { y: -12, autoAlpha: 0, duration: 0.35, ease: "power2.in" }, Math.max(scStart + 0.8, scStart + scDur - 0.38));
+        if (!isLastSceneCard) {
+          tl.to(card, { y: -12, autoAlpha: 0, duration: 0.35, ease: "power2.in" }, Math.max(scStart + 0.8, scStart + scDur - 0.38));
+        }
       }
 
       const hqLayer = document.getElementById("hero-quote-layer");
-      if (sc.hero_quote && sc.hero_quote.trim() && hqLayer) {
+      // Suppress competing Scene 1 hero_quote while locked opening header is on screen (prevents 0:00->0:01 title flash)
+      if (sc.hero_quote && sc.hero_quote.trim() && hqLayer && scIdx > 0 && scStart >= 3.55) {
+        const hqTxt = String(sc.hero_quote).trim();
+        const hqPx = hqTxt.length <= 18 ? 32 : (hqTxt.length <= 32 ? 27 : 23);
         const hq = document.createElement("div");
         hq.className = "hq-box";
-        hq.innerHTML = `<div class="hq-text">${sc.hero_quote}</div><svg class="hq-underline" viewBox="0 0 160 10"><path d="M4 6 Q 80 1, 156 6" fill="none" stroke="#f0c878" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="160" stroke-dashoffset="160"/></svg>`;
+        const hqTextEl = document.createElement("div");
+        hqTextEl.className = "hq-text";
+        hqTextEl.style.fontSize = hqPx + "px";
+        hqTextEl.textContent = hqTxt;
+        hq.appendChild(hqTextEl);
+        hq.insertAdjacentHTML("beforeend", '<svg class="hq-underline" viewBox="0 0 160 10"><path d="M4 6 Q 80 1, 156 6" fill="none" stroke="#f0c878" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="160" stroke-dashoffset="160"/></svg>');
         hqLayer.appendChild(hq);
         const pathEl = hq.querySelector("path");
         const hqStart = scStart + Math.min(0.6, scDur * 0.15);
@@ -1112,6 +1162,10 @@ __FONT_FACES__
       });
     });
 
+    // Smooth 0.55s end fade-out inside the 0.70s end-of-video tail hold (never cuts abruptly on final syllable)
+    const endFadeDur = Math.min(0.55, Math.max(0.35, Number(DATA.tail_hold_sec || 0.7) * 0.78));
+    const endFadeAt = Math.max(0, Number(DATA.total_dur || 1) - endFadeDur);
+    tl.fromTo("#end-fade-curtain", { opacity: 0 }, { opacity: 1, duration: endFadeDur, ease: "power2.inOut" }, endFadeAt);
     tl.to({}, { duration: 0.01 }, DATA.total_dur);
     window.__timelines["ep_stage"] = tl;
     if (!window.__HYPERFRAMES__) {
@@ -1132,6 +1186,7 @@ __FONT_FACES__
 
     return (
         tpl.replace("__TITLE__", title_safe)
+        .replace("__TITLE_FONT_PX__", str(title_font_px))
         .replace("__FONT_FACES__", font_faces)
         .replace("__W__", str(HF_W))
         .replace("__H__", str(HF_H))
@@ -1288,7 +1343,7 @@ def main():
                 "mood": str(sc.get("mood") or "calm").lower(),
                 "speaker": spk_key,
                 "speaker_name": spk_name,
-                "hero_quote": core.sanitize_display_text(sc.get("hero_quote") or "")[:36],
+                "hero_quote": core.sanitize_display_text(sc.get("hero_quote") or ""),
                 "caption_pop": core.sanitize_display_text(sc.get("caption_pop") or ""),
                 "bullet_card": [core.sanitize_display_text(b) for b in (sc.get("bullet_card") or []) if str(b).strip()],
                 "shots": rel_shots,
