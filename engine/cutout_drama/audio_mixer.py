@@ -386,7 +386,7 @@ def compute_line_tts_cache_key(
     clean_sid = re.sub(r"[^A-Za-z0-9_-]+", "_", str(shot_id or "shot")).strip("_") or "shot"
     norm_voice = str(voice_id or "").strip()
     norm_text = str(text or "").strip()
-    digest = hashlib.sha256(f"{norm_voice}|{norm_text}".encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(f"verbatim_v2|{norm_voice}|{norm_text}".encode("utf-8")).hexdigest()
     return f"{clean_sid}_l{int(line_idx):02d}_{digest[:16]}", digest
 
 
@@ -759,8 +759,9 @@ def _synthesize_gemini_tts_shot(
     total_rounds = max(1, int(max_rounds))
     base_backoff = max(0.0, float(backoff_base_sec))
 
-    # Start with styled prompt (unless pure Thai forced); switch to pure Thai ONLY on duration guard trip
-    active_prompt = tts_text if force_pure_thai else styled_prompt
+    # Verbatim Gemini 3.8+/3.5/4 TTS models read contents[].parts[].text literally; always send pure normalized Thai
+    _is_verbatim_tts_model = any(tok in str(active_model or "").lower() for tok in ("3.8", "3.5", "gemini-4"))
+    active_prompt = tts_text if (force_pure_thai or _is_verbatim_tts_model) else styled_prompt
     pure_thai_retry_pending = False
     consecutive_read_timeouts = 0
     req_read_timeout_cls = getattr(requests, "ReadTimeout", ()) if requests is not None else ()
@@ -923,6 +924,7 @@ def _synthesize_gemini_tts_shot(
                                 max_rounds=max_rounds,
                                 backoff_base_sec=backoff_base_sec,
                                 _split_depth=_split_depth + 1,
+                                model_name=active_model,
                             )
                             if left_res is None:
                                 return None
@@ -940,6 +942,7 @@ def _synthesize_gemini_tts_shot(
                                 max_rounds=max_rounds,
                                 backoff_base_sec=backoff_base_sec,
                                 _split_depth=_split_depth + 1,
+                                model_name=active_model,
                             )
                             if right_res is None:
                                 return None

@@ -307,12 +307,13 @@ def derive_dynamic_prop_caption(
     if combined:
         first_part = _re.split(r"\s{2,}|(?<=[\u0E00-\u0E7F])\s+(?=(?:แต่|และ|เพราะ|ส่วน|รอบนี้|สามบทนี้))", combined)[0].strip()
         cand = first_part if len(first_part) >= 14 else combined
-        if len(cand) > 46:
-            # Trim cleanly at space if available
-            cut = cand[:46]
-            if " " in cut[20:]:
+        if len(cand) > 56:
+            # Trim cleanly at last space in cut[14:] if available, and strip dangling Thai combining/leading marks
+            cut = cand[:56]
+            if " " in cut[14:]:
                 cut = cut.rsplit(" ", 1)[0]
-            subline = cut.strip() + "…"
+            cut = _re.sub(r"[\u0E31\u0E34-\u0E3A\u0E47-\u0E4Eเแโใไ]+$", "", cut.rstrip()).strip()
+            subline = (cut or cand[:56].strip()) + "…"
         else:
             subline = cand
     if not subline:

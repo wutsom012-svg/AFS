@@ -16,7 +16,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 # Allow running both as `python -m engine.cutout_drama.run_mode12` and `python engine/cutout_drama/run_mode12.py`
 if __package__ in (None, ""):
@@ -208,17 +208,171 @@ def _effective_mode12_gas_url() -> str:
     return (os.environ.get("MODE12_GAS_URL") or os.environ.get("DHARMA_GAS_URL") or "").strip()
 
 
+def normalize_prop_id(raw_id: str) -> str:
+    """Normalize a prop ID: strip extension and optional leading `prop_` prefix to lowercase snake_case."""
+    s = str(raw_id or "").strip().lower()
+    if not s:
+        return ""
+    s = re.sub(r"\.(?:png|jpe?g|webp)$", "", s)
+    s = re.sub(r"[^a-z0-9_]+", "_", s).strip("_")
+    if s.startswith("prop_") and len(s) > 5:
+        s = s[5:]
+    return s
+
+
+def _list_visual_bank_safe(folder_name: str, gas_url: str, repo_root: Path) -> List[Dict[str, Any]]:
+    """Safely list image files inside Drive `AFS_Visual_Bank/<folder_name>/` without ever crashing offline."""
+    if not gas_url:
+        return []
+    prev_dharma = os.environ.get("DHARMA_GAS_URL")
+    try:
+        _sc_dir = str(repo_root / "scripts")
+        if _sc_dir not in sys.path:
+            sys.path.insert(0, _sc_dir)
+        if not (prev_dharma or "").strip():
+            os.environ["DHARMA_GAS_URL"] = gas_url
+        import dharma_drive_sync as dds
+
+        items = dds.list_visual_bank_images(folder_name)
+        return list(items) if isinstance(items, list) else []
+    except Exception as ex:
+        print(f"⚠️ [Mode 12 Visual Bank] Drive list {folder_name} skipped: {str(ex)[:90]}", flush=True)
+        return []
+    finally:
+        if not (prev_dharma or "").strip():
+            if prev_dharma is None:
+                os.environ.pop("DHARMA_GAS_URL", None)
+            else:
+                os.environ["DHARMA_GAS_URL"] = prev_dharma
+
+
+def _download_visual_bank_safe(
+    file_id: str,
+    dest: Path,
+    gas_url: str,
+    repo_root: Path,
+    *,
+    min_bytes: int = 1000,
+) -> bool:
+    """Safely download a Visual Bank image by file_id without ever crashing offline."""
+    if not file_id or not gas_url:
+        return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    prev_dharma = os.environ.get("DHARMA_GAS_URL")
+    try:
+        _sc_dir = str(repo_root / "scripts")
+        if _sc_dir not in sys.path:
+            sys.path.insert(0, _sc_dir)
+        if not (prev_dharma or "").strip():
+            os.environ["DHARMA_GAS_URL"] = gas_url
+        import dharma_drive_sync as dds
+
+        ok = dds.download_visual_bank_image(str(file_id), dest)
+        return bool(ok and dest.is_file() and dest.stat().st_size > min_bytes)
+    except Exception as ex:
+        print(f"⚠️ [Mode 12 Visual Bank] Download '{dest.name}' failed: {str(ex)[:90]}", flush=True)
+        return False
+    finally:
+        if not (prev_dharma or "").strip():
+            if prev_dharma is None:
+                os.environ.pop("DHARMA_GAS_URL", None)
+            else:
+                os.environ["DHARMA_GAS_URL"] = prev_dharma
+
+
+def _parse_drive_bg_stem(filename: str) -> Tuple[str, bool, bool]:
+    """
+    Parse a Drive background filename into `(base_bg_id, has_16x9_suffix, has_bg_prefix)`.
+    Supports `<bg_id>.*`, `bg_<id>.*`, `bg_<id>_16x9.*`, `<id>_16x9.*`, and `-16x9` variants.
+    """
+    stem = Path(str(filename or "").strip()).stem.strip().lower()
+    if not stem:
+        return "", False, False
+    has_16x9 = bool(re.search(r"[_-]16x9$", stem))
+    if has_16x9:
+        stem = re.sub(r"[_-]16x9$", "", stem)
+    has_bg_prefix = stem.startswith("bg_") and len(stem) > 3
+    base_id = normalize_bg_id(stem)
+    return base_id, has_16x9, has_bg_prefix
+
+
+def _build_drive_bg_lookup(
+    drive_16x9_items: List[Dict[str, Any]],
+    drive_legacy_items: List[Dict[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    """
+    Build normalized Drive background lookup prioritizing landscape 16:9 assets:
+      1. `AFS_Visual_Bank/02_backgrounds_16x9/` (`<bg_id>.*`, `bg_<id>.*`, `bg_<id>_16x9.*`) -> priority=1, is_16x9=True
+      2. `AFS_Visual_Bank/02_backgrounds/` with explicit `_16x9` / `-16x9` suffix -> priority=2, is_16x9=True
+      4. Legacy `AFS_Visual_Bank/02_backgrounds/` (`bg_<id>.*` -> `<id>.*`) -> priority=4, is_16x9=False
+    """
+    lookup: Dict[str, Dict[str, Any]] = {}
+    best_rank: Dict[str, Tuple[int, int]] = {}
+
+    def _consider(item: Dict[str, Any], *, from_16x9_folder: bool) -> None:
+        if not isinstance(item, dict):
+            return
+        nm = str(item.get("name") or "").strip()
+        fid = str(item.get("id") or "").strip()
+        if not nm or not fid:
+            return
+        base_id, has_16x9, has_bg_prefix = _parse_drive_bg_stem(nm)
+        if not base_id:
+            return
+
+        if from_16x9_folder:
+            priority = 1
+            is_16x9 = True
+            source = "drive_02_backgrounds_16x9"
+            if not has_bg_prefix and not has_16x9:
+                sub_rank = 0
+            elif has_bg_prefix and not has_16x9:
+                sub_rank = 1
+            elif has_bg_prefix and has_16x9:
+                sub_rank = 2
+            else:
+                sub_rank = 3
+        elif has_16x9:
+            priority = 2
+            is_16x9 = True
+            source = "drive_02_backgrounds_16x9_suffix"
+            sub_rank = 0 if has_bg_prefix else 1
+        else:
+            priority = 4
+            is_16x9 = False
+            source = "drive_02_backgrounds"
+            sub_rank = 0 if has_bg_prefix else 1
+
+        rank = (priority, sub_rank)
+        if base_id not in best_rank or rank < best_rank[base_id]:
+            best_rank[base_id] = rank
+            entry = dict(item)
+            entry["bg_id"] = base_id
+            entry["priority"] = priority
+            entry["is_16x9"] = is_16x9
+            entry["source"] = source
+            lookup[base_id] = entry
+
+    for it in drive_16x9_items or []:
+        _consider(it, from_16x9_folder=True)
+    for it in drive_legacy_items or []:
+        _consider(it, from_16x9_folder=False)
+
+    return lookup
+
+
 def _ensure_missing_backgrounds(
     bible: Dict[str, Any],
     manifest: Dict[str, Any],
     asset_root: Path,
 ) -> List[str]:
     """
-    Hydrate/resolve every background ID referenced by the episode:
-    1. Already on disk via manifest -> keep.
-    2. Local file under `assets/cutout_drama/backgrounds/` or `assets/backgrounds/` (`bg_<id>.*` / `<id>.*`) -> register.
-    3. Drive `AFS_Visual_Bank/02_backgrounds` via `MODE12_GAS_URL` / `DHARMA_GAS_URL` -> download & register.
-    4. Deterministic semantic local fallback (closest existing local BG) so rendering never blanks or crashes.
+    Hydrate/resolve every background ID referenced by the episode in strict 16:9 priority order:
+    1. `AFS_Visual_Bank/02_backgrounds_16x9/` (`<bg_id>.*`, `bg_<id>.*`, `bg_<id>_16x9.*`) — upgrades even if local exists.
+    2. `AFS_Visual_Bank/02_backgrounds/` with explicit `_16x9` or `-16x9` suffix (`bg_<id>_16x9.*`, `<id>_16x9.*`) — upgrades even if local exists.
+    3. Local disk (`*_16x9.*` -> `bg_<id>.*` -> `<id>.*`) / existing manifest entry.
+    4. Legacy `AFS_Visual_Bank/02_backgrounds/` (`bg_<id>.*` -> `<id>.*`).
+    5. Deterministic semantic local fallback (`resolve_local_fallback_bg`).
     """
     bg_list = manifest.setdefault("backgrounds", [])
     by_norm: Dict[str, Dict[str, Any]] = {}
@@ -233,7 +387,7 @@ def _ensure_missing_backgrounds(
             by_norm[norm_b] = entry
             local_valid_ids.append(bid)
 
-    needed_ids: List[str] = []
+    referenced_ids: List[str] = []
     for ch in bible.get("chapters") or []:
         for sh in ch.get("shots") or []:
             raw_bg = str(sh.get("bg") or "").strip()
@@ -242,120 +396,326 @@ def _ensure_missing_backgrounds(
                 continue
             if norm_bg != raw_bg:
                 sh["bg"] = norm_bg
-            if norm_bg not in by_norm and norm_bg not in needed_ids:
-                needed_ids.append(norm_bg)
+            if norm_bg not in referenced_ids:
+                referenced_ids.append(norm_bg)
 
-    if not needed_ids:
+    if not referenced_ids:
         return []
 
     repo_root = Path(__file__).resolve().parents[2]
     local_dirs = [asset_root / "backgrounds", repo_root / "assets" / "backgrounds"]
     exts = (".png", ".jpg", ".jpeg", ".webp")
-    resolved: List[str] = []
-    still_missing: List[str] = []
+    gas_url = _effective_mode12_gas_url()
 
-    for bg_id in needed_ids:
-        found_local: Optional[Path] = None
-        for d in local_dirs:
-            if not d.is_dir():
-                continue
-            for stem in (bg_id, f"bg_{bg_id}"):
+    # Safely list both Drive 16:9 landscape folder and legacy 02_backgrounds folder
+    drive_16x9_items = _list_visual_bank_safe("02_backgrounds_16x9", gas_url, repo_root) if gas_url else []
+    drive_legacy_items = _list_visual_bank_safe("02_backgrounds", gas_url, repo_root) if gas_url else []
+    drive_lookup = _build_drive_bg_lookup(drive_16x9_items, drive_legacy_items)
+
+    def _find_local_bg(bg_id: str, stems: Tuple[str, ...]) -> Optional[Path]:
+        for stem in stems:
+            for d in local_dirs:
+                if not d.is_dir():
+                    continue
                 for ext in exts:
                     cand = d / f"{stem}{ext}"
                     if cand.is_file() and cand.stat().st_size > 1000:
-                        found_local = cand
-                        break
-                if found_local:
-                    break
-            if found_local:
-                break
-        if found_local:
+                        return cand
+        return None
+
+    resolved: List[str] = []
+    unresolved: List[str] = []
+
+    for bg_id in referenced_ids:
+        hit = drive_lookup.get(bg_id)
+        existing_entry = by_norm.get(bg_id)
+
+        # Priority 1 & 2: Drive 16:9 landscape BG upgrades even if bg_id already exists locally
+        if hit and hit.get("is_16x9") and gas_url:
+            ext = Path(str(hit["name"])).suffix.lower()
+            if ext not in exts:
+                ext = ".jpg"
+            is_upgrade = existing_entry is not None
+            dest_name = f"{bg_id}_16x9{ext}" if is_upgrade else f"{bg_id}{ext}"
+            dest = asset_root / "backgrounds" / dest_name
+            if _download_visual_bank_safe(str(hit["id"]), dest, gas_url, repo_root, min_bytes=1000):
+                rel_str = os.path.relpath(dest.resolve(), asset_root.resolve()).replace("\\", "/")
+                if is_upgrade:
+                    existing_entry["path"] = rel_str
+                    existing_entry["source"] = str(hit.get("source") or "drive_02_backgrounds_16x9")
+                else:
+                    entry = {
+                        "id": bg_id,
+                        "path": rel_str,
+                        "source": str(hit.get("source") or "drive_02_backgrounds_16x9"),
+                    }
+                    bg_list.append(entry)
+                    by_norm[bg_id] = entry
+                    local_valid_ids.append(bg_id)
+                resolved.append(bg_id)
+                print(
+                    f"🖼️ [Mode 12 BG Hydrate] {'Upgraded' if is_upgrade else 'Downloaded'} 16:9 '{hit['name']}' "
+                    f"({hit.get('source')}) -> {rel_str}",
+                    flush=True,
+                )
+                continue
+
+        # Priority 3: Local disk (`*_16x9.*` -> `bg_<id>.*` -> `<id>.*`) or existing manifest entry
+        if existing_entry is not None:
+            cur_path_low = str(existing_entry.get("path") or "").lower()
+            if "_16x9" not in cur_path_low and "-16x9" not in cur_path_low:
+                local_16x9 = _find_local_bg(bg_id, (f"{bg_id}_16x9", f"bg_{bg_id}_16x9"))
+                if local_16x9 is not None:
+                    rel_str = os.path.relpath(local_16x9.resolve(), asset_root.resolve()).replace("\\", "/")
+                    existing_entry["path"] = rel_str
+                    existing_entry["source"] = "local_disk_16x9"
+                    resolved.append(bg_id)
+            continue
+
+        found_local = _find_local_bg(
+            bg_id,
+            (f"{bg_id}_16x9", f"bg_{bg_id}_16x9", f"bg_{bg_id}", bg_id),
+        )
+        if found_local is not None:
             rel_str = os.path.relpath(found_local.resolve(), asset_root.resolve()).replace("\\", "/")
             entry = {"id": bg_id, "path": rel_str, "source": "local_disk"}
             bg_list.append(entry)
             by_norm[bg_id] = entry
             local_valid_ids.append(bg_id)
             resolved.append(bg_id)
-        else:
-            still_missing.append(bg_id)
+            continue
 
-    # Hydrate remaining backgrounds from Drive `AFS_Visual_Bank/02_backgrounds`
+        # Priority 4: Legacy Drive `AFS_Visual_Bank/02_backgrounds/` (`bg_<id>.*` -> `<id>.*`)
+        if hit and not hit.get("is_16x9") and gas_url:
+            ext = Path(str(hit["name"])).suffix.lower()
+            if ext not in exts:
+                ext = ".jpg"
+            dest = asset_root / "backgrounds" / f"{bg_id}{ext}"
+            if _download_visual_bank_safe(str(hit["id"]), dest, gas_url, repo_root, min_bytes=1000):
+                rel_str = os.path.relpath(dest.resolve(), asset_root.resolve()).replace("\\", "/")
+                entry = {"id": bg_id, "path": rel_str, "source": "drive_02_backgrounds"}
+                bg_list.append(entry)
+                by_norm[bg_id] = entry
+                local_valid_ids.append(bg_id)
+                resolved.append(bg_id)
+                print(
+                    f"🖼️ [Mode 12 BG Hydrate] Downloaded '{hit['name']}' from Drive 02_backgrounds -> {rel_str}",
+                    flush=True,
+                )
+                continue
+
+        unresolved.append(bg_id)
+
+    # Priority 5: Deterministic semantic local fallback for any BG unavailable on disk or Drive
+    for bg_id in unresolved:
+        fb_id = resolve_local_fallback_bg(bg_id, local_valid_ids)
+        fb_entry = by_norm.get(normalize_bg_id(fb_id))
+        if fb_entry and fb_entry.get("path"):
+            alias_entry = {"id": bg_id, "path": fb_entry["path"], "source": f"fallback:{fb_id}"}
+            bg_list.append(alias_entry)
+            by_norm[bg_id] = alias_entry
+            resolved.append(f"{bg_id}->{fb_id}")
+            print(
+                f"⚠️ [Mode 12 BG Hydrate] '{bg_id}' unavailable in Drive 02_backgrounds -> local fallback '{fb_id}'",
+                flush=True,
+            )
+
+    return resolved
+
+
+def _preregister_drive_props(
+    manifest: Dict[str, Any],
+    asset_root: Path,
+) -> List[str]:
+    """
+    Pre-register transparent PNG props listed in Drive `AFS_Visual_Bank/04_props/` (`prop_<id>.png` or `<id>.png`)
+    into `manifest["props"]` BEFORE `parse_script_markdown(...)` so valid Drive props are recognized by the parser
+    instead of being stripped as unknown props. Does NOT download files yet.
+    """
+    gas_url = _effective_mode12_gas_url()
+    if not gas_url:
+        return []
+    repo_root = Path(__file__).resolve().parents[2]
+    drive_items = _list_visual_bank_safe("04_props", gas_url, repo_root)
+    if not drive_items:
+        return []
+
+    props_list = manifest.setdefault("props", [])
+    existing: Dict[str, Dict[str, Any]] = {}
+    for entry in props_list:
+        if isinstance(entry, dict) and entry.get("id"):
+            norm_p = normalize_prop_id(str(entry["id"]))
+            if norm_p:
+                existing[norm_p] = entry
+
+    # Prefer .png and explicit `prop_` / exact names cleanly
+    best_drive: Dict[str, Tuple[int, Dict[str, Any]]] = {}
+    for item in drive_items:
+        if not isinstance(item, dict):
+            continue
+        nm = str(item.get("name") or "").strip()
+        fid = str(item.get("id") or "").strip()
+        if not nm or not fid:
+            continue
+        prop_id = normalize_prop_id(nm)
+        if not prop_id:
+            continue
+        is_png = Path(nm).suffix.lower() == ".png"
+        rank = 0 if is_png else 1
+        if prop_id not in best_drive or rank < best_drive[prop_id][0]:
+            best_drive[prop_id] = (rank, item)
+
+    preregistered: List[str] = []
+    for prop_id, (_rank, item) in best_drive.items():
+        nm = str(item.get("name") or "").strip()
+        fid = str(item.get("id") or "").strip()
+        cur = existing.get(prop_id)
+        if cur is None:
+            entry = {
+                "id": prop_id,
+                "path": f"props/{prop_id}.png",
+                "source": "drive_04_props_pending",
+                "drive_file_id": fid,
+                "drive_name": nm,
+            }
+            props_list.append(entry)
+            existing[prop_id] = entry
+            preregistered.append(prop_id)
+        else:
+            rel = str(cur.get("path") or "").strip()
+            on_disk = bool(rel and (asset_root / rel).is_file() and (asset_root / rel).stat().st_size > 100)
+            if not on_disk:
+                cur["drive_file_id"] = fid
+                cur["drive_name"] = nm
+
+    if preregistered:
+        print(
+            f"🧩 [Mode 12 Props] Pre-registered {len(preregistered)} Drive 04_props item(s): {', '.join(preregistered)}",
+            flush=True,
+        )
+    return preregistered
+
+
+def _ensure_missing_props(
+    bible: Dict[str, Any],
+    manifest: Dict[str, Any],
+    asset_root: Path,
+) -> List[str]:
+    """
+    Download ONLY the props actually referenced in the episode's shots from Drive `AFS_Visual_Bank/04_props/`
+    into `assets/cutout_drama/props/<prop_id>.png` and update `manifest["props"]`.
+    """
+    props_list = manifest.setdefault("props", [])
+    by_norm: Dict[str, Dict[str, Any]] = {}
+    for entry in props_list:
+        if isinstance(entry, dict) and entry.get("id"):
+            norm_p = normalize_prop_id(str(entry["id"]))
+            if norm_p:
+                by_norm[norm_p] = entry
+
+    referenced_props: List[str] = []
+    for ch in bible.get("chapters") or []:
+        for sh in ch.get("shots") or []:
+            norm_shot_props: List[str] = []
+            for raw_p in sh.get("props") or []:
+                pid = normalize_prop_id(str(raw_p or ""))
+                if not pid:
+                    continue
+                norm_shot_props.append(pid)
+                if pid not in referenced_props:
+                    referenced_props.append(pid)
+            sh["props"] = norm_shot_props
+
+    resolved: List[str] = []
+    still_missing: List[str] = []
+    props_dir = asset_root / "props"
+
+    for prop_id in referenced_props:
+        existing = by_norm.get(prop_id)
+        rel = str((existing or {}).get("path") or "").strip()
+        if rel and (asset_root / rel).is_file() and (asset_root / rel).stat().st_size > 100:
+            if existing is not None and existing.get("source") == "drive_04_props_pending":
+                existing["source"] = "local_disk"
+            continue
+
+        # Check local disk (`<prop_id>.png` / `prop_<prop_id>.png`) before hitting Drive
+        found_local: Optional[Path] = None
+        if props_dir.is_dir():
+            for stem in (prop_id, f"prop_{prop_id}"):
+                for ext in (".png", ".webp", ".jpg", ".jpeg"):
+                    cand = props_dir / f"{stem}{ext}"
+                    if cand.is_file() and cand.stat().st_size > 100:
+                        found_local = cand
+                        break
+                if found_local is not None:
+                    break
+        if found_local is not None:
+            rel_str = os.path.relpath(found_local.resolve(), asset_root.resolve()).replace("\\", "/")
+            if existing is not None:
+                existing["path"] = rel_str
+                existing["source"] = "local_disk"
+            else:
+                entry = {"id": prop_id, "path": rel_str, "source": "local_disk"}
+                props_list.append(entry)
+                by_norm[prop_id] = entry
+            resolved.append(prop_id)
+            continue
+
+        still_missing.append(prop_id)
+
     if still_missing:
         gas_url = _effective_mode12_gas_url()
-        drive_items: List[Dict[str, Any]] = []
-        if gas_url:
-            prev_dharma = os.environ.get("DHARMA_GAS_URL")
-            try:
-                _sc_dir = str(repo_root / "scripts")
-                if _sc_dir not in sys.path:
-                    sys.path.insert(0, _sc_dir)
-                if not (prev_dharma or "").strip():
-                    os.environ["DHARMA_GAS_URL"] = gas_url
-                import dharma_drive_sync as dds
+        repo_root = Path(__file__).resolve().parents[2]
+        drive_props_by_norm: Dict[str, Dict[str, Any]] = {}
+        need_drive_list = any(not str((by_norm.get(pid) or {}).get("drive_file_id") or "").strip() for pid in still_missing)
+        if need_drive_list and gas_url:
+            for item in _list_visual_bank_safe("04_props", gas_url, repo_root):
+                if not isinstance(item, dict):
+                    continue
+                nm = str(item.get("name") or "").strip()
+                fid = str(item.get("id") or "").strip()
+                if not nm or not fid:
+                    continue
+                pid = normalize_prop_id(nm)
+                if pid and pid not in drive_props_by_norm:
+                    drive_props_by_norm[pid] = item
 
-                drive_items = dds.list_visual_bank_images("02_backgrounds")
-            except Exception as ex:
-                print(f"⚠️ [Mode 12 BG Hydrate] Drive list 02_backgrounds skipped: {str(ex)[:90]}", flush=True)
-            finally:
-                if not (prev_dharma or "").strip():
-                    if prev_dharma is None:
-                        os.environ.pop("DHARMA_GAS_URL", None)
+        for prop_id in still_missing:
+            existing = by_norm.get(prop_id)
+            fid = str((existing or {}).get("drive_file_id") or "").strip()
+            d_name = str((existing or {}).get("drive_name") or f"{prop_id}.png").strip()
+            if not fid:
+                hit = drive_props_by_norm.get(prop_id)
+                if hit:
+                    fid = str(hit.get("id") or "").strip()
+                    d_name = str(hit.get("name") or d_name).strip()
+            if fid and gas_url:
+                dest = asset_root / "props" / f"{prop_id}.png"
+                if _download_visual_bank_safe(fid, dest, gas_url, repo_root, min_bytes=100):
+                    rel_str = os.path.relpath(dest.resolve(), asset_root.resolve()).replace("\\", "/")
+                    if existing is not None:
+                        existing["path"] = rel_str
+                        existing["source"] = "drive_04_props"
                     else:
-                        os.environ["DHARMA_GAS_URL"] = prev_dharma
+                        entry = {"id": prop_id, "path": rel_str, "source": "drive_04_props"}
+                        props_list.append(entry)
+                        by_norm[prop_id] = entry
+                    resolved.append(prop_id)
+                    print(
+                        f"🧩 [Mode 12 Prop Hydrate] Downloaded '{d_name}' from Drive 04_props -> {rel_str}",
+                        flush=True,
+                    )
 
-        drive_by_norm: Dict[str, Dict[str, Any]] = {}
-        for item in drive_items:
-            nm = str(item.get("name") or "").strip()
-            if not nm or not item.get("id"):
-                continue
-            stem_norm = normalize_bg_id(Path(nm).stem)
-            if stem_norm and stem_norm not in drive_by_norm:
-                drive_by_norm[stem_norm] = item
-
-        unresolved: List[str] = []
-        for bg_id in still_missing:
-            hit = drive_by_norm.get(bg_id)
-            if hit and gas_url:
-                ext = Path(str(hit["name"])).suffix.lower()
-                if ext not in exts:
-                    ext = ".jpg"
-                dest = asset_root / "backgrounds" / f"{bg_id}{ext}"
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                prev_dharma = os.environ.get("DHARMA_GAS_URL")
-                try:
-                    if not (prev_dharma or "").strip():
-                        os.environ["DHARMA_GAS_URL"] = gas_url
-                    import dharma_drive_sync as dds
-
-                    if dds.download_visual_bank_image(str(hit["id"]), dest) and dest.is_file() and dest.stat().st_size > 1000:
-                        rel_str = os.path.relpath(dest.resolve(), asset_root.resolve()).replace("\\", "/")
-                        entry = {"id": bg_id, "path": rel_str, "source": "drive_02_backgrounds"}
-                        bg_list.append(entry)
-                        by_norm[bg_id] = entry
-                        local_valid_ids.append(bg_id)
-                        resolved.append(bg_id)
-                        print(f"🖼️ [Mode 12 BG Hydrate] Downloaded '{hit['name']}' from Drive 02_backgrounds -> {rel_str}", flush=True)
-                        continue
-                except Exception as ex:
-                    print(f"⚠️ [Mode 12 BG Hydrate] Download '{bg_id}' failed: {str(ex)[:90]}", flush=True)
-                finally:
-                    if not (prev_dharma or "").strip():
-                        if prev_dharma is None:
-                            os.environ.pop("DHARMA_GAS_URL", None)
-                        else:
-                            os.environ["DHARMA_GAS_URL"] = prev_dharma
-            unresolved.append(bg_id)
-
-        # Deterministic semantic local fallback for any BG not present in Drive or offline
-        for bg_id in unresolved:
-            fb_id = resolve_local_fallback_bg(bg_id, local_valid_ids)
-            fb_entry = by_norm.get(normalize_bg_id(fb_id))
-            if fb_entry and fb_entry.get("path"):
-                alias_entry = {"id": bg_id, "path": fb_entry["path"], "source": f"fallback:{fb_id}"}
-                bg_list.append(alias_entry)
-                by_norm[bg_id] = alias_entry
-                resolved.append(f"{bg_id}->{fb_id}")
-                print(f"⚠️ [Mode 12 BG Hydrate] '{bg_id}' unavailable in Drive 02_backgrounds -> local fallback '{fb_id}'", flush=True)
+    # Prune any unreferenced/unhydrated pending Drive prop placeholders so manifest["props"] stays clean
+    props_list[:] = [
+        p
+        for p in props_list
+        if not (
+            isinstance(p, dict)
+            and p.get("source") == "drive_04_props_pending"
+            and not (str(p.get("path") or "").strip() and (asset_root / str(p["path"])).is_file())
+        )
+    ]
 
     return resolved
 
@@ -584,6 +944,7 @@ def run_pipeline(
                 queue_entry = _fetch_selected_story()
             if queue_entry and queue_entry.get("script_md"):
                 intake_source = "drive_queue"
+                _preregister_drive_props(manifest, asset_root)
                 bible = parse_script_markdown(queue_entry["script_md"], manifest=manifest)
                 if queue_entry.get("ep_id"):
                     bible["episode_id"] = queue_entry["ep_id"]
@@ -644,6 +1005,7 @@ def run_pipeline(
             if eff_mode == "auto_full" and use_queue and not eff_script_path:
                 queue_entry = _fetch_selected_story()
             if queue_entry and queue_entry.get("script_md"):
+                _preregister_drive_props(manifest, asset_root)
                 bible = parse_script_markdown(queue_entry["script_md"], manifest=manifest)
                 if queue_entry.get("ep_id"):
                     bible["episode_id"] = queue_entry["ep_id"]
@@ -704,11 +1066,17 @@ def run_pipeline(
         (out / "run_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return summary
 
-    # Hydrate Drive `02_backgrounds` (e.g. `cafe_day` / `bg_cafe_day.jpg`) & semantic local fallbacks
+    # Hydrate Drive `02_backgrounds_16x9` / `02_backgrounds` & semantic local fallbacks
     resolved_bgs = _ensure_missing_backgrounds(bible, manifest, asset_root)
     if resolved_bgs:
         summary["hydrated_backgrounds"] = resolved_bgs
         print(f"🖼️ [Mode 12 BG Hydrate] Resolved {len(resolved_bgs)} background(s): {', '.join(resolved_bgs)}", flush=True)
+
+    # Hydrate ONLY referenced transparent PNG props from Drive `04_props/`
+    resolved_props = _ensure_missing_props(bible, manifest, asset_root)
+    if resolved_props:
+        summary["hydrated_props"] = resolved_props
+        print(f"🧩 [Mode 12 Prop Hydrate] Resolved {len(resolved_props)} prop(s): {', '.join(resolved_props)}", flush=True)
 
     # Auto-resolve / auto-cutout any custom `> CAST:` or recurring/extra characters and register gender-locked voices
     resolved_cast = _ensure_missing_cast_sprites(bible, manifest, asset_root, upload_to_bank=deliver)

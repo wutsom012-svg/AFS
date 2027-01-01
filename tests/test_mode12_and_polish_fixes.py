@@ -1214,10 +1214,12 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
         self.assertTrue(all(to == (15, 120) for to in timeouts_seen), f"Expected (15, 120), got {timeouts_seen}")
         # 2 timed-out full-block calls + 2 successful split-half calls (no burning all 4 keys x 2 rounds!)
         self.assertEqual(len(timeouts_seen), 4)
-        # Voice and style directive prefix stayed 100% locked across all calls
+        # Voice stayed 100% locked and verbatim 3.8 TTS never leaked English "Say in " prefix
         self.assertEqual(set(voices_seen), {"Puck"})
-        style_prefixes = {p.splitlines()[0] for p in prompts_seen}
-        self.assertEqual(len(style_prefixes), 1, f"Style directive drifted across split halves: {style_prefixes}")
+        self.assertTrue(
+            all("Say in " not in p for p in prompts_seen),
+            f"English style prefix leaked into verbatim 3.8 TTS prompt: {prompts_seen}",
+        )
         # Joined duration includes both ~1.0s halves + 0.22s natural sentence pause (~2.22s)
         joined_dur = len(joined_samples) / float(am12.SAMPLE_RATE)
         self.assertGreaterEqual(joined_dur, 2.15)
