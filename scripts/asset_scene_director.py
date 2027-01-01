@@ -132,7 +132,7 @@ SHADIAN_VOICE_CAST: Dict[str, Dict[str, str]] = {
         "edge_voice": "th-TH-NiwatNeural",
         "edge_rate": "+4%",
         "edge_pitch": "-6Hz",
-        "label": "พี่ธรรม",
+        "label": "หลวงพี่ธรรม",
         "style_hint": "Calm grounded mature Thai male mentor",
     },
     "nen": {
@@ -178,7 +178,7 @@ def resolve_shadian_speaker_voice(speaker: str, *, scene_actors: Optional[List[D
         return "friend", dict(SHADIAN_VOICE_CAST["friend"])
     if any(k in raw_str for k in ("เมย์", "หญิง", "สาว", "แม่")):
         return "may", dict(SHADIAN_VOICE_CAST["may"])
-    if any(k in raw_str for k in ("พี่ธรรม", "ลุง", "ครู", "หัวหน้า")):
+    if any(k in raw_str for k in ("หลวงพี่ธรรม", "หลวงพี่", "พี่ธรรม", "ลุง", "ครู", "หัวหน้า")):
         return "dharma", dict(SHADIAN_VOICE_CAST["dharma"])
     if any(k in raw_str for k in ("เณร", "น้อง")):
         return "nen", dict(SHADIAN_VOICE_CAST["nen"])
@@ -1168,7 +1168,14 @@ def split_thai_subtitle_pages(text: str, max_chars: int = 48) -> List[str]:
 
     if cur.strip():
         pages.append(cur.strip())
-    return pages or [clean]
+    pages = pages or [clean]
+    try:
+        from thai_tts_normalizer import rebalance_thai_subtitle_orphans
+
+        pages = rebalance_thai_subtitle_orphans(pages, max_chars=limit) or pages
+    except Exception:
+        pass
+    return pages
 
 
 def build_plain_subtitle_cues(timings: List[Dict[str, Any]], *, max_chars: int = 48) -> List[Dict[str, Any]]:

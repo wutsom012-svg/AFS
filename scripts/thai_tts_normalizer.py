@@ -132,12 +132,13 @@ def _apply_mapping_single_pass(text: str, mapping: Dict[str, str]) -> str:
 
 
 COMMON_ACRONYM_TTS_MAP = (
-    ("TGAT/TPAT", "ทีแกท ทีแพท"),
-    ("TGAT", "ทีแกท"),
-    ("TPAT", "ทีแพท"),
+    ("TGAT/TPAT", "ทีแกต ทีแพต"),
+    ("TGAT", "ทีแกต"),
+    ("TPAT", "ทีแพต"),
     ("TCAS", "ทีแคส"),
     ("A-Level", "เอเลเวล"),
     ("O-NET", "โอเน็ต"),
+    ("calculus", "แคลคูลัส"),
 )
 
 # Mode 05 / Psychology Thai-English loanwords (applied cleanly across all modes)
@@ -277,3 +278,170 @@ def normalize_thai_exclamations_for_tts(text: str) -> str:
         s = pat.sub(repl, s)
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s
+
+
+# Shared Thai Subtitle Orphan-Word Guard (Modes 05/06/07/10/12):
+# Never end a non-final subtitle chunk on a hanging Thai connector or auxiliary.
+THAI_SUBTITLE_ORPHAN_ENDINGS = (
+    "กำลังจะ",
+    "ที่จะ",
+    "และ",
+    "แต่",
+    "ของ",
+    "กับ",
+    "เป็น",
+    "ว่า",
+    "ที่",
+    "ไม่",
+    "ได้",
+    "จะ",
+)
+
+# Common complete Thai words that happen to end with the same characters as an
+# orphan particle (e.g. "หน้าที่" ends with "ที่", "หัวใจ" etc.) so we do not
+# erroneously slice genuine compound nouns in half.
+_NON_ORPHAN_COMPOUND_SUFFIXES = (
+    "หน้าที่",
+    "พื้นที่",
+    "สถานที่",
+    "แผนที่",
+    "เต็มที่",
+    "เข้าที่",
+    "ถูกที่",
+    "ทุกที่",
+    "บางที่",
+    "ที่นี่",
+    "ที่นั่น",
+    "ที่ไหน",
+    "รายได้",
+    "ให้ได้",
+    "ไม่ได้",
+    "จำได้",
+    "ทำได้",
+    "อยู่ได้",
+    "รอดได้",
+    "ใจเย็น",
+    "จำเป็น",
+    "ไม่เป็น",
+    "ทำเป็น",
+    "ดูเป็น",
+    "ข้าวของ",
+    "เจ้าของ",
+    "สิ่งของ",
+    "ผู้ปกครอง",
+)
+
+_ORPHAN_LEADING_VOWELS = frozenset("เแโใไ")
+
+
+def _try_thai_tokenize_for_orphan(text: str):
+    try:
+        from pythainlp.tokenize import word_tokenize
+
+        return word_tokenize(text, engine="newmm", keep_whitespace=True)
+    except Exception:
+        return None
+
+
+def ends_with_thai_orphan_word(chunk: str) -> Optional[str]:
+    """
+    Return the hanging Thai connector/auxiliary at the end of ``chunk`` if ``chunk``
+    ends with one of ``THAI_SUBTITLE_ORPHAN_ENDINGS``, else ``None``.
+    """
+    s = str(chunk or "").rstrip()
+    if not s:
+        return None
+
+    # 1. Exact whitespace-separated trailing orphan word (highest confidence)
+    for w in THAI_SUBTITLE_ORPHAN_ENDINGS:
+        if s == w or s.endswith(" " + w):
+            return w
+
+    # 2. Avoid slicing inside recognized compound nouns/verbs (e.g. หน้าที่, สถานที่, เจ้าของ)
+    for safe_word in _NON_ORPHAN_COMPOUND_SUFFIXES:
+        if s.endswith(safe_word):
+            # Still catch explicit compound orphan phrases like "กำลังจะ" / "ที่จะ" if longer
+            if safe_word in ("ไม่ได้",):
+                # "ไม่ได้" at end of clause is a complete predicate ("ทำไม่ได้"), not a hanging "ได้"
+                return None
+            return None
+
+    # 3. Token-boundary check via pythainlp when available
+    toks = _try_thai_tokenize_for_orphan(s)
+    if toks:
+        non_ws = [t for t in toks if t and not t.isspace()]
+        if non_ws:
+            if len(non_ws) >= 2:
+                last2 = non_ws[-2] + non_ws[-1]
+                if last2 in ("กำลังจะ", "ที่จะ"):
+                    return last2
+            last1 = non_ws[-1]
+            if last1 in THAI_SUBTITLE_ORPHAN_ENDINGS:
+                return last1
+            # pythainlp tokenized the tail as a longer complete word (e.g. "เต็มที่", "กะทิ")
+            # unless it ends with multi-char compound "กำลังจะ"/"ที่จะ" glued to a prefix
+            for compound in ("กำลังจะ", "ที่จะ"):
+                if last1.endswith(compound) and len(last1) > len(compound):
+                    return compound
+            return None
+
+    # 4. Pure-regex fallback when pythainlp is unavailable
+    for w in THAI_SUBTITLE_ORPHAN_ENDINGS:
+        if s.endswith(w) and len(s) > len(w):
+            prev_ch = s[-len(w) - 1]
+            if prev_ch in _ORPHAN_LEADING_VOWELS:
+                continue
+            return w
+    return None
+
+
+def _join_orphan_with_next(orphan: str, nxt: str) -> str:
+    nxt_clean = str(nxt or "").lstrip()
+    if not nxt_clean:
+        return orphan
+    # Keep Thai orthography seamless (no phantom space between "กำลังจะ" + "เดิน")
+    if re.match(r"^[A-Za-z0-9]", nxt_clean):
+        return f"{orphan} {nxt_clean}"
+    return f"{orphan}{nxt_clean}"
+
+
+def rebalance_thai_subtitle_orphans(chunks, max_chars: int = 48):
+    """
+    Rebalance a list of Thai subtitle chunks so no non-final chunk ends with a
+    hanging connector/auxiliary (`กำลังจะ`, `ที่จะ`, `ว่า`, `ที่`, `และ`, `แต่`,
+    `ของ`, `กับ`, `เป็น`, `ไม่`, `ได้`, `จะ`).
+    """
+    out = [str(c or "").strip() for c in (chunks or []) if str(c or "").strip()]
+    if len(out) <= 1:
+        return out
+
+    limit = max(24, int(max_chars))
+    i = 0
+    while i < len(out) - 1:
+        moved_any = False
+        for _ in range(4):
+            cur = out[i]
+            orphan = ends_with_thai_orphan_word(cur)
+            if not orphan:
+                break
+            prefix = cur[: len(cur) - len(orphan)].rstrip()
+            if not prefix:
+                # Entire chunk is just the orphan word(s): prepend onto next chunk
+                out[i + 1] = _join_orphan_with_next(cur, out[i + 1])
+                out.pop(i)
+                moved_any = True
+                break
+            out[i] = prefix
+            out[i + 1] = _join_orphan_with_next(orphan, out[i + 1])
+            moved_any = True
+        if i >= len(out) - 1:
+            break
+        # If pulling orphan words left an ultra-short stub (<= 4 chars), fold into previous chunk if it fits
+        if moved_any and len(out[i]) <= 4 and i > 0 and len(out[i - 1]) + 1 + len(out[i]) <= limit + 10:
+            out[i - 1] = f"{out[i - 1]} {out[i]}".strip()
+            out.pop(i)
+            continue
+        i += 1
+
+    return [c for c in out if c]
+

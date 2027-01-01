@@ -163,12 +163,12 @@ class TestMode12VoiceLockAndThaiSubtitles(unittest.TestCase):
             self.assertNotIn("NEVER female", prompt)
             self.assertIn("แดงเถือก", prompt)
             self.assertIn("ทีแคส", prompt)
-            self.assertIn("ทีแกท", prompt)
-            self.assertIn("ทีแพท", prompt)
+            self.assertIn("ทีแกต", prompt)
+            self.assertIn("ทีแพต", prompt)
             self.assertIn("เอเลเวล", prompt)
 
         norm = am12.normalize_mode12_tts_text("แดงเถือก ทีแคส TGAT TPAT A-Level ม.6")
-        for expected in ("แดงเถือก", "ทีแคส", "ทีแกท", "ทีแพท", "เอเลเวล", "มอหก"):
+        for expected in ("แดงเถือก", "ทีแคส", "ทีแกต", "ทีแพต", "เอเลเวล", "มอหก"):
             self.assertIn(expected, norm)
 
     def test_thai_subtitle_zero_mid_word_breaks_on_target_phrases(self) -> None:

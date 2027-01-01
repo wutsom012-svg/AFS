@@ -554,20 +554,21 @@
     backdrop-filter: blur(4px);
   }
 
-  /* Subtle Top-Right Watermark */
+  /* Safe-Zone Top-Right Watermark (0.75 opacity inside subtle translucent dark pill) */
   #watermark {
     position: absolute;
-    right: 28px;
-    top: 22px;
+    right: 36px;
+    top: 28px;
     z-index: 72;
-    color: rgba(250, 245, 235, 0.62);
-    font-size: 22px;
+    color: rgba(255, 252, 245, 0.75);
+    font-size: 23px;
     font-weight: 700;
     letter-spacing: 0.4px;
-    padding: 5px 14px;
+    padding: 6px 16px;
     border-radius: 999px;
-    background: rgba(22, 16, 12, 0.34);
-    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    background: rgba(0, 0, 0, 0.38);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.60);
   }
 
   /* Clean 1-Line Cinema Thai Subtitle */
@@ -1839,10 +1840,21 @@
         dom.calX2.setAttribute('stroke-dashoffset', (48 * (1 - s2)).toFixed(1));
       }
 
+      const fallbackByProp = {
+        countdown_calendar: { tag: 'นับถอยหลังวันสอบ', headline: 'ทุกวันคือแต้มต่อ' },
+        exam_score_sheet: { tag: 'วิเคราะห์จุดอ่อนข้อสอบ', headline: 'เจาะจุดที่กินคะแนน' },
+        pencil_highlighter: { tag: 'แผนติวเข้มจุดอ่อน', headline: 'ขีดวงหัวข้อสำคัญ' },
+        alarm_clock: { tag: 'ติวเดือดกลางดึก', headline: 'แข่งกับเวลาทุกชั่วโมง' },
+        smartphone_tcas: { tag: 'เช็กเส้นตาย TCAS', headline: 'ทุกประกาศเปลี่ยนอนาคต' },
+        stack_books: { tag: 'คลังข้อสอบเก่า', headline: 'เก็บแต้มจากศูนย์ทีละบท' },
+      };
+      const fbProp = fallbackByProp[propId] || { tag: 'จุดเปลี่ยนสำคัญ', headline: 'ช่วงเวลาชี้ชะตา' };
+      const rawNarr = String(shot.narration || (shot.lines && shot.lines[0] && shot.lines[0].text) || '').trim();
+      const autoSub = rawNarr ? (rawNarr.length > 44 ? rawNarr.slice(0, 44).trim() + '…' : rawNarr) : fbProp.headline;
       const cap = shot.prop_caption || {
-        tag: 'จุดเปลี่ยนสำคัญ',
-        headline: 'เหลืออีก 30 วัน',
-        subline: 'ทุกชั่วโมงคือแต้มต่อของอนาคต',
+        tag: fbProp.tag,
+        headline: fbProp.headline,
+        subline: autoSub,
       };
       dom.propTag.textContent = cap.tag || '';
       dom.propHeadline.textContent = cap.headline || '';

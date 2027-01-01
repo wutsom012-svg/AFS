@@ -193,18 +193,24 @@ def auto_cutout_white_sticker_png(
     raw_img_bytes: bytes,
     *,
     target_h: int = 840,
-    border_px: float = 3.0,
+    border_px: float = 0.0,
+    use_rembg: bool = True,
 ) -> Image.Image:
     """
-    Auto-remove background to clean transparent RGBA PNG with a crisp thin white sticker outline.
-    Zero corner background leakage (`alpha == 0` at corners).
+    Auto-remove background to a clean borderless transparent RGBA PNG using foreground
+    alpha-matting, interior white-hole removal, and 1–2px edge decontamination.
+    Zero corner background leakage (`alpha == 0` at corners) and zero thick white sticker halos;
+    relies on soft CSS drop-shadow (unless `border_px > 0` is explicitly requested).
     """
     import diecut_raw_characters as drc
 
     im = Image.open(io.BytesIO(raw_img_bytes)).convert("RGBA")
-    cut = drc.strip_exterior_white_to_ink(im, white_thresh=232)
-    sticker = drc.build_studio_sticker(cut, target_h=max(240, int(target_h)), border_px=max(0.0, float(border_px)))
-    return sticker
+    eff_h = max(240, int(target_h))
+    eff_border = max(0.0, float(border_px))
+    cut = drc.clean_borderless_cutout_rgba(im, use_rembg=use_rembg, target_h=(None if eff_border > 0 else eff_h))
+    if eff_border > 0.0:
+        return drc.build_studio_sticker(cut, target_h=eff_h, border_px=eff_border)
+    return cut
 
 
 def _default_cf_flux_bytes(prompt: str, width: int = 768, height: int = 1024) -> Optional[bytes]:
@@ -261,7 +267,7 @@ def auto_generate_and_cutout_character(
     upload_to_bank: bool = True,
     flux_generator: Optional[Callable[[str, int, int], Optional[bytes]]] = None,
     target_h: int = 840,
-    border_px: float = 3.0,
+    border_px: float = 0.0,
 ) -> Dict[str, Any]:
     """
     Resolve or auto-generate transparent PNG cutouts for one `> CAST:` character.

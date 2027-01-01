@@ -202,17 +202,128 @@ _EMOTION_POP_FX: Dict[str, str] = {
 }
 
 
+_PROP_TAG_LABELS: Dict[str, Tuple[str, str]] = {
+    "countdown_calendar": ("นับถอยหลังวันสอบ", "ทุกวันคือแต้มต่อ"),
+    "exam_score_sheet": ("วิเคราะห์จุดอ่อนข้อสอบ", "เจาะจุดที่กินคะแนน"),
+    "pencil_highlighter": ("แผนติวเข้มจุดอ่อน", "ขีดวงหัวข้อสำคัญ"),
+    "alarm_clock": ("ติวเดือดกลางดึก", "แข่งกับเวลาทุกชั่วโมง"),
+    "smartphone_tcas": ("เช็กเส้นตาย TCAS", "ทุกประกาศเปลี่ยนอนาคต"),
+    "stack_books": ("คลังข้อสอบเก่า", "เก็บแต้มจากศูนย์ทีละบท"),
+    "coffee_cup": ("คืนสู้ไม่ถอย", "ลุยต่อจนกว่าจะเข้าใจ"),
+    "hanging_id_tag": ("ข้อมูลตัวละคร", "จุดเริ่มต้นของเส้นทาง"),
+}
+
+
+def derive_dynamic_prop_caption(
+    shot: Dict[str, Any],
+    *,
+    chapter_title: str = "",
+) -> Dict[str, str]:
+    """
+    Build a context-specific `prop_closeup` side-card (`tag`, `headline`, `subline`)
+    from the shot's props, narration lines, and background — NEVER hardcoding
+    `"เหลืออีก 30 วัน"` across unrelated shots (`ch01_s02`, `ch02_s04`, `ch03_s02`).
+    """
+    import re as _re
+
+    existing = shot.get("prop_caption")
+    if isinstance(existing, dict) and any(str(existing.get(k) or "").strip() for k in ("tag", "headline", "subline")):
+        return {
+            "tag": str(existing.get("tag") or "").strip(),
+            "headline": str(existing.get("headline") or "").strip(),
+            "subline": str(existing.get("subline") or "").strip(),
+        }
+
+    props = [str(p or "").strip().lower() for p in (shot.get("props") or []) if str(p or "").strip()]
+    if not props and shot.get("prop_id"):
+        props = [str(shot.get("prop_id") or "").strip().lower()]
+    primary_prop = props[0] if props else "countdown_calendar"
+    bg = str(shot.get("bg") or "").strip().lower()
+    raw_lines = [str(ln.get("text") or "").strip() for ln in (shot.get("lines") or []) if isinstance(ln, dict) and ln.get("text")]
+    combined = " ".join(raw_lines).strip() or str(shot.get("narration") or "").strip()
+
+    default_tag, default_hl = _PROP_TAG_LABELS.get(primary_prop, ("จุดเปลี่ยนสำคัญ", "ช่วงเวลาชี้ชะตา"))
+    tag = default_tag
+    headline = default_hl
+
+    # Extract specific high-signal headline from the actual shot narration & props
+    m_days_num = _re.search(r"เหลือ(?:เวลา|อีก)?\s*(\d+)\s*วัน", combined)
+    m_score = _re.search(r"(\d{1,3})\s*(?:/|เต็ม)\s*100", combined)
+    if "แคลคูลัส" in combined and "ความน่าจะเป็น" in combined:
+        tag = "แผนติวเข้มจุดอ่อน"
+        headline = "แคลคูลัส & ความน่าจะเป็น"
+    elif "แคลคูลัส" in combined:
+        tag = "เจาะลึกบทหิน"
+        headline = "ลุยแคลคูลัสเต็มระบบ"
+    elif "สี่ทุ่ม" in combined and ("สามสิบแปด" in combined or "38" in combined):
+        tag = "ติวเดือดกลางดึก"
+        headline = "สี่ทุ่มตรง • 38/100"
+    elif m_score:
+        tag = "ผลสอบจำลองล่าสุด"
+        headline = f"คะแนน {m_score.group(1)}/100"
+    elif "สามสิบแปด" in combined and "คะแนน" in combined:
+        tag = "ผลสอบจำลองล่าสุด"
+        headline = "คะแนน 38/100"
+    elif m_days_num:
+        tag = "นับถอยหลังวันสอบ"
+        headline = f"เหลืออีก {m_days_num.group(1)} วัน"
+    elif "สามสิบวัน" in combined and primary_prop in ("countdown_calendar", "wall_calendar_30"):
+        tag = "นับถอยหลังวันสอบ"
+        headline = "นับถอยหลัง 30 วัน"
+    elif "ยี่สิบเก้า" in combined or "29 วัน" in combined:
+        tag = "นับถอยหลังวันสอบ"
+        headline = "เหลืออีก 29 วัน"
+    elif "ตารางอ่านหนังสือ" in combined or "planner" in primary_prop:
+        tag = "วางแผนติวเข้ม"
+        headline = "ตารางอ่านหนังสือใหม่"
+    elif "คะแนนสอบ" in combined or "ข้อสอบเก่า" in combined or "exam_paper" in primary_prop:
+        tag = "วิเคราะห์ข้อสอบเก่า"
+        headline = "แกะจุดพลาดจากคะแนน"
+    elif "สี่ทุ่ม" in combined or "เที่ยงคืน" in combined or bg == "bedroom_desk_night":
+        tag = "คืนอ่านหนังสือเดือด"
+        headline = "เก็บแต้มทีละข้อ"
+    elif "exam_score_sheet" in props or "pencil_highlighter" in props:
+        tag = "วิเคราะห์จุดอ่อนข้อสอบ"
+        headline = "ขีดวงจุดกินคะแนน"
+    elif chapter_title:
+        clean_ch = _re.sub(r"^บทที่\s*\d+\s*[:：\-]?\s*", "", str(chapter_title)).strip()
+        if clean_ch:
+            headline = clean_ch[:24]
+
+    # Build crisp subline directly from the shot's first narration sentence (unique per shot!)
+    subline = ""
+    if combined:
+        first_part = _re.split(r"\s{2,}|(?<=[\u0E00-\u0E7F])\s+(?=(?:แต่|และ|เพราะ|ส่วน|รอบนี้|สามบทนี้))", combined)[0].strip()
+        cand = first_part if len(first_part) >= 14 else combined
+        if len(cand) > 46:
+            # Trim cleanly at space if available
+            cut = cand[:46]
+            if " " in cut[20:]:
+                cut = cut.rsplit(" ", 1)[0]
+            subline = cut.strip() + "…"
+        else:
+            subline = cand
+    if not subline:
+        subline = default_hl
+
+    return {"tag": tag, "headline": headline, "subline": subline}
+
+
 def prepare_stage_chapter_payload(chapter_timeline: Dict[str, Any]) -> Dict[str, Any]:
     """
     Ensure every shot passed into `template.html` has an explicit per-line `speaker_cues`
     timeline (`active_speaker`, `type`, `emotion`, `framing`, `emotion_fx`, `start_sec`, `end_sec`)
-    for dynamic Close-up / Two-shot / Wide camera cuts and subtle comic emotion pop-ins.
+    for dynamic Close-up / Two-shot / Wide camera cuts, subtle comic emotion pop-ins,
+    and dynamic per-shot `prop_caption` metadata for `prop_closeup` shots.
     """
     out = dict(chapter_timeline)
+    ch_title = str(chapter_timeline.get("title") or "").strip()
     norm_shots: List[Dict[str, Any]] = []
     for sh in chapter_timeline.get("shots", []):
         sh_copy = dict(sh)
         tpl = str(sh_copy.get("template") or "two_shot_dialogue").strip().lower()
+        if tpl == "prop_closeup":
+            sh_copy["prop_caption"] = derive_dynamic_prop_caption(sh_copy, chapter_title=ch_title)
         chars = sh_copy.get("characters") or []
         char_count = len(chars)
         cues = sh_copy.get("speaker_cues")
@@ -323,6 +434,66 @@ def _preload_urls_on_page(page, urls: List[str], *, strict: bool = True) -> List
     return failed
 
 
+def build_chapter_ffmpeg_cmd(
+    audio_wav: Path,
+    out_mp4: Path,
+    *,
+    fps: int = FPS,
+) -> List[str]:
+    """
+    Build the optimized Mode 12 2.5D animation H.264/AAC FFmpeg encode command:
+    `-c:v libx264 -crf 24 -preset medium -maxrate 1400k -bufsize 2800k -pix_fmt yuv420p -movflags +faststart`
+    keeps a 3–4 min 1080p 24fps episode crisp at ~22–34 MB (fitting cleanly under both
+    the 38 MB GAS upload limit and the 50 MB Telegram video limit).
+    """
+    return [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "mjpeg",
+        "-framerate",
+        str(fps),
+        "-i",
+        "pipe:0",
+        "-i",
+        str(audio_wav),
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-c:v",
+        "libx264",
+        "-crf",
+        "24",
+        "-preset",
+        "medium",
+        "-maxrate",
+        "1400k",
+        "-bufsize",
+        "2800k",
+        "-pix_fmt",
+        "yuv420p",
+        "-r",
+        str(fps),
+        "-c:a",
+        "aac",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-b:a",
+        "128k",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        str(out_mp4),
+    ]
+
+
 def render_chapter_mp4(
     page,
     chapter_timeline: Dict[str, Any],
@@ -353,49 +524,7 @@ def render_chapter_mp4(
         },
     )
 
-    ffmpeg_cmd = [
-        "ffmpeg",
-        "-y",
-        "-v",
-        "error",
-        "-f",
-        "image2pipe",
-        "-vcodec",
-        "mjpeg",
-        "-framerate",
-        str(fps),
-        "-i",
-        "pipe:0",
-        "-i",
-        str(audio_wav),
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a:0",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "19",
-        "-pix_fmt",
-        "yuv420p",
-        "-r",
-        str(fps),
-        "-c:a",
-        "aac",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        "-b:a",
-        "192k",
-        "-shortest",
-        "-movflags",
-        "+faststart",
-        str(out_mp4),
-    ]
-
+    ffmpeg_cmd = build_chapter_ffmpeg_cmd(audio_wav=audio_wav, out_mp4=out_mp4, fps=fps)
     proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
     try:
@@ -421,14 +550,25 @@ def derive_thumbnail_headline(title: str) -> Tuple[str, str]:
     """
     Extract a punchy 2-4 word mobile-readable Thai primary headline and short accent kicker
     from a Mode 12 story title for the @lhoplay high-CTR thumbnail layout.
+    Always preserves `/` intact (e.g. `Day 1/30` instead of `Day 1 30`).
     """
     raw = str(title or "").strip()
     if not raw:
         return ("30 วันก่อนสอบ", "ย้อนเวลาพลิกชีวิต")
 
-    # Fast high-CTR match for countdown / exam comeback topics (e.g. "ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level")
     import re as _re
 
+    # Preserve `Day N/M` titles intact with `/` (e.g. "Day 1/30: ตื่นมาในห้องสอบจำลองที่เวลาเริ่มนับถอยหลัง")
+    m_day_slash = _re.search(r"\b(Day\s*\d+\s*/\s*\d+)\b", raw, flags=_re.IGNORECASE)
+    if m_day_slash:
+        day_label = _re.sub(r"\s*/\s*", "/", _re.sub(r"\s+", " ", m_day_slash.group(1))).strip()
+        # Normalize capitalization to clean `Day 1/30`
+        day_label = _re.sub(r"^day\b", "Day", day_label, flags=_re.IGNORECASE)
+        after = raw[m_day_slash.end() :].lstrip(" :：|-–—•").strip()
+        kicker = after if after else "ย้อนเวลาพลิกชีวิต!"
+        return (day_label, kicker)
+
+    # Fast high-CTR match for countdown / exam comeback topics (e.g. "ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level")
     m_days = _re.search(r"(\d+\s*วัน)", raw)
     if m_days:
         days_tok = _re.sub(r"\s+", " ", m_days.group(1)).strip()
@@ -437,8 +577,8 @@ def derive_thumbnail_headline(title: str) -> Tuple[str, str]:
             return (f"{days_tok}ก่อนสอบ", kicker)
         return (f"{days_tok}เปลี่ยนชีวิต", "ห้ามพลาดตอนจบ!")
 
-    # General fallback: split into clean short Thai phrases (2-4 punchy words)
-    cleaned = _re.sub(r"[|•\-–—:&/]+", " ", raw)
+    # General fallback: split into clean short Thai phrases while preserving `/` intact
+    cleaned = _re.sub(r"[|•\-–—:&]+", " ", raw)
     tokens = [tok.strip() for tok in cleaned.split() if tok.strip()]
     if not tokens:
         return ("30 วันก่อนสอบ", "ย้อนเวลาพลิกชีวิต")

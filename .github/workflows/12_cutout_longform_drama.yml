@@ -47,6 +47,11 @@ on:
         required: false
         type: boolean
         default: true
+      episode_id:
+        description: '9. รหัสตอนจากคิว Drive เช่น S01_DAY01 (เว้นว่าง = หยิบ SCRIPT_READY ถัดไป)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -105,6 +110,7 @@ jobs:
           INPUT_WATERMARK: ${{ inputs.watermark_handle || '@mititamnan' }}
           INPUT_DRIVE_SUBFOLDER: ${{ inputs.drive_subfolder || '12_ละครยาว_25D' }}
           INPUT_SEND_DELIVERY: ${{ inputs.send_delivery }}
+          MODE12_EPISODE_ID: ${{ inputs.episode_id || '' }}
         run: |
           DELIVER_FLAG=""
           if [ "$INPUT_SEND_DELIVERY" = "true" ]; then
@@ -114,6 +120,10 @@ jobs:
           if [ -n "$INPUT_SCRIPT_PATH" ]; then
             SCRIPT_ARGS=(--script_path "$INPUT_SCRIPT_PATH")
           fi
+          EP_ARGS=()
+          if [ -n "$MODE12_EPISODE_ID" ]; then
+            EP_ARGS=(--episode_id "$MODE12_EPISODE_ID")
+          fi
           python -m engine.cutout_drama.run_mode12 \
             --mode "$INPUT_MODE" \
             --topic "$INPUT_TOPIC" \
@@ -122,6 +132,7 @@ jobs:
             --drive_subfolder "$INPUT_DRIVE_SUBFOLDER" \
             --output_dir output/mode12_run \
             "${SCRIPT_ARGS[@]}" \
+            "${EP_ARGS[@]}" \
             $DELIVER_FLAG
 
       - name: Upload Mode 12 Output Pack Artifact (7d)

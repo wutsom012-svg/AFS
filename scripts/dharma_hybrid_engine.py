@@ -234,6 +234,26 @@ CHAR_META = {
         "hair": (41, 37, 36),
         "hair_hi": (87, 83, 78),
     },
+    "nen": {
+        "label": "เณรน้อย",
+        "accent": (251, 191, 36),
+        "shirt": (217, 119, 6),
+        "shirt_dark": (180, 83, 9),
+        "skin": (253, 219, 188),
+        "skin_shadow": (235, 188, 152),
+        "hair": (41, 37, 36),
+        "hair_hi": (87, 83, 78),
+    },
+    "dharma": {
+        "label": "หลวงพี่ธรรม",
+        "accent": (245, 158, 11),
+        "shirt": (180, 83, 9),
+        "shirt_dark": (120, 53, 15),
+        "skin": (252, 224, 198),
+        "skin_shadow": (232, 194, 162),
+        "hair": (41, 37, 36),
+        "hair_hi": (87, 83, 78),
+    },
 }
 
 PILOT_TON_SCRIPT = {
@@ -1131,10 +1151,31 @@ def analyze_audio_and_subtitles(wav_path: Path, raw_text: str):
         mouth_states.append(st)
 
     try:
+        from thai_tts_normalizer import rebalance_thai_subtitle_orphans as _rebalance_orphans
+    except Exception:
+        _rebalance_orphans = None
+
+    try:
         from gemini_stt_sync import align_subtitles_with_gemini_stt
         _stt_tl = align_subtitles_with_gemini_stt(wav_path, raw_text, dur)
         if _stt_tl:
-            return dur, mouth_states, [(s, e, sanitize_display_text(t)) for (s, e, t) in _stt_tl if sanitize_display_text(t)]
+            cleaned_stt = [(s, e, sanitize_display_text(t)) for (s, e, t) in _stt_tl if sanitize_display_text(t)]
+            if _rebalance_orphans is not None and len(cleaned_stt) >= 2:
+                reb_texts = _rebalance_orphans([t for _, _, t in cleaned_stt], max_chars=44)
+                if len(reb_texts) == len(cleaned_stt):
+                    cleaned_stt = [(cleaned_stt[i][0], cleaned_stt[i][1], reb_texts[i]) for i in range(len(reb_texts))]
+                elif reb_texts:
+                    t0, t1 = cleaned_stt[0][0], cleaned_stt[-1][1]
+                    span = max(0.4, t1 - t0)
+                    tot_c = max(1, sum(len(x) for x in reb_texts))
+                    cur_t = t0
+                    rebuilt = []
+                    for ri, rt in enumerate(reb_texts):
+                        nxt_t = t1 if ri == len(reb_texts) - 1 else cur_t + span * (len(rt) / float(tot_c))
+                        rebuilt.append((cur_t, nxt_t, rt))
+                        cur_t = nxt_t
+                    cleaned_stt = rebuilt
+            return dur, mouth_states, cleaned_stt
     except Exception:
         pass
 
@@ -1178,6 +1219,17 @@ def analyze_audio_and_subtitles(wav_path: Path, raw_text: str):
             final_phrases.append({"text": " ".join(words[best_i:]).strip(), "pause_after": ph["pause_after"]})
         else:
             final_phrases.append(ph)
+
+    if _rebalance_orphans is not None and len(final_phrases) >= 2:
+        reb = _rebalance_orphans([p["text"] for p in final_phrases], max_chars=44)
+        if reb:
+            final_phrases = [
+                {
+                    "text": rt,
+                    "pause_after": final_phrases[min(ri, len(final_phrases) - 1)]["pause_after"],
+                }
+                for ri, rt in enumerate(reb)
+            ]
 
     active_idx = np.where(arr > peak * 0.08)[0]
     if len(active_idx) >= 2:
@@ -2673,7 +2725,7 @@ STORY_MODE_PRESETS = {'TRIPITAKA_SERIES': {'name': 'สารคดีพระ�
                                           '(กลีบดอกบัวร่วง, คลื่นน้ำใต้แสงจันทร์, ควันธูป, ละอองทอง, '
                                           'เงาเมฆ)'},
  'WALK_NEN_DHARMA': {'name': 'เดินคุย 2.5D (เณรน้อยถามซื่อแต่แทงทะลุเกราะผู้ใหญ่ & '
-                             'พี่ธรรมตอบด้วยอุปมาเฉียบคม)',
+                             'หลวงพี่ธรรมตอบด้วยอุปมาเฉียบคม)',
                      'shots_per_scene': 1,
                      'scenes_count': 7,
                      'allow_bullet_card': True,
@@ -2682,29 +2734,31 @@ STORY_MODE_PRESETS = {'TRIPITAKA_SERIES': {'name': 'สารคดีพระ�
                                    'clouds, Studio Ghibli serene mood, completely empty deserted pathway, '
                                    'vacant peaceful scenery, pure uninhabited background art, clean open '
                                    'foreground road, no text, vertical 9:16',
-                     'seeds': ["เณรน้อยถามพี่ธรรมว่า 'ทำไมโยมผู้ใหญ่มีนาฬิกาแพงๆ เต็มข้อมือ "
+                     'seeds': ["เณรน้อยถามหลวงพี่ว่า 'หลวงพี่ครับ ทำไมโยมผู้ใหญ่มีนาฬิกาแพงๆ เต็มข้อมือ "
                                "แต่ทุกคนบ่นว่าไม่มีเวลาเลยครับ' -> อัปปมาทธรรม + ภัทเทกรัตตสูตร (MN 131)",
-                               "เณรน้อยสงสัยว่า 'ทำไมคนเราถึงเจ็บกับคอมเมนต์ของคนแปลกหน้าในมือถือ "
+                               "เณรน้อยสงสัยถามหลวงพี่ว่า 'หลวงพี่ครับ ทำไมคนเราถึงเจ็บกับคอมเมนต์ของคนแปลกหน้าในมือถือ "
                                "มากกว่าคำชมของแม่ที่นั่งอยู่ข้างๆ ครับ' -> โลกธรรม 8 (AN 8.6)",
-                               "เณรน้อยถามว่า 'ถ้าความโกรธมันร้อน ทำไมคนถึงชอบเก็บเรื่องให้โกรธมาเล่าซ้ำๆ "
+                               "เณรน้อยถามหลวงพี่ว่า 'หลวงพี่ครับ ถ้าความโกรธมันร้อน ทำไมคนถึงชอบเก็บเรื่องให้โกรธมาเล่าซ้ำๆ "
                                "เหมือนกลัวไฟมันดับครับ' -> โกธนาสูตร + ธรรมบท คาถา 5",
-                               "เณรน้อยเห็นคนอธิษฐานขอพรยาวเหยียดแล้วถามว่า 'พระพุทธเจ้าเคยแจกพรไหมครับ "
+                               "เณรน้อยเห็นคนอธิษฐานขอพรยาวเหยียดแล้วถามหลวงพี่ว่า 'หลวงพี่ครับ พระพุทธเจ้าเคยแจกพรไหมครับ "
                                "หรือพระองค์สอนให้สร้างเหตุเอง' -> กัมมัสสกตา + มงคลสูตร",
-                               "เณรน้อยถามว่า 'ทำไมโยมหลายคนมาวัดเพื่อขอให้ได้ของเพิ่ม "
+                               "เณรน้อยถามหลวงพี่ว่า 'หลวงพี่ครับ ทำไมโยมหลายคนมาวัดเพื่อขอให้ได้ของเพิ่ม "
                                "ทั้งที่หน้าประตูวัดเขียนว่าปล่อยวางครับ' -> ตัณหา vs ฉันทะ"],
-                     'director_brief': "เขียนบทสนทนาระหว่าง 'เณรน้อย' กับ 'พี่ธรรม' (ฟีลอบอุ่น น่ารัก "
+                     'director_brief': "เขียนบทสนทนาระหว่าง 'เณรน้อย' กับ 'หลวงพี่ธรรม' (ฟีลอบอุ่น น่ารัก "
                                        'แต่คำถามคมเหมือนมีดผ่าตัดใจ):\n'
                                        '- ซีน 1 (Cold Open): เปิดด้วยคำถามไร้เดียงสาของเณรน้อยที่ '
                                        "'แทงทะลุความย้อนแย้งของผู้ใหญ่ยุคนี้' ตั้งแต่ประโยคแรกทันที!\n"
                                        '- ซีน 2-5 (Sharp Metaphor): '
-                                       "พี่ธรรมห้ามตอบแบบท่องตำราหรือบรรยายวิชาการ ให้ตอบด้วย 'อุปมาใกล้ตัว "
+                                       "หลวงพี่ธรรมห้ามตอบแบบท่องตำราหรือบรรยายวิชาการ ให้ตอบด้วย 'อุปมาใกล้ตัว "
                                        "1 อย่างที่เห็นภาพชัดทันที' (เช่น ถ่านไฟในมือ, ก้อนหินในรองเท้า, "
                                        'แก้วน้ำขุ่น) แล้วเชื่อมเข้าพระสูตรจริงจากพระไตรปิฎก\n'
                                        '- ซีน 6-7 (Warm Punchline): เณรน้อยสรุปแบบซื่อๆ แต่บาดใจผู้ใหญ่ + '
-                                       'bullet_card 3 ข้อสั้นๆ ใช้งานได้จริง\n'
+                                       'bullet_card 3 ข้อสั้นๆ ใช้งานได้จริง (ห้ามใส่เลขนำหน้า 1. 2. 3. ในข้อความข้อ เพราะการ์ดมีเลข 01 02 03 อยู่แล้ว)\n'
+                                       "- สรรพนามและหางเสียงบังคับ: เณรน้อยเรียกพระพี่เลี้ยงว่า 'หลวงพี่' และลงท้ายสุภาพด้วย 'ครับ' เสมอ | "
+                                       "หลวงพี่ธรรมพูดแบบพระสงฆ์อบอุ่น ลงท้ายและปิดท้ายด้วย 'นะโยม' หรือ 'เจริญพร' ห้ามลงท้าย 'ครับ' หรือ 'นะครับ'\n"
                                        "- บังคับใช้เฉพาะ speaker='nen' (speaker_name='เณรน้อย', "
                                        "voice_preset='friend_excited') และ speaker='dharma' "
-                                       "(speaker_name='พี่ธรรม', voice_preset='narrator_warm')"},
+                                       "(speaker_name='หลวงพี่ธรรม', voice_preset='narrator_warm')"},
  'WALK_TON_FRIEND': {'name': 'เดินคุย 2.5D (ต้น & เพื่อน: บทสนทนาหนังอินดี้ GDH + Subtext แทงใจ + '
                              'หักมุมธรรมะเนียนๆ)',
                      'shots_per_scene': 1,
@@ -3183,11 +3237,11 @@ def generate_cinematic_v5_script(story_mode_key: str, custom_idea: str = "", ep_
         + f"บทต้นฉบับ:\n{source_material}\n\n"
         + "กฎจัดรูป JSON (เข้มงวด 100%):\n"
         + ("1. คงภาษาพูดคุยธรรมชาติ จังหวะไวและคม คุมความยาว text ซีนละ 65-125 ตัวอักษร ใส่ [pause] เฉพาะจังหวะจบประโยคยาว (ทุก 45-65 ตัวอักษร) ห้ามใส่ HTML หรือ *\n" if story_mode_key.startswith("WALK_") else "1. คงภาษาพูดธรรมชาติและความคม คุมความยาว text ซีนละ 70-135 ตัวอักษร ใส่ [pause] คั่นทุก 24-38 ตัวอักษร ห้ามใส่ HTML หรือ *\n")
-        + ("2. แยก speaker ให้ตรงตัวละครโหมดเณรน้อย: เณรน้อยใช้ speaker='nen', speaker_name='เณรน้อย', voice_preset='friend_excited' | พี่ธรรมใช้ speaker='dharma', speaker_name='พี่ธรรม', voice_preset='narrator_warm' ห้ามปนบท 2 คนในซีนเดียว\n" if story_mode_key == "WALK_NEN_DHARMA" else "2. แยก speaker ให้ตรงเพศ/ตัวละคร: 'friend' (เพื่อน/เมย์ ใช้ voice_preset='friend_excited'), 'ton' (ต้น ใช้ voice_preset='ton_smug'), 'narrator' (ผู้เล่า ใช้ voice_preset='narrator_warm') ห้ามปนบท 2 คนในซีนเดียว\n")
-        + "3. เลือกซีนพีก 1-2 ซีนใส่ hero_quote (สั้นคมไม่เกิน 22 ตัวอักษร) ซีนอื่นปล่อย hero_quote เป็น ''\n"
+        + ("2. แยก speaker ให้ตรงตัวละครโหมดเณรน้อย: เณรน้อยใช้ speaker='nen', speaker_name='เณรน้อย', voice_preset='friend_excited' (เรียกพระพี่เลี้ยงว่า 'หลวงพี่' และลงท้าย 'ครับ') | หลวงพี่ธรรมใช้ speaker='dharma', speaker_name='หลวงพี่ธรรม', voice_preset='narrator_warm' (ใช้ภาษาพระสงฆ์ ลงท้ายและปิดท้ายด้วย 'นะโยม' หรือ 'เจริญพร' ห้ามลงท้าย 'ครับ') ห้ามปนบท 2 คนในซีนเดียว\n" if story_mode_key == "WALK_NEN_DHARMA" else "2. แยก speaker ให้ตรงเพศ/ตัวละคร: 'friend' (เพื่อน/เมย์ ใช้ voice_preset='friend_excited'), 'ton' (ต้น ใช้ voice_preset='ton_smug'), 'narrator' (ผู้เล่า ใช้ voice_preset='narrator_warm') ห้ามปนบท 2 คนในซีนเดียว\n")
+        + "3. เลือกซีนพีก 1-2 ซีนใส่ hero_quote (สั้นคมไม่เกิน 22 ตัวอักษร) ซีนอื่นปล่อย hero_quote เป็น '' (ห้ามใส่ hero_quote ซ้อนในซีนที่มี bullet_card)\n"
         + (f"4. ทุกซีนต้องมี shots จำนวน {shots_n} ข้อ คุมสไตล์ภาพเดียวกันทั้งเรื่อง และลงท้ายด้วย ', no text, no watermark, horizontal 16:9 composition'\n" if story_mode_key == "SURREAL_DHARMA_ART" else f"4. ทุกซีนต้องมี shots จำนวน {shots_n} ข้อ คุมสไตล์ภาพเดียวกันทั้งเรื่อง และลงท้ายด้วย ', no text, no watermark, vertical 9:16'\n")
         + f"{card_rule_p2}"
-        + "   (ถ้ามี bullet_card แต่ละข้อต้องสั้นกระชับไม่เกิน 36 ตัวอักษร เพื่อให้การ์ดอ่านง่ายและไม่ล้นกรอบ)\n"
+        + "   (ถ้ามี bullet_card แต่ละข้อต้องสั้นกระชับไม่เกิน 36 ตัวอักษร และห้ามใส่เลขนำหน้า 1. 2. 3. เพราะการ์ดมีเลข 01 02 03 อยู่แล้ว)\n"
         + "6. title สั้นคมชวนหยุดนิ้วไม่เกิน 26 ตัวอักษร และต้องใส่ dharma_principle (ชื่อหลักธรรมสำคัญ) + sutta_ref (ชื่อพระสูตร/พระไตรปิฎกอ้างอิงจริง ห้ามแต่งเล่มมั่ว ห้ามเว้นว่าง) ทุกตอนเพื่อให้ผู้รู้ตรวจเช็กย้อนหลังได้\n\n"
         + "ตอบเป็น JSON รูปแบบนี้เท่านั้น:\n"
         + f'{{"episode_code":"{ep_code}","story_mode":"{story_mode_key}","title":"...","dharma_principle":"ชื่อหลักธรรมสำคัญของตอนนี้","sutta_ref":"ชื่อพระสูตร/รหัสสากลจริง เช่น อักโกสกสูตร (SN 7.2)","disclaimer":"","continuity_summary":"...","hashtags":"#ธรรมใกล้ใจ #ข้อคิดชีวิต #หนังสั้น",'
@@ -3228,6 +3282,56 @@ def generate_cinematic_v5_script(story_mode_key: str, custom_idea: str = "", ep_
             _sc["bg_prompt"] = _shs[0]
     data = _v78_lock_single_style(data)
     data = _v73_apply_voice_and_style_overrides(data)
+    data = enforce_mode06_monk_speech(data, story_mode_key)
+    return data
+
+
+def enforce_mode06_monk_speech(data: dict, mode_key: str = "") -> dict:
+    """
+    Deterministic Mode 06 (`WALK_NEN_DHARMA` / `NEN_DHARMA_WALK` / `DHARMA_FRIENDS_2D`) speech & label guard:
+    - Speaker pill for monk (`dharma`/`monk`) is always `หลวงพี่ธรรม` (never lay `พี่ธรรม`).
+    - `หลวงพี่ธรรม` uses monk particles (`นะโยม` / `เจริญพร`), replacing lay `นะครับ` / `ครับ` endings with `นะโยม`.
+    - `เณรน้อย` (`nen`) addresses him naturally as `หลวงพี่` in dialogue and keeps polite `ครับ`.
+    """
+    if not isinstance(data, dict):
+        return data
+    mk = str(mode_key or data.get("story_mode") or data.get("mode") or "").upper()
+    scenes = data.get("scenes") or []
+    is_m06 = ("NEN" in mk) or ("DHARMA_FRIENDS" in mk) or any(
+        str(sc.get("speaker") or "").strip().lower() in ("nen", "dharma", "monk", "m06_nen", "m06_monk")
+        for sc in scenes
+        if isinstance(sc, dict)
+    )
+    if not is_m06:
+        return data
+
+    total = len(scenes)
+    for idx, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        spk = str(sc.get("speaker") or "").strip().lower()
+        spk_name = str(sc.get("speaker_name") or "").strip()
+        txt = str(sc.get("text") or "")
+
+        if spk in ("dharma", "monk", "m06_monk") or spk_name in ("พี่ธรรม", "หลวงพี่ธรรม", "หลวงพี่"):
+            sc["speaker_name"] = "หลวงพี่ธรรม"
+            # Replace polite lay endings with monk 'นะโยม' (preserve เจริญพร / นะโยม if already present)
+            txt = re.sub(r"นะครับ(?=\s*(?:\[pause[^\]]*\]|[!?.…,\s]|$))", "นะโยม", txt)
+            txt = re.sub(r"ครับผม(?=\s*(?:\[pause[^\]]*\]|[!?.…,\s]|$))", "นะโยม", txt)
+            txt = re.sub(r"(?<!นะ)ครับ(?=\s*(?:\[pause[^\]]*\]|[!?.…,\s]|$))", "นะโยม", txt)
+            # Collapse accidental duplicate 'นะโยม นะโยม'
+            txt = re.sub(r"(นะโยม)(?:\s*นะโยม)+", r"\1", txt)
+            # On closing scene spoken by หลวงพี่ธรรม, ensure monk closing particle ('นะโยม' or 'เจริญพร')
+            if idx == total - 1 and txt.strip():
+                tail_check = re.sub(r"[\s.!?,…\"')]+$", "", txt.strip())
+                if not (tail_check.endswith("นะโยม") or tail_check.endswith("เจริญพร") or tail_check.endswith("โยม")):
+                    txt = re.sub(r"[\s.!?,…]+$", "", txt.strip()) + "นะโยม"
+            sc["text"] = txt
+        elif spk in ("nen", "m06_nen") or "เณร" in spk_name:
+            sc["speaker_name"] = "เณรน้อย"
+            # Novice addresses monk naturally as 'หลวงพี่' instead of 'พี่ธรรม' (keep novice's 'ครับ')
+            txt = re.sub(r"(?<!หลวง)พี่ธรรม", "หลวงพี่", txt)
+            sc["text"] = txt
     return data
 
 

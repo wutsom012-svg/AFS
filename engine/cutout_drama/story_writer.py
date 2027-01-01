@@ -286,6 +286,11 @@ _PROTECTED_THAI_UNITS: Tuple[str, ...] = tuple(
             "ทุกคน",
             "ทั้งที่วินาทีก่อน",
             "วินาทีก่อน",
+            "ทีแกต",
+            "ทีแพต",
+            "นี่หว่า",
+            "แคลคูลัส",
+            "ชีตสรุป",
         },
         key=len,
         reverse=True,
@@ -503,6 +508,22 @@ def split_thai_subtitle_lines(text: str, max_chars: int = 44) -> List[str]:
     def _join_range(a: int, b: int) -> str:
         return "".join(units[a:b]).strip()
 
+    # Import shared Thai orphan-word guard (Mode 05/06/07/12)
+    try:
+        from scripts.thai_tts_normalizer import (
+            ends_with_thai_orphan_word,
+            rebalance_thai_subtitle_orphans,
+        )
+    except Exception:
+        try:
+            from thai_tts_normalizer import (
+                ends_with_thai_orphan_word,
+                rebalance_thai_subtitle_orphans,
+            )
+        except Exception:
+            ends_with_thai_orphan_word = None
+            rebalance_thai_subtitle_orphans = None
+
     # Dynamic programming over word-boundary units to find balanced lines with zero 1-word orphans
     # dp[i] = (min_cost, split_index) for units[i:]
     inf = 10**12
@@ -538,6 +559,10 @@ def split_thai_subtitle_lines(text: str, max_chars: int = 44) -> List[str]:
                 elif seg_len < 8:
                     cost += 1400.0
 
+            # Hanging Thai connector/auxiliary guard: never end a non-final chunk on orphan connectors
+            if not is_last and ends_with_thai_orphan_word is not None and ends_with_thai_orphan_word(seg):
+                cost += 6500.0
+
             # Prefer breaking right after explicit space / punctuation
             if not is_last and units[j - 1].endswith((" ", ",", "…")):
                 cost -= 25.0
@@ -563,6 +588,9 @@ def split_thai_subtitle_lines(text: str, max_chars: int = 44) -> List[str]:
         sep = "" if (lines[-2][-1:] in _THAI_NON_BREAK_PREFIXES) else " "
         lines[-2] = f"{lines[-2]}{sep}{lines[-1]}".strip()
         lines.pop()
+
+    if rebalance_thai_subtitle_orphans is not None and len(lines) >= 2:
+        lines = rebalance_thai_subtitle_orphans(lines, max_chars=max_chars) or lines
 
     return lines
 

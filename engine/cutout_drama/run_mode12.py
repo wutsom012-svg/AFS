@@ -22,7 +22,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from engine.cutout_drama import DEFAULT_MANIFEST_PATH
-from engine.cutout_drama.audio_mixer import mix_chapter_audio
+from engine.cutout_drama.audio_mixer import assert_episode_voice_consistency, mix_chapter_audio
 from engine.cutout_drama.delivery import DRIVE_SUBFOLDER_DEFAULT, deliver_mode12_outputs
 from engine.cutout_drama.scene_renderer import FPS, _emotion_rel_path, render_all_chapters
 from engine.cutout_drama.story_queue import fetch_next_ready_story, mark_story_rendered
@@ -125,6 +125,7 @@ def run_pipeline(
     drive_subfolder: str = DRIVE_SUBFOLDER_DEFAULT,
     fps: int = FPS,
     use_queue: bool = True,
+    episode_id: str = "",
 ) -> Dict[str, Any]:
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -145,7 +146,7 @@ def run_pipeline(
         bible_path, md_path = write_story_artifacts(bible, out)
     else:
         if mode == "auto_full" and use_queue and not str(script_path or "").strip():
-            queue_entry = fetch_next_ready_story()
+            queue_entry = fetch_next_ready_story(episode_id=episode_id)
         if queue_entry and queue_entry.get("script_md"):
             bible = parse_script_markdown(queue_entry["script_md"], manifest=manifest)
             if queue_entry.get("ep_id"):
@@ -215,9 +216,11 @@ def run_pipeline(
     summary["chapter_timelines_json"] = str(timelines_path)
     all_tts_engines = sorted({e for ch in chapter_timelines for e in (ch.get("tts_engines") or [])})
     summary["tts_engines"] = all_tts_engines
+    voice_report = assert_episode_voice_consistency(chapter_timelines)
+    summary["voice_consistency"] = voice_report
     all_sfx = [ev["sfx"] for ch in chapter_timelines for ev in (ch.get("sfx_events") or []) if isinstance(ev, dict) and ev.get("sfx")]
     summary["sfx_fired"] = all_sfx
-    print(f"🔊 [Mode 12] TTS engines verified: {', '.join(all_tts_engines) or 'none'} | SFX fired: {len(all_sfx)}", flush=True)
+    print(f"🔊 [Mode 12] TTS engines verified (single-engine OK): {', '.join(all_tts_engines) or 'none'} | SFX fired: {len(all_sfx)}", flush=True)
 
     # Playwright 24fps 1920x1080 render + lossless chapter concat + 16:9 thumbnail + YouTube meta
     ep_tag = (
@@ -270,6 +273,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--drive_subfolder", default=DRIVE_SUBFOLDER_DEFAULT, help="Google Drive destination subfolder")
     p.add_argument("--fps", type=int, default=FPS, help="Render FPS (default 24)")
     p.add_argument("--no_queue", action="store_true", help="Skip Mode12_Story_Queue lookup in auto_full mode")
+    p.add_argument("--episode_id", default="", help="Optional Episode ID (e.g. S01_DAY01) to re-render from Drive Visual Bank")
     return p
 
 
@@ -287,6 +291,7 @@ def main(argv: List[str] | None = None) -> int:
         drive_subfolder=args.drive_subfolder,
         fps=args.fps,
         use_queue=(not args.no_queue),
+        episode_id=args.episode_id,
     )
     return 0
 

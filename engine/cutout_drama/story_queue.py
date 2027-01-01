@@ -188,27 +188,51 @@ def _try_fetch_via_gas_native(gas_url: str, spreadsheet_id: str, sheet_name: str
         return None
 
 
-def _try_fetch_via_gas_visual_bank(gas_url: str, spreadsheet_id: str, sheet_name: str) -> Optional[Dict[str, Any]]:
+def find_story_row(rows: List[Dict[str, Any]], episode_id: str = "") -> Optional[Dict[str, Any]]:
+    """Find a specific `EP_ID` row when `episode_id` is provided, else the first `SCRIPT_READY` row."""
+    target = str(episode_id or "").strip().upper()
+    if target:
+        for idx, row in enumerate(rows or [], start=2):
+            if not isinstance(row, dict):
+                continue
+            ep = str(row.get("EP_ID") or row.get("ep_id") or "").strip().upper()
+            if ep == target:
+                out = dict(row)
+                out.setdefault("row_index", idx)
+                return out
+        return None
+    return find_first_script_ready(rows)
+
+
+def _try_fetch_via_gas_visual_bank(
+    gas_url: str,
+    spreadsheet_id: str,
+    sheet_name: str,
+    *,
+    episode_id: str = "",
+) -> Optional[Dict[str, Any]]:
     """Read `AFS_Visual_Bank/01_mode12_scripts/story_queue.json` & `<EP_ID>_script.md` via deployed GAS V7.6."""
     files = _gas_list_mode12_scripts(gas_url)
     if not files:
         return None
     by_name = {str(f.get("name") or "").strip().lower(): f for f in files if f.get("id")}
     q_file = by_name.get(VISUAL_BANK_QUEUE_FILENAME) or by_name.get("mode12_story_queue.json")
-    if not q_file:
-        return None
-    q_txt = _gas_download_text(gas_url, str(q_file["id"]))
-    if not q_txt:
-        return None
-    try:
-        q_data = json.loads(q_txt)
-    except Exception:
-        return None
-    rows = q_data.get("rows") if isinstance(q_data, dict) else (q_data if isinstance(q_data, list) else [])
-    ready_row = find_first_script_ready(rows)
+    ready_row: Optional[Dict[str, Any]] = None
+    if q_file:
+        q_txt = _gas_download_text(gas_url, str(q_file["id"]))
+        if q_txt:
+            try:
+                q_data = json.loads(q_txt)
+                rows = q_data.get("rows") if isinstance(q_data, dict) else (q_data if isinstance(q_data, list) else [])
+                ready_row = find_story_row(rows, episode_id=episode_id)
+            except Exception:
+                ready_row = None
     if not ready_row:
-        return None
-    ep_id = str(ready_row.get("EP_ID") or ready_row.get("ep_id") or "").strip()
+        if episode_id:
+            ready_row = {"EP_ID": str(episode_id).strip(), "Status": "SCRIPT_READY", "Target_Minutes": 8, "row_index": 2}
+        else:
+            return None
+    ep_id = str(ready_row.get("EP_ID") or ready_row.get("ep_id") or episode_id or "").strip()
     cand_names = [
         f"{ep_id}_script.md".lower(),
         f"{ep_id}.md".lower(),
@@ -227,12 +251,18 @@ def _try_fetch_via_gas_visual_bank(gas_url: str, spreadsheet_id: str, sheet_name
         spreadsheet_id=spreadsheet_id,
         sheet_name=sheet_name,
     )
-    entry["queue_file_id"] = str(q_file["id"])
+    if q_file:
+        entry["queue_file_id"] = str(q_file["id"])
     entry["script_file_id"] = str(script_file["id"])
     return entry
 
 
-def _try_fetch_via_gdrive_cli(spreadsheet_id: str, sheet_name: str) -> Optional[Dict[str, Any]]:
+def _try_fetch_via_gdrive_cli(
+    spreadsheet_id: str,
+    sheet_name: str,
+    *,
+    episode_id: str = "",
+) -> Optional[Dict[str, Any]]:
     """Fallback using local `gdrive` CLI when authenticated in environment."""
     if not spreadsheet_id or not shutil.which("gdrive"):
         return None
@@ -249,7 +279,7 @@ def _try_fetch_via_gdrive_cli(spreadsheet_id: str, sheet_name: str) -> Optional[
             if r1.returncode != 0 or not tsv_p.is_file():
                 return None
             rows = parse_tsv_queue_rows(tsv_p.read_text(encoding="utf-8", errors="replace"))
-            ready = find_first_script_ready(rows)
+            ready = find_story_row(rows, episode_id=episode_id)
             if not ready:
                 return None
             doc_id = extract_google_doc_id(str(ready.get("Script_Link") or ""))
@@ -284,10 +314,11 @@ def fetch_next_ready_story(
     sheet_name: str = DEFAULT_MODE12_QUEUE_TAB,
     gas_url: str = "",
     allow_gdrive_cli: bool = True,
+    episode_id: str = "",
 ) -> Optional[Dict[str, Any]]:
     """
-    Fetch the first `Status = SCRIPT_READY` row from `Mode12_Story_Queue` -> `Story_Queue`
-    and download its `*_script.md` from Google Drive.
+    Fetch the requested `episode_id` (if given) or the first `Status = SCRIPT_READY` row
+    from `Mode12_Story_Queue` -> `Story_Queue` and download its `*_script.md` from Google Drive.
     Returns `None` gracefully if no queue credentials/items are available.
     """
     eff_sheet_id = (
@@ -297,19 +328,21 @@ def fetch_next_ready_story(
     )
     eff_tab = str(sheet_name or DEFAULT_MODE12_QUEUE_TAB).strip() or DEFAULT_MODE12_QUEUE_TAB
     eff_gas = str(gas_url or "").strip() or os.getenv("DHARMA_GAS_URL", "").strip()
+    eff_ep = str(episode_id or os.getenv("MODE12_EPISODE_ID", "")).strip()
 
     if eff_gas:
-        hit = _try_fetch_via_gas_native(eff_gas, eff_sheet_id, eff_tab)
-        if hit:
-            print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via GAS native bridge: {hit['topic']}", flush=True)
-            return hit
-        hit = _try_fetch_via_gas_visual_bank(eff_gas, eff_sheet_id, eff_tab)
+        if not eff_ep:
+            hit = _try_fetch_via_gas_native(eff_gas, eff_sheet_id, eff_tab)
+            if hit:
+                print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via GAS native bridge: {hit['topic']}", flush=True)
+                return hit
+        hit = _try_fetch_via_gas_visual_bank(eff_gas, eff_sheet_id, eff_tab, episode_id=eff_ep)
         if hit:
             print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via GAS Drive bridge: {hit['topic']}", flush=True)
             return hit
 
     if allow_gdrive_cli:
-        hit = _try_fetch_via_gdrive_cli(eff_sheet_id, eff_tab)
+        hit = _try_fetch_via_gdrive_cli(eff_sheet_id, eff_tab, episode_id=eff_ep)
         if hit:
             print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via gdrive CLI: {hit['topic']}", flush=True)
             return hit

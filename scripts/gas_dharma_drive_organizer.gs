@@ -50,10 +50,28 @@ function doPost(e) {
     if (action === 'mode12_story_queue_update') {
       return _jsonOut(handleMode12QueueUpdate_(data));
     }
+    if (action === 'archive_drive_file') {
+      return _jsonOut(handleArchiveDriveFile_(data));
+    }
     return _jsonOut({ ok: false, error: 'unknown_action: ' + action });
   } catch (err) {
     return _jsonOut({ ok: false, error: String(err) });
   }
+}
+
+function handleArchiveDriveFile_(data) {
+  var rootFolder = getRootFinishedFolder_();
+  var subfolder = String(data.subfolder || '12_ละครยาว_25D').trim();
+  var filename = String(data.filename || '').trim();
+  if (!filename) return { ok: false, error: 'missing_filename' };
+  var targetFolder = getOrCreateNestedFolder_(rootFolder, subfolder);
+  var archivedCount = archiveOrReplaceExisting_(targetFolder, filename, 'archive_or_replace');
+  return {
+    ok: true,
+    subfolder: subfolder,
+    filename: filename,
+    archived_count: archivedCount
+  };
 }
 
 var ROOT_VISUAL_BANK_FOLDER = 'AFS_Visual_Bank';

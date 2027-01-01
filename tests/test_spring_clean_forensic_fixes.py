@@ -149,16 +149,16 @@ class TestMode07LayoutSpeakerPillAndConsistency(unittest.TestCase):
 class TestMode12SchemaQueueAndTTSFixes(unittest.TestCase):
     def test_tgat_tpat_tcas_normalization(self) -> None:
         out_anime = ttn.normalize_for_tts("เตรียมสอบ TGAT กับ TPAT และ TCAS รอบแรก", mode="ANIME")
-        self.assertIn("ทีแกท", out_anime)
-        self.assertIn("ทีแพท", out_anime)
+        self.assertIn("ทีแกต", out_anime)
+        self.assertIn("ทีแพต", out_anime)
         self.assertIn("ทีแคส", out_anime)
         self.assertNotIn("TGAT", out_anime)
         self.assertNotIn("TPAT", out_anime)
         self.assertNotIn("TCAS", out_anime)
 
         out_dharma = ttn.normalize_for_tts("ข้อสอบ TGAT/TPAT และ TCAS", mode="DHARMA")
-        self.assertIn("ทีแกท", out_dharma)
-        self.assertIn("ทีแพท", out_dharma)
+        self.assertIn("ทีแกต", out_dharma)
+        self.assertIn("ทีแพต", out_dharma)
         self.assertIn("ทีแคส", out_dharma)
 
     def test_dual_schema_tag_and_slam_plus_s01_day01_full_parse_and_sfx(self) -> None:
@@ -557,7 +557,7 @@ class TestProductionPolishAndUnified25DCore(unittest.TestCase):
 
         # Mode 12: TGAT, TPAT, A-Level, TCAS
         m12_out = ttn.normalize_for_tts("เตรียมสอบ TGAT TPAT A-Level และ TCAS", mode="DHARMA")
-        for expected in ("ทีแกท", "ทีแพท", "เอเลเวล", "ทีแคส"):
+        for expected in ("ทีแกต", "ทีแพต", "เอเลเวล", "ทีแคส"):
             self.assertIn(expected, m12_out)
 
         # Mode 08: ramp_rank_drop locked disabled from random rotation

@@ -283,6 +283,37 @@ def sync_bullet_card_heading_count(heading: str, items: list) -> str:
     return _CARD_COUNT_RE.sub(_repl, h, count=1)
 
 
+_BULLET_LEADING_NUM_RE = re.compile(
+    r"^\s*(?:ข้อ(?:ที่)?\s*)?(?:[0-9๐-๙]{1,2}\s*[\.\)\:\-]|[\•\-\*–—])\s*"
+)
+
+
+def strip_bullet_leading_number(text: str) -> str:
+    """Strip duplicate manual numbering (e.g. '1. ', '01) ', '๑. ', 'ข้อ 1: ') from glass-card bullets."""
+    s = str(text or "").strip()
+    for _ in range(2):
+        cleaned = _BULLET_LEADING_NUM_RE.sub("", s).strip()
+        if cleaned == s:
+            break
+        s = cleaned
+    return s
+
+
+def normalize_mode06_speaker_label(speaker: str, speaker_name: str, mode_key: str = "") -> str:
+    """Normalize Mode 06 speaker pill label so monk speaker always renders as 'หลวงพี่ธรรม' and novice as 'เณรน้อย'."""
+    spk = str(speaker or "").strip().lower()
+    raw_name = str(speaker_name or "").strip()
+    mk = str(mode_key or "").upper()
+    is_m06 = ("NEN" in mk) or ("DHARMA_FRIENDS" in mk) or spk in ("nen", "dharma", "monk", "m06_nen", "m06_monk")
+    if not is_m06:
+        return raw_name
+    if spk in ("dharma", "monk", "m06_monk") or raw_name in ("พี่ธรรม", "หลวงพี่ธรรม", "หลวงพี่"):
+        return "หลวงพี่ธรรม"
+    if spk in ("nen", "m06_nen") or "เณร" in raw_name:
+        return "เณรน้อย"
+    return raw_name
+
+
 def synthesize_mode_ambient(dur_sec: float, mode_key: str, out_wav: Path) -> bool:
     import random as _rand
     repo_root = Path(__file__).resolve().parent.parent
@@ -442,13 +473,24 @@ def build_hyperframes_html(script: dict, timeline_scenes: list, total_dur: float
     normalized_scenes = []
     for sc in (timeline_scenes or []):
         sc_copy = dict(sc)
-        b_items = [str(b).strip() for b in (sc_copy.get("bullet_card") or []) if str(b).strip()]
+        sc_copy["speaker_name"] = normalize_mode06_speaker_label(
+            str(sc_copy.get("speaker") or ""),
+            str(sc_copy.get("speaker_name") or ""),
+            mode_key=mode_key,
+        )
+        b_items = [
+            strip_bullet_leading_number(b)
+            for b in (sc_copy.get("bullet_card") or [])
+            if strip_bullet_leading_number(b)
+        ]
         if b_items:
             sc_copy["bullet_card"] = b_items[:4]
             sc_copy["caption_pop"] = sync_bullet_card_heading_count(
                 sc_copy.get("caption_pop") or "",
                 sc_copy["bullet_card"],
             )
+            # Never render a competing hero_quote banner over a glass-card summary
+            sc_copy["hero_quote"] = ""
         normalized_scenes.append(sc_copy)
 
     payload_json = json.dumps(
@@ -579,8 +621,8 @@ __FONT_FACES__
       align-items: flex-end; justify-content: space-between; padding: 0 88px 0 22px;
     }
     #walk-fg-bar {
-      position: absolute; left: 0; right: 0; bottom: 356px; height: 14px;
-      z-index: 26; pointer-events: none; display: none;
+      position: absolute; left: 32px; right: 104px; bottom: 356px; height: 14px;
+      z-index: 26; pointer-events: none; display: none; border-radius: 6px;
       background: linear-gradient(180deg, rgba(226, 186, 120, 0.92) 0%, rgba(120, 78, 36, 0.96) 55%, rgba(56, 34, 16, 0.98) 100%);
       border-top: 2px solid rgba(255, 236, 194, 0.72);
       box-shadow: 0 -6px 18px rgba(8, 10, 16, 0.45), 0 4px 12px rgba(0, 0, 0, 0.55);
@@ -725,7 +767,10 @@ __FONT_FACES__
     }
     body.walk-mode #walk-fg-bar {
       display: block !important;
+      left: 32px !important;
+      right: 104px !important;
       bottom: 356px !important;
+      border-radius: 6px !important;
     }
     body.walk-mode .walk-actor {
       width: 285px !important;
@@ -1105,8 +1150,12 @@ __FONT_FACES__
         }
       });
 
-      if (sc.bullet_card && sc.bullet_card.length) {
-        const visibleItems = sc.bullet_card.filter((b) => String(b || "").trim()).slice(0, 4);
+      const hasBulletCard = Boolean(sc.bullet_card && sc.bullet_card.length);
+      if (hasBulletCard) {
+        const visibleItems = sc.bullet_card
+          .map((b) => String(b || "").trim().replace(/^\\s*(?:ข้อ(?:ที่)?\\s*)?(?:[0-9๐-๙]{1,2}\\s*[\\.\\)\\:\\-]|[•\\-\\*–—])\\s*/, "").trim())
+          .filter(Boolean)
+          .slice(0, 4);
         const card = document.createElement("div");
         card.className = "glass-card";
         const head = document.createElement("div");
@@ -1152,6 +1201,8 @@ __FONT_FACES__
         cardsLayer.appendChild(card);
 
         const isLastSceneCard = (scIdx === DATA.scenes.length - 1);
+        // Guarantee #opening-title is cleared before any .glass-card enters (zero card overlap)
+        tl.to("#opening-title", { autoAlpha: 0, duration: 0.20, ease: "power2.out" }, Math.max(0, scStart));
         tl.fromTo(card, { y: 22, scale: 0.96, autoAlpha: 0 }, { y: 0, scale: 1, autoAlpha: 1, duration: 0.48, ease: "power3.out" }, scStart + 0.15);
         itemEls.forEach((el, bi) => {
           const revealT = scStart + 0.35 + (bi / Math.max(1, itemEls.length)) * (scDur * 0.48);
@@ -1163,8 +1214,8 @@ __FONT_FACES__
       }
 
       const hqLayer = document.getElementById("hero-quote-layer");
-      // Suppress competing Scene 1 hero_quote while locked opening header is on screen (prevents 0:00->0:01 title flash)
-      if (sc.hero_quote && sc.hero_quote.trim() && hqLayer && scIdx > 0 && scStart >= 3.55) {
+      // Suppress competing Scene 1 hero_quote while locked opening header is on screen AND never overlap .glass-card
+      if (!hasBulletCard && sc.hero_quote && sc.hero_quote.trim() && hqLayer && scIdx > 0 && scStart >= 3.55) {
         const hqTxt = String(sc.hero_quote).trim();
         const hqPx = hqTxt.length <= 18 ? 32 : (hqTxt.length <= 32 ? 27 : 23);
         const hq = document.createElement("div");
@@ -1326,6 +1377,8 @@ def main():
     raw_scene_sfx: list = []
     used_temple_bgs: set = set()
     is_m06_walk = "NEN" in str(resolved_mode or "").upper() or _hf_mode_code == "06"
+    if is_m06_walk and hasattr(core, "enforce_mode06_monk_speech"):
+        script = core.enforce_mode06_monk_speech(script, resolved_mode)
 
     for idx, sc in enumerate(script.get("scenes") or []):
         sid = int(sc.get("id") or (idx + 1))
@@ -1383,9 +1436,14 @@ def main():
         if spk_key in ("friend", "ton", "nen", "dharma", "monk", "m06_nen", "m06_monk"):
             meta_k = "nen" if "nen" in spk_key else ("dharma" if spk_key in ("monk", "m06_monk") else spk_key)
             spk_meta = core.CHAR_META.get(meta_k, core.CHAR_META["narrator"])
-            spk_name = core.sanitize_display_text(sc.get("speaker_name") or spk_meta["label"])[:14]
+            raw_spk_name = core.sanitize_display_text(sc.get("speaker_name") or spk_meta["label"])[:14]
+            spk_name = normalize_mode06_speaker_label(spk_key, raw_spk_name, mode_key=resolved_mode)
 
-        bullet_clean = [core.sanitize_display_text(b) for b in (sc.get("bullet_card") or []) if str(b).strip()][:4]
+        bullet_clean = [
+            strip_bullet_leading_number(core.sanitize_display_text(b))
+            for b in (sc.get("bullet_card") or [])
+            if strip_bullet_leading_number(core.sanitize_display_text(b))
+        ][:4]
         caption_clean = sync_bullet_card_heading_count(
             core.sanitize_display_text(sc.get("caption_pop") or ""),
             bullet_clean,
@@ -1397,7 +1455,7 @@ def main():
                 "mood": str(sc.get("mood") or "calm").lower(),
                 "speaker": spk_key,
                 "speaker_name": spk_name,
-                "hero_quote": core.sanitize_display_text(sc.get("hero_quote") or ""),
+                "hero_quote": "" if bullet_clean else core.sanitize_display_text(sc.get("hero_quote") or ""),
                 "caption_pop": caption_clean,
                 "bullet_card": bullet_clean,
                 "shots": rel_shots,

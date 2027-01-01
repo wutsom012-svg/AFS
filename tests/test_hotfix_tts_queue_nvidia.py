@@ -119,7 +119,7 @@ class TestMode07AndMode12TtsHygieneAndQc(unittest.TestCase):
 
         norm = am12.normalize_mode12_tts_text("แดงเถือก ทีแคส TGAT TPAT A-Level ม.6 ม.5 ม.4")
         self.assertIsNone(re.search(r"[\u0E00-\u0E7F]-[\u0E00-\u0E7F]", norm))
-        for expected in ("แดงเถือก", "ทีแคส", "ทีแกท", "ทีแพท", "เอเลเวล", "มอหก"):
+        for expected in ("แดงเถือก", "ทีแคส", "ทีแกต", "ทีแพต", "เอเลเวล", "มอหก"):
             self.assertIn(expected, norm)
 
     def test_analyze_wav_health_rejects_prompt_leak_duration(self) -> None:

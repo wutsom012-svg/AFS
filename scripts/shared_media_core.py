@@ -1065,6 +1065,7 @@ def load_watermark_config(
         "style": style,
         "aspect": aspect,
         "opacity": opacity,
+        "pill_bg": str(entry.get("pill_bg") or "").strip(),
         "scale_width": scale_width,
         "shadow": shadow,
         "watermarks_dir": str(wm_dir),
@@ -1074,15 +1075,36 @@ def load_watermark_config(
     return res
 
 
+def _parse_rgba_color(spec: str, default: Tuple[int, int, int, int] = (0, 0, 0, 97)) -> Tuple[int, int, int, int]:
+    """Parse ``rgba(r,g,b,a)`` into 8-bit ``(r, g, b, alpha)`` tuple."""
+    m = re.match(
+        r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9]*\.?[0-9]+))?\s*\)",
+        str(spec or "").strip(),
+        flags=re.IGNORECASE,
+    )
+    if not m:
+        return default
+    r = max(0, min(255, int(m.group(1))))
+    g = max(0, min(255, int(m.group(2))))
+    b = max(0, min(255, int(m.group(3))))
+    if m.group(4) is None:
+        a = 255
+    else:
+        af = float(m.group(4))
+        a = max(0, min(255, int(round(af * 255.0)) if af <= 1.0 else int(round(af))))
+    return (r, g, b, a)
+
+
 def prepare_trimmed_watermark_png(
     png_path: Union[str, Path],
     target_width: int = 130,
     opacity: float = 0.22,
     shadow: bool = True,
     out_path: Optional[Union[str, Path]] = None,
+    pill_bg: str = "",
 ) -> Path:
-    """Auto-trim transparent edges of a logo PNG, scale to ``target_width``, add soft drop shadow, and apply ``opacity``."""
-    from PIL import Image, ImageFilter
+    """Auto-trim transparent edges of a logo PNG, scale to ``target_width``, add soft drop shadow, optional dark pill, and apply ``opacity``."""
+    from PIL import Image, ImageDraw, ImageFilter
 
     src = Path(png_path)
     if not src.is_file():
@@ -1126,6 +1148,20 @@ def prepare_trimmed_watermark_png(
         r_ch, g_ch, b_ch, a_ch = final_im.split()
         a_ch = a_ch.point(lambda p: int(round(p * alpha_scale)))
         final_im = Image.merge("RGBA", (r_ch, g_ch, b_ch, a_ch))
+
+    if str(pill_bg or "").strip():
+        pill_rgba = _parse_rgba_color(str(pill_bg), default=(0, 0, 0, 97))
+        pad_x = max(10, int(round(tw * 0.10)))
+        pad_y = max(5, int(round(th * 0.16)))
+        pw = final_im.width + pad_x * 2
+        ph = final_im.height + pad_y * 2
+        pill_canvas = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+        dr = ImageDraw.Draw(pill_canvas)
+        radius = max(8, min(18, ph // 2))
+        dr.rounded_rectangle((0, 0, pw - 1, ph - 1), radius=radius, fill=pill_rgba)
+        fg_centered = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+        fg_centered.paste(final_im, (pad_x, pad_y))
+        final_im = Image.alpha_composite(pill_canvas, fg_centered)
 
     if out_path is not None:
         dest = Path(out_path)
@@ -1329,6 +1365,7 @@ def apply_mode_watermark(
                 opacity=float(cfg["opacity"]),
                 shadow=bool(cfg["shadow"]),
                 out_path=tmp_dir / f"wm_{mc}.png",
+                pill_bg=str(cfg.get("pill_bg") or ""),
             )
             x_expr, y_expr = resolve_watermark_safe_coords(cfg["style"], eff_aspect, is_text=False)
             fc = f"[0:v][1:v]overlay={x_expr}:{y_expr}:format=auto[v]"
@@ -1357,13 +1394,14 @@ def apply_mode_watermark(
                 "x": x_expr,
                 "y": y_expr,
                 "opacity": cfg["opacity"],
+                "pill_bg": str(cfg.get("pill_bg") or ""),
                 "scale_width": cfg["scale_width"],
                 "shadow": cfg["shadow"],
                 "logo_path": logo_path_str,
                 "output_path": str(v_out),
             }
 
-        # Fallback: translucent white @handle text with soft dark shadow at exact safe zone
+        # Fallback: translucent white @handle text with soft dark shadow + optional dark pill at exact safe zone
         x_expr, y_expr = resolve_watermark_safe_coords(cfg["style"], eff_aspect, is_text=True)
         font_path = _find_watermark_font()
         font_size = 24 if eff_aspect == "16:9" else 28
@@ -1376,6 +1414,14 @@ def apply_mode_watermark(
             f"x={x_expr}",
             f"y={y_expr}",
         ]
+        pill_bg = str(cfg.get("pill_bg") or "").strip()
+        if pill_bg:
+            _pr, _pg, _pb, _pa = _parse_rgba_color(pill_bg, default=(0, 0, 0, 97))
+            dt_parts.extend([
+                "box=1",
+                f"boxcolor=0x{_pr:02X}{_pg:02X}{_pb:02X}@{_pa / 255.0:.2f}",
+                "boxborderw=10",
+            ])
         if cfg["shadow"]:
             dt_parts.extend([f"shadowcolor=black@{sh_op:.2f}", "shadowx=2", "shadowy=2"])
         if font_path:
@@ -1404,6 +1450,7 @@ def apply_mode_watermark(
             "x": x_expr,
             "y": y_expr,
             "opacity": op,
+            "pill_bg": pill_bg,
             "shadow": cfg["shadow"],
             "output_path": str(v_out),
         }

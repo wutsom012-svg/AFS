@@ -689,6 +689,7 @@ class TestCutoutDramaMode12(unittest.TestCase):
             self.assertEqual(
                 [(p["action"], p["filename"], p["subfolder"]) for p in posted],
                 [
+                    ("archive_drive_file", "mode12_30_tgat_tpat_a_level.mp4", "12_ละครยาว_25D"),
                     ("upload_episode_video", "mode12_demo.mp4", "12_ละครยาว_25D"),
                     ("upload_episode_image", "mode12_demo_thumb.jpg", "12_ละครยาว_25D"),
                     ("upload_episode_image", "mode12_demo_chapters.txt", "12_ละครยาว_25D"),

@@ -4,6 +4,7 @@ import os
 import re
 from collections import deque
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import requests
@@ -99,6 +100,179 @@ def strip_exterior_white_to_ink(im: Image.Image, white_thresh: int = 236) -> Ima
     edge_white = fg & (dist_to_bg <= 1.6) & (r > 215) & (g > 215) & (b > 215)
     out[edge_white, 3] = 0
     return Image.fromarray(out, "RGBA")
+
+
+_REMBG_ANIME_SESSION = None
+
+
+def _get_rembg_anime_session():
+    global _REMBG_ANIME_SESSION
+    if _REMBG_ANIME_SESSION is None:
+        from rembg import new_session
+
+        _REMBG_ANIME_SESSION = new_session("isnet-anime")
+    return _REMBG_ANIME_SESSION
+
+
+def clean_borderless_cutout_rgba(
+    im: Image.Image,
+    *,
+    use_rembg: bool = True,
+    target_h: Optional[int] = None,
+) -> Image.Image:
+    """
+    Studio-grade borderless character cutout cleanup (Mode 12 & auto-cast):
+    1) Strips exterior white/warm-cream sticker halos flood-filled up to the dark ink outline.
+    2) Runs `rembg` (`isnet-anime`) foreground segmentation on both contrasting slate (protects
+       white sleeves/aprons/socks) and pure white (catches enclosed interior holes between fingers,
+       arms, torso, hair, and legs), removing verified flat-white interior background holes.
+    3) Performs 1–2px bright-fringe edge erosion and RGB decontamination toward nearest opaque
+       interior ink pixel so zero white chunks or halos remain over dark backgrounds.
+    """
+    from scipy.ndimage import distance_transform_edt, label as _cc_label
+
+    rgba = im.convert("RGBA")
+    arr = np.array(rgba)
+    h, w = arr.shape[:2]
+    r, g, b, a = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3]
+    sat = np.maximum(np.maximum(r, g), b).astype(np.int16) - np.minimum(np.minimum(r, g), b).astype(np.int16)
+
+    # Pre-check foreground mask on contrasting slate so thin ink gaps on white sleeves/socks
+    # never allow exterior sticker flood-fill to leak into real clothing.
+    rem_a_slate = None
+    rem_a_white = None
+    sess = None
+    if use_rembg:
+        try:
+            from rembg import remove
+
+            sess = _get_rembg_anime_session()
+            bg_slate_orig = Image.new("RGBA", (w, h), (38, 86, 118, 255))
+            bg_slate_orig.alpha_composite(rgba)
+            buf_so = io.BytesIO()
+            bg_slate_orig.convert("RGB").save(buf_so, format="PNG")
+            rem_a_slate = np.array(
+                Image.open(io.BytesIO(remove(buf_so.getvalue(), session=sess))).convert("RGBA")
+            )[:, :, 3]
+        except Exception:
+            rem_a_slate = None
+            sess = None
+
+    # Step 1: Strip exterior white / warm-cream sticker border up to dark ink contour
+    white_px = (r >= 242) & (g >= 238) & (b >= 230) & (sat <= 16)
+    if rem_a_slate is not None:
+        dist_to_orig_bg = distance_transform_edt(a >= 210)
+        is_ext_white = (a < 210) | (white_px & ((dist_to_orig_bg <= 3.8) | (rem_a_slate < 150)))
+    else:
+        is_ext_white = (a < 210) | white_px
+    vis = np.zeros((h, w), dtype=bool)
+    q: deque = deque()
+    for x in range(w):
+        for y in (0, h - 1):
+            if is_ext_white[y, x] and not vis[y, x]:
+                vis[y, x] = True
+                q.append((y, x))
+    for y in range(h):
+        for x in (0, w - 1):
+            if is_ext_white[y, x] and not vis[y, x]:
+                vis[y, x] = True
+                q.append((y, x))
+    while q:
+        cy, cx = q.popleft()
+        for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+            if 0 <= ny < h and 0 <= nx < w and not vis[ny, nx] and is_ext_white[ny, nx]:
+                vis[ny, nx] = True
+                q.append((ny, nx))
+
+    out = arr.copy()
+    out[vis, 3] = 0
+
+    # Step 2: Foreground alpha-matting + enclosed interior white-hole removal
+    if use_rembg and sess is not None:
+        try:
+            from rembg import remove
+
+            bg_slate = Image.new("RGBA", (w, h), (38, 86, 118, 255))
+            bg_slate.alpha_composite(Image.fromarray(out, "RGBA"))
+            buf_s = io.BytesIO()
+            bg_slate.convert("RGB").save(buf_s, format="PNG")
+            rem_a_slate = np.array(Image.open(io.BytesIO(remove(buf_s.getvalue(), session=sess))).convert("RGBA"))[:, :, 3]
+
+            bg_white = Image.new("RGBA", (w, h), (255, 255, 255, 255))
+            bg_white.alpha_composite(Image.fromarray(out, "RGBA"))
+            buf_w = io.BytesIO()
+            bg_white.convert("RGB").save(buf_w, format="PNG")
+            rem_a_white = np.array(Image.open(io.BytesIO(remove(buf_w.getvalue(), session=sess))).convert("RGBA"))[:, :, 3]
+        except Exception:
+            rem_a_slate = None
+            rem_a_white = None
+
+    flat_bg_white = (out[:, :, 3] > 180) & (r >= 244) & (g >= 240) & (b >= 232) & (sat <= 16)
+    lbl, n_comp = _cc_label(flat_bg_white)
+    for cid in range(1, n_comp + 1):
+        comp = lbl == cid
+        area = int(comp.sum())
+        if area < 6:
+            continue
+        ys, xs = np.where(comp)
+        cy_frac = float(ys.mean()) / float(max(1, h))
+        cx_frac = float(xs.mean()) / float(max(1, w))
+        # Preserve eye sclera/highlights in upper face
+        if cy_frac < 0.30 and 0.24 < cx_frac < 0.76 and area < 900:
+            continue
+        rgb_vals = arr[comp, :3].astype(np.float32)
+        rgb_std = float(rgb_vals.std())
+        rgb_mean = float(rgb_vals.mean())
+        if rem_a_slate is not None and rem_a_white is not None:
+            mean_rem_s = float(rem_a_slate[comp].mean())
+            mean_rem_w = float(rem_a_white[comp].mean())
+            if mean_rem_s < 160.0 or (mean_rem_w < 130.0 and rgb_std < 3.8 and rgb_mean >= 246.5):
+                out[comp, 3] = 0
+        else:
+            # Pure-NumPy fallback when rembg is absent (e.g. minimal CI):
+            # Remove enclosed flat pure-white background holes (RGB >= 250, std <= 2.5)
+            # located in mid/lower silhouette gaps (between arms/fingers/legs)
+            if rgb_mean >= 249.5 and rgb_std <= 2.5 and 0.20 <= cy_frac <= 0.85 and area <= int(h * w * 0.08):
+                out[comp, 3] = 0
+
+    if rem_a_slate is not None:
+        out[(rem_a_slate < 30) & (r >= 220) & (g >= 215) & (b >= 205) & (sat <= 24), 3] = 0
+
+    # Step 3: 1–2px bright-white edge erosion + RGB decontamination
+    fg = out[:, :, 3] > 128
+    if fg.any():
+        dist_to_bg = distance_transform_edt(fg)
+        fringe_white = fg & (dist_to_bg <= 2.2) & (r >= 205) & (g >= 198) & (b >= 188) & (sat <= 28)
+        out[fringe_white, 3] = 0
+
+    fg2 = out[:, :, 3] > 180
+    if fg2.any():
+        _, inds = distance_transform_edt(~fg2, return_indices=True)
+        semi = (out[:, :, 3] > 0) & (out[:, :, 3] <= 180)
+        if semi.any():
+            out[semi & (out[:, :, 3] < 45), 3] = 0
+            rem_semi = (out[:, :, 3] >= 45) & (out[:, :, 3] <= 180)
+            if rem_semi.any():
+                out[rem_semi, :3] = out[inds[0][rem_semi], inds[1][rem_semi], :3]
+
+    cleaned = Image.fromarray(out, "RGBA")
+    bbox = cleaned.getbbox()
+    if bbox:
+        pad = 6
+        x0 = max(0, bbox[0] - pad)
+        y0 = max(0, bbox[1] - pad)
+        x1 = min(cleaned.width, bbox[2] + pad)
+        y1 = min(cleaned.height, bbox[3] + pad)
+        cleaned = cleaned.crop((x0, y0, x1, y1))
+        # Ensure 1px fully transparent safety margin on all 4 corners
+        if cleaned.getpixel((0, 0))[3] > 0 or cleaned.getpixel((cleaned.width - 1, 0))[3] > 0:
+            padded = Image.new("RGBA", (cleaned.width + 8, cleaned.height + 8), (0, 0, 0, 0))
+            padded.paste(cleaned, (4, 4), cleaned)
+            cleaned = padded
+    if target_h and target_h > 0 and cleaned.height > 0:
+        tw = max(2, int(round(cleaned.width * (int(target_h) / float(cleaned.height)))))
+        cleaned = cleaned.resize((tw, int(target_h)), Image.Resampling.LANCZOS)
+    return cleaned
 
 
 def build_studio_sticker(cut_rgba: Image.Image, target_h: int = 560, border_px: float = 8.0) -> Image.Image:
