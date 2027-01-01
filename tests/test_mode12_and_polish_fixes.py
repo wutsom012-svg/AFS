@@ -796,6 +796,230 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
                 self.assertIn("S01_DAY02", str(ctx.exception))
                 m_gen.assert_not_called()
 
+    def test_mode12_parser_resilient_backgrounds_recurring_cast_and_emotions(self) -> None:
+        from engine.cutout_drama import run_mode12 as rm12
+        import auto_cast_builder as acb
+
+        manifest = sw12.load_manifest()
+        sample_md = """# Day 2/30: สอบย่อยสายฟ้าแลบและคู่แข่งตัวท็อปห้องคิง
+- target_minutes: `8`
+
+## Chapter 1: เปิดฉากที่คาเฟ่ [bgm=tense_clock]
+
+### SHOT [id=ch01_s01 | template=two_shot_dialogue | bg=cafe_day | speaker=jet | chars=pete:determined@left,jet:smug@right | props=countdown_calendar,unknown_gadget | bgm=tense_clock | sfx=school_bell]
+[narrator|narration|serious] บ่ายวันนั้นผมกับเจ็ตเจอกันที่คาเฟ่หน้าโรงเรียน
+[jet|dialogue|smug] เด็กห้องบ๊วยอย่างนายจะสู้ห้องคิงได้เหรอ
+[pete|dialogue|galaxy_brain_hyper] คอยดูคะแนนสอบรอบนี้แล้วกัน
+
+### SHOT [id=ch01_s02 | template=two_shot_dialogue | bg=bg_cafe_day | speaker=tutor_nat | chars=tutor_nat:confident@left,bank:nervous@right | props= | bgm=study_focus | sfx=none]
+[tutor_nat|dialogue|confident] ลองดูสูตรลัดข้อนี้สิ
+[bank|dialogue|nervous] เฮ้ย พีท จริงดิ เร็วขนาดนั้นเลยเหรอ
+
+### SHOT [id=ch01_s03 | template=group_classroom_pan | bg=canteen_day | speaker=shadow_extra_f | chars=shadow_extra_m:whisper@left,shadow_extra_f:surprised@right,shadow_crowd:excited@center | props= | bgm=warm_nostalgic | sfx=none]
+[shadow_extra_f|dialogue|surprised] นั่นมันพีทห้องสองนี่หว่า
+[shadow_crowd|dialogue|excited] โห ทำคะแนนเต็มเลยเหรอ
+
+### SHOT [id=ch01_s04 | template=spotlight_monologue | bg=meeting_room | speaker=mentor_lin | chars=mentor_lin:totally_unknown_mood@center | props= | bgm=emotional_piano | sfx=none]
+[mentor_lin|dialogue|totally_unknown_mood] ทุกอย่างเพิ่งเริ่มต้นเท่านั้น
+"""
+        bible = sw12.parse_script_markdown(sample_md, manifest=manifest)
+        self.assertEqual(sw12.validate_story_bible(bible, manifest), [])
+        shots = bible["chapters"][0]["shots"]
+        self.assertEqual(len(shots), 4)
+
+        # 1) cafe_day & bg_cafe_day normalize cleanly to cafe_day; unlisted BGs map deterministically without error
+        self.assertEqual(shots[0]["bg"], "cafe_day")
+        self.assertEqual(shots[1]["bg"], "cafe_day")
+        self.assertEqual(shots[2]["bg"], "cafe_day")  # canteen_day -> cafe_day
+        self.assertEqual(shots[3]["bg"], "office_day")  # meeting_room -> office_day
+        self.assertEqual(shots[0]["props"], ["countdown_calendar"])
+
+        # 2) Recurring & extra characters preserved as dialogue speakers (NOT downgraded to narrator)
+        line_speakers = {ln["speaker"] for sh in shots for ln in sh["lines"] if ln["type"] == "dialogue"}
+        for expected_spk in ("jet", "pete", "tutor_nat", "bank", "shadow_extra_f", "shadow_crowd", "mentor_lin"):
+            self.assertIn(expected_spk, line_speakers)
+
+        cast_by_id = {c["id"]: c for c in bible.get("cast", [])}
+        for cid in ("jet", "tutor_nat", "bank", "shadow_extra_m", "shadow_extra_f", "shadow_crowd", "mentor_lin"):
+            self.assertIn(cid, cast_by_id)
+        self.assertEqual(cast_by_id["shadow_extra_f"]["gender"], "female")
+        self.assertEqual(cast_by_id["jet"]["gender"], "male")
+
+        # 3) Emotion aliasing: smug->smirk, confident->determined, nervous->worried, unknown->neutral
+        self.assertEqual(shots[0]["characters"][1]["emotion"], "smirk")
+        self.assertEqual(shots[0]["lines"][2]["emotion"], "neutral")
+        self.assertEqual(shots[1]["characters"][0]["emotion"], "determined")
+        self.assertEqual(shots[1]["characters"][1]["emotion"], "worried")
+        self.assertEqual(shots[3]["characters"][0]["emotion"], "neutral")
+
+        # 4) Round-trip markdown preserves recurring speakers cleanly
+        md_roundtrip = sw12.story_bible_to_markdown(bible)
+        self.assertIn("[jet|dialogue|", md_roundtrip)
+        self.assertIn("[tutor_nat|dialogue|", md_roundtrip)
+        self.assertIn("[bank|dialogue|", md_roundtrip)
+
+        # 5) Drive 03_characters naming matcher supports m12_<cid>_<expr>, <cid>_<expr>, and <cid>.png
+        bank_by_name = {
+            "m12_jet_smirk.png": {"id": "f_jet_smirk", "name": "m12_jet_smirk.png"},
+            "tutor_nat_neutral.png": {"id": "f_nat", "name": "tutor_nat_neutral.png"},
+            "bank.png": {"id": "f_bank", "name": "bank.png"},
+        }
+        self.assertEqual(acb._find_character_bank_hit(bank_by_name, "m12", "jet", "smirk")["id"], "f_jet_smirk")
+        self.assertEqual(acb._find_character_bank_hit(bank_by_name, "m12", "tutor_nat", "determined")["id"], "f_nat")
+        self.assertEqual(acb._find_character_bank_hit(bank_by_name, "m12", "bank", "worried")["id"], "f_bank")
+
+        # 6) Drive 02_backgrounds hydration downloads bg_cafe_day.jpg & falls back cleanly offline for unlisted BGs
+        with tempfile.TemporaryDirectory() as td:
+            td_root = Path(td)
+            (td_root / "backgrounds").mkdir(parents=True, exist_ok=True)
+            dummy_png = Image.new("RGB", (64, 36), (120, 140, 160))
+            local_cls = td_root / "backgrounds" / "classroom_day.png"
+            dummy_png.save(local_cls)
+            local_cls.write_bytes(local_cls.read_bytes() + b"\x00" * 1200)
+            local_manifest = {
+                "backgrounds": [{"id": "classroom_day", "path": "backgrounds/classroom_day.png"}],
+                "characters": [],
+                "props": [],
+            }
+
+            def _fake_download(fid: str, dest: Path) -> bool:
+                im = Image.new("RGB", (64, 36), (200, 180, 140))
+                im.save(dest, format="JPEG")
+                dest.write_bytes(dest.read_bytes() + b"\x00" * 1200)
+                return True
+
+            import dharma_drive_sync as dds
+
+            with (
+                mock.patch.dict("os.environ", {"MODE12_GAS_URL": "https://gas.example/exec"}, clear=False),
+                mock.patch.object(
+                    dds,
+                    "list_visual_bank_images",
+                    return_value=[{"id": "fid_cafe", "name": "bg_cafe_day.jpg"}],
+                ),
+                mock.patch.object(dds, "download_visual_bank_image", side_effect=_fake_download),
+            ):
+                res_bgs = rm12._ensure_missing_backgrounds(bible, local_manifest, td_root)
+            self.assertIn("cafe_day", res_bgs)
+            self.assertTrue((td_root / "backgrounds" / "cafe_day.jpg").is_file())
+            bg_ids_in_manifest = {b["id"]: b["path"] for b in local_manifest["backgrounds"]}
+            self.assertEqual(bg_ids_in_manifest["cafe_day"], "backgrounds/cafe_day.jpg")
+            self.assertEqual(bg_ids_in_manifest["office_day"], "backgrounds/classroom_day.png")
+
+    def test_mode12_workflow_ipad_dropdown_yaml_schema_and_input_wiring(self) -> None:
+        import yaml
+        from engine.cutout_drama import run_mode12 as rm12
+
+        wf_path = ROOT / ".github" / "workflows" / "12_cutout_longform_drama.yml"
+        wf_text = wf_path.read_text(encoding="utf-8")
+        data = yaml.safe_load(wf_text)
+
+        # YAML 1.1 parses `on:` as boolean True
+        on_block = data.get("on") or data.get(True)
+        inputs = on_block["workflow_dispatch"]["inputs"]
+        self.assertLessEqual(len(inputs), 10)
+        self.assertEqual(
+            list(inputs.keys()),
+            [
+                "mode",
+                "episode_id",
+                "custom_episode_id",
+                "topic",
+                "target_minutes",
+                "watermark_handle",
+                "drive_subfolder",
+                "script_path",
+                "use_paid_image",
+                "send_delivery",
+            ],
+        )
+
+        self.assertEqual(inputs["mode"]["type"], "choice")
+        self.assertEqual(inputs["mode"]["default"], "auto_full")
+        self.assertEqual(
+            inputs["mode"]["options"],
+            ["auto_full", "idea_intake", "custom_topic", "script_only", "render_from_script"],
+        )
+
+        expected_eps = ["AUTO_NEXT"] + [f"S01_DAY{i:02d}" for i in range(1, 31)]
+        self.assertEqual(inputs["episode_id"]["type"], "choice")
+        self.assertEqual(inputs["episode_id"]["default"], "AUTO_NEXT")
+        self.assertEqual(inputs["episode_id"]["options"], expected_eps)
+
+        self.assertEqual(inputs["custom_episode_id"]["type"], "string")
+        self.assertEqual(inputs["custom_episode_id"]["default"], "")
+        self.assertEqual(inputs["topic"]["type"], "string")
+        self.assertEqual(inputs["topic"]["default"], "")
+
+        self.assertEqual(inputs["target_minutes"]["type"], "choice")
+        self.assertEqual(inputs["target_minutes"]["default"], "AUTO_FROM_SHEET")
+        self.assertEqual(inputs["target_minutes"]["options"], ["AUTO_FROM_SHEET", "1", "8", "15", "25", "40"])
+
+        self.assertEqual(inputs["watermark_handle"]["type"], "choice")
+        self.assertEqual(inputs["watermark_handle"]["default"], "@mititamnan")
+        self.assertEqual(
+            inputs["watermark_handle"]["options"],
+            ["@mititamnan", "@suttadailyth", "@khalaprawat", "@wureqphysics", "@lukthammaetob"],
+        )
+
+        self.assertEqual(inputs["drive_subfolder"]["type"], "choice")
+        self.assertEqual(inputs["drive_subfolder"]["default"], "12_ละครยาว_25D")
+        self.assertEqual(inputs["drive_subfolder"]["options"], ["12_ละครยาว_25D"])
+
+        self.assertEqual(inputs["script_path"]["type"], "string")
+        self.assertEqual(inputs["script_path"]["default"], "")
+        self.assertEqual(inputs["use_paid_image"]["type"], "boolean")
+        self.assertIs(inputs["use_paid_image"]["default"], False)
+        self.assertEqual(inputs["send_delivery"]["type"], "boolean")
+        self.assertIs(inputs["send_delivery"]["default"], True)
+
+        # Zero-Cost Locks & MODE12_GAS_URL wiring
+        job_env = data["jobs"]["cutout_longform_drama"]["env"]
+        self.assertEqual(job_env["USE_PAID_IMAGE"], "false")
+        self.assertEqual(job_env["DHARMA_GAS_URL"], "${{ secrets.MODE12_GAS_URL || secrets.DHARMA_GAS_URL }}")
+        self.assertNotIn("HF_TOKEN", wf_text)
+
+        # Effective episode_id & target_minutes resolution rules
+        self.assertEqual(rm12.resolve_effective_episode_id("AUTO_NEXT", "", env_episode_id=""), "")
+        self.assertEqual(rm12.resolve_effective_episode_id("S01_DAY02", "", env_episode_id=""), "S01_DAY02")
+        self.assertEqual(rm12.resolve_effective_episode_id("S01_DAY02", "S02_DAY01", env_episode_id=""), "S02_DAY01")
+        self.assertEqual(rm12.resolve_effective_episode_id("AUTO_NEXT", "S02_DAY05", env_episode_id=""), "S02_DAY05")
+
+        self.assertEqual(rm12.resolve_target_minutes("AUTO_FROM_SHEET", mode="auto_full", queue_target_minutes=12), 12)
+        self.assertEqual(rm12.resolve_target_minutes("AUTO_FROM_SHEET", mode="auto_full", queue_target_minutes=None), 8)
+        self.assertEqual(rm12.resolve_target_minutes("AUTO_FROM_SHEET", mode="custom_topic"), 25)
+        self.assertEqual(rm12.resolve_target_minutes("15", mode="auto_full", queue_target_minutes=8), 15)
+
+        # CLI parser accepts all 5 modes + AUTO_FROM_SHEET + custom_episode_id
+        args = rm12.build_arg_parser().parse_args(
+            [
+                "--mode", "idea_intake",
+                "--episode_id", "AUTO_NEXT",
+                "--custom_episode_id", "S02_DAY01",
+                "--target_minutes", "AUTO_FROM_SHEET",
+                "--topic", "",
+            ]
+        )
+        self.assertEqual(args.mode, "idea_intake")
+        self.assertEqual(args.custom_episode_id, "S02_DAY01")
+        self.assertEqual(args.target_minutes, "AUTO_FROM_SHEET")
+
+        # idea_intake mode stages story_bible + script.md cleanly without triggering full MP4 render
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(rm12, "render_all_chapters") as m_render:
+                summary = rm12.run_pipeline(
+                    mode="idea_intake",
+                    topic="เรื่องใหม่ทดสอบไอเดีย",
+                    target_minutes="1",
+                    output_dir=td,
+                    deliver=False,
+                    use_queue=False,
+                )
+            self.assertEqual(summary["mode"], "idea_intake")
+            self.assertEqual(summary["intake_source"], "custom_idea")
+            self.assertTrue(Path(summary["script_md"]).is_file())
+            m_render.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

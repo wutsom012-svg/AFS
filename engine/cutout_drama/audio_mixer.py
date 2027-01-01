@@ -1536,7 +1536,31 @@ def mix_chapter_audio(
         shot_tpl = str(shot.get("template") or "")
         fallback_emo = _resolve_speaker_emotion(shot)
 
-        raw_lines = normalize_shot_lines(shot)
+        dynamic_ids = set(GEMINI_VOICE_CAST.keys())
+        dynamic_emos = {
+            "neutral", "happy", "shock", "determined", "smirk", "serious",
+            "worried", "tired", "angry", "sad", "laugh", "proud", "stern",
+            "thinking", "talk", "back", fallback_emo,
+        }
+        for c_ref in shot.get("characters") or []:
+            if isinstance(c_ref, dict) and c_ref.get("id"):
+                dynamic_ids.add(str(c_ref["id"]).strip().lower())
+                if c_ref.get("emotion"):
+                    dynamic_emos.add(str(c_ref["emotion"]).strip().lower())
+        for ln_ref in shot.get("lines") or []:
+            if isinstance(ln_ref, dict) and ln_ref.get("speaker"):
+                dynamic_ids.add(str(ln_ref["speaker"]).strip().lower())
+                if ln_ref.get("emotion"):
+                    dynamic_emos.add(str(ln_ref["emotion"]).strip().lower())
+        emo_map = {e: {} for e in dynamic_emos if e}
+        dynamic_manifest = {
+            "characters": [
+                {"id": cid, "emotions": emo_map}
+                for cid in sorted(dynamic_ids)
+                if cid and cid != "narrator"
+            ]
+        }
+        raw_lines = normalize_shot_lines(shot, manifest=dynamic_manifest)
         if not raw_lines:
             continue
 

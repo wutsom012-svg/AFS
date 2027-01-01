@@ -4,54 +4,108 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: '1. โหมดทำงาน (auto_full / script_only / render_from_script)'
+        description: '1. โหมดทำงาน (auto_full / idea_intake / custom_topic / script_only / render_from_script)'
         required: false
         type: choice
         default: 'auto_full'
         options:
           - 'auto_full'
+          - 'idea_intake'
+          - 'custom_topic'
           - 'script_only'
           - 'render_from_script'
-      topic:
-        description: '2. หัวข้อเรื่องละครยาว (ค่าเริ่มต้น: ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level)'
+      episode_id:
+        description: '2. เลือกรหัสตอนจากคิว Drive (AUTO_NEXT = หยิบ SCRIPT_READY ถัดไปอัตโนมัติ)'
         required: false
-        type: string
-        default: 'ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level'
-      target_minutes:
-        description: '3. ความยาวเป้าหมาย (นาที: 1 = พรีวิวทดสอบ, 25-45 = ละครยาวเต็มเรื่อง)'
-        required: false
-        type: string
-        default: '25'
-      script_path:
-        description: '4. พาธไฟล์ script.md หรือ story_bible.json (ใช้เฉพาะโหมด render_from_script)'
+        type: choice
+        default: 'AUTO_NEXT'
+        options:
+          - 'AUTO_NEXT'
+          - 'S01_DAY01'
+          - 'S01_DAY02'
+          - 'S01_DAY03'
+          - 'S01_DAY04'
+          - 'S01_DAY05'
+          - 'S01_DAY06'
+          - 'S01_DAY07'
+          - 'S01_DAY08'
+          - 'S01_DAY09'
+          - 'S01_DAY10'
+          - 'S01_DAY11'
+          - 'S01_DAY12'
+          - 'S01_DAY13'
+          - 'S01_DAY14'
+          - 'S01_DAY15'
+          - 'S01_DAY16'
+          - 'S01_DAY17'
+          - 'S01_DAY18'
+          - 'S01_DAY19'
+          - 'S01_DAY20'
+          - 'S01_DAY21'
+          - 'S01_DAY22'
+          - 'S01_DAY23'
+          - 'S01_DAY24'
+          - 'S01_DAY25'
+          - 'S01_DAY26'
+          - 'S01_DAY27'
+          - 'S01_DAY28'
+          - 'S01_DAY29'
+          - 'S01_DAY30'
+      custom_episode_id:
+        description: '3. ช่องกรอกรหัสตอนเสริม (เว้นว่างไว้ถ้าเลือกจาก dropdown ด้านบน เช่น S02_DAY01)'
         required: false
         type: string
         default: ''
+      topic:
+        description: '4. หัวข้อเรื่อง (ปล่อยว่างเปล่าไว้เป็นเทมเพลตเปล่า ใช้เฉพาะเมื่อเลือกโหมด custom_topic)'
+        required: false
+        type: string
+        default: ''
+      target_minutes:
+        description: '5. ความยาวเป้าหมาย (AUTO_FROM_SHEET = อิงตามชีต / 1 = พรีวิวทดสอบ)'
+        required: false
+        type: choice
+        default: 'AUTO_FROM_SHEET'
+        options:
+          - 'AUTO_FROM_SHEET'
+          - '1'
+          - '8'
+          - '15'
+          - '25'
+          - '40'
       watermark_handle:
-        description: '5. ลายน้ำมุมขวาบน'
+        description: '6. ลายน้ำมุมขวาบน'
         required: false
-        type: string
+        type: choice
         default: '@mititamnan'
+        options:
+          - '@mititamnan'
+          - '@suttadailyth'
+          - '@khalaprawat'
+          - '@wureqphysics'
+          - '@lukthammaetob'
       drive_subfolder:
-        description: '6. โฟลเดอร์ปลายทางบน Google Drive'
+        description: '7. โฟลเดอร์ปลายทางบน Google Drive'
+        required: false
+        type: choice
+        default: '12_ละครยาว_25D'
+        options:
+          - '12_ละครยาว_25D'
+      script_path:
+        description: '8. พาธไฟล์บท (เฉพาะ render_from_script)'
         required: false
         type: string
-        default: '12_ละครยาว_25D'
+        default: ''
       use_paid_image:
-        description: '7. ใช้คีย์จ่ายเงินสร้างภาพ (ล็อกปิด = 100% Free Stack)'
+        description: '9. ใช้คีย์จ่ายเงินสร้างภาพ (ล็อกปิด = 100% Free Stack)'
         required: false
         type: boolean
         default: false
       send_delivery:
-        description: '8. อัปโหลด Google Drive และแจ้งเตือน Telegram Topic 12'
+        description: '10. อัปโหลด Google Drive และแจ้งเตือน Telegram Topic 12'
         required: false
         type: boolean
         default: true
-      episode_id:
-        description: '9. รหัสตอนจากคิว Drive เช่น S01_DAY01 (เว้นว่าง = หยิบ SCRIPT_READY ถัดไป)'
-        required: false
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -104,13 +158,14 @@ jobs:
       - name: Run Mode 12 Cutout Long-form Drama Engine
         env:
           INPUT_MODE: ${{ inputs.mode || 'auto_full' }}
-          INPUT_TOPIC: ${{ inputs.topic || 'ย้อนเวลา 30 วัน พิชิต TGAT/TPAT & A-Level' }}
-          INPUT_MINUTES: ${{ inputs.target_minutes || '25' }}
+          INPUT_EPISODE_ID: ${{ inputs.episode_id || 'AUTO_NEXT' }}
+          INPUT_CUSTOM_EPISODE_ID: ${{ inputs.custom_episode_id || '' }}
+          INPUT_TOPIC: ${{ inputs.topic || '' }}
+          INPUT_MINUTES: ${{ inputs.target_minutes || 'AUTO_FROM_SHEET' }}
           INPUT_SCRIPT_PATH: ${{ inputs.script_path || '' }}
           INPUT_WATERMARK: ${{ inputs.watermark_handle || '@mititamnan' }}
           INPUT_DRIVE_SUBFOLDER: ${{ inputs.drive_subfolder || '12_ละครยาว_25D' }}
           INPUT_SEND_DELIVERY: ${{ inputs.send_delivery }}
-          MODE12_EPISODE_ID: ${{ inputs.episode_id || '' }}
         run: |
           DELIVER_FLAG=""
           if [ "$INPUT_SEND_DELIVERY" = "true" ]; then
@@ -120,21 +175,19 @@ jobs:
           if [ -n "$INPUT_SCRIPT_PATH" ]; then
             SCRIPT_ARGS=(--script_path "$INPUT_SCRIPT_PATH")
           fi
-          MODE12_EPISODE_ID="$(echo "${MODE12_EPISODE_ID:-}" | xargs)"
-          EP_ARGS=()
-          if [ -n "$MODE12_EPISODE_ID" ]; then
-            EP_ARGS=(--episode_id "$MODE12_EPISODE_ID")
-          fi
-          echo "🎯 [Mode 12 Dispatch] mode=${INPUT_MODE} episode_id='${MODE12_EPISODE_ID}' target_minutes=${INPUT_MINUTES} use_paid_image=${USE_PAID_IMAGE} deliver=${INPUT_SEND_DELIVERY}"
+          EP_ID_CLEAN="$(echo "${INPUT_EPISODE_ID:-AUTO_NEXT}" | xargs)"
+          CUSTOM_EP_CLEAN="$(echo "${INPUT_CUSTOM_EPISODE_ID:-}" | xargs)"
+          echo "🎯 [Mode 12 Dispatch] mode=${INPUT_MODE} episode_id='${EP_ID_CLEAN}' custom_episode_id='${CUSTOM_EP_CLEAN}' target_minutes=${INPUT_MINUTES} watermark=${INPUT_WATERMARK} use_paid_image=${USE_PAID_IMAGE} deliver=${INPUT_SEND_DELIVERY}"
           python -m engine.cutout_drama.run_mode12 \
             --mode "$INPUT_MODE" \
             --topic "$INPUT_TOPIC" \
             --target_minutes "$INPUT_MINUTES" \
             --watermark_handle "$INPUT_WATERMARK" \
             --drive_subfolder "$INPUT_DRIVE_SUBFOLDER" \
+            --episode_id "$EP_ID_CLEAN" \
+            --custom_episode_id "$CUSTOM_EP_CLEAN" \
             --output_dir output/mode12_run \
             "${SCRIPT_ARGS[@]}" \
-            "${EP_ARGS[@]}" \
             $DELIVER_FLAG
 
       - name: Upload Mode 12 Output Pack Artifact (7d)

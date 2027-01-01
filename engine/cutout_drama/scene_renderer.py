@@ -115,7 +115,16 @@ def _emotion_rel_path(info: Any) -> str:
 
 
 def _collect_chapter_asset_urls(chapter: Dict[str, Any], manifest: Dict[str, Any], asset_base_uri: str) -> List[str]:
-    bg_map = {b["id"]: f"{asset_base_uri}/{b['path']}" for b in manifest.get("backgrounds", [])}
+    from .story_writer import normalize_bg_id
+
+    bg_map: Dict[str, str] = {}
+    for b in manifest.get("backgrounds", []):
+        if isinstance(b, dict) and b.get("id") and b.get("path"):
+            u = f"{asset_base_uri}/{b['path']}"
+            bg_map[str(b["id"])] = u
+            norm_b = normalize_bg_id(str(b["id"]))
+            if norm_b:
+                bg_map.setdefault(norm_b, u)
     prop_map = {p["id"]: f"{asset_base_uri}/{p['path']}" for p in manifest.get("props", [])}
     char_map = {
         c["id"]: {
@@ -129,9 +138,12 @@ def _collect_chapter_asset_urls(chapter: Dict[str, Any], manifest: Dict[str, Any
     urls = set()
     missing_entries: List[Dict[str, Any]] = []
     for sh in chapter.get("shots", []):
-        bg_id = str(sh.get("bg") or "").strip()
+        raw_bg = str(sh.get("bg") or "").strip()
+        bg_id = normalize_bg_id(raw_bg) or raw_bg
         if bg_id:
-            if bg_id in bg_map:
+            if raw_bg in bg_map:
+                urls.add(bg_map[raw_bg])
+            elif bg_id in bg_map:
                 urls.add(bg_map[bg_id])
             else:
                 missing_entries.append(

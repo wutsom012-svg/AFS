@@ -258,6 +258,86 @@ def _local_sprite_path(mode_pfx: str, char_id: str, expr: str, asset_root: Optio
     return base_dir / bank_name
 
 
+def _effective_gas_url() -> str:
+    return (os.environ.get("MODE12_GAS_URL") or os.environ.get("DHARMA_GAS_URL") or "").strip()
+
+
+def _list_character_bank_files(mode_pfx: str) -> List[Dict[str, Any]]:
+    """List Drive Visual Bank character sprites across `03_characters` and `01_characters` (Mode 12 prefers `03_characters`)."""
+    gas_url = _effective_gas_url()
+    if not gas_url:
+        return []
+    folders = ("03_characters", "01_characters") if mode_pfx == "m12" else ("01_characters", "03_characters")
+    merged: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    prev_dharma = os.environ.get("DHARMA_GAS_URL")
+    try:
+        if not (prev_dharma or "").strip():
+            os.environ["DHARMA_GAS_URL"] = gas_url
+        import dharma_drive_sync as dds
+
+        for folder in folders:
+            try:
+                items = dds.list_visual_bank_images(folder)
+            except Exception:
+                items = []
+            for it in items or []:
+                fid = str(it.get("id") or "").strip()
+                if not fid or fid in seen_ids:
+                    continue
+                seen_ids.add(fid)
+                merged.append(it)
+    except Exception:
+        pass
+    finally:
+        if not (prev_dharma or "").strip():
+            if prev_dharma is None:
+                os.environ.pop("DHARMA_GAS_URL", None)
+            else:
+                os.environ["DHARMA_GAS_URL"] = prev_dharma
+    return merged
+
+
+def _find_character_bank_hit(
+    bank_by_name: Dict[str, Dict[str, Any]],
+    mode_pfx: str,
+    cid: str,
+    expr: str,
+) -> Optional[Dict[str, Any]]:
+    """Match Mode 12/06/07 character sprites in Drive `03_characters` / `01_characters` across naming variants."""
+    if not bank_by_name:
+        return None
+    exts = (".png", ".webp", ".jpg", ".jpeg")
+    stems = [
+        f"{mode_pfx}_{cid}_{expr}",
+        f"{cid}_{expr}",
+    ]
+    if expr != "neutral":
+        stems.extend([f"{mode_pfx}_{cid}_neutral", f"{cid}_neutral"])
+    stems.extend([f"{mode_pfx}_{cid}", cid])
+    for stem in stems:
+        for ext in exts:
+            hit = bank_by_name.get(f"{stem}{ext}".lower())
+            if hit and hit.get("id"):
+                return hit
+    return None
+
+
+def _needs_borderless_diecut(img: Image.Image) -> bool:
+    """Return True if an image lacks transparent corners (e.g. opaque JPEG/PNG background)."""
+    rgba = img.convert("RGBA")
+    w, h = rgba.size
+    if w < 4 or h < 4:
+        return False
+    corners = (
+        rgba.getpixel((0, 0))[3],
+        rgba.getpixel((w - 1, 0))[3],
+        rgba.getpixel((0, h - 1))[3],
+        rgba.getpixel((w - 1, h - 1))[3],
+    )
+    return all(a > 240 for a in corners)
+
+
 def auto_generate_and_cutout_character(
     cast_spec: Dict[str, Any],
     *,
@@ -270,8 +350,8 @@ def auto_generate_and_cutout_character(
     border_px: float = 0.0,
 ) -> Dict[str, Any]:
     """
-    Resolve or auto-generate transparent PNG cutouts for one `> CAST:` character.
-    Checks local disk -> AFS_Visual_Bank -> CF FLUX ($0) + auto-cutout -> upload to AFS_Visual_Bank.
+    Resolve or auto-generate transparent PNG cutouts for one `> CAST:` or recurring/extra character.
+    Checks local disk -> AFS_Visual_Bank (`03_characters` + `01_characters`) -> CF FLUX ($0) + borderless diecut -> upload.
     """
     norm = normalize_cast_spec(cast_spec, mode=mode)
     if not norm:
@@ -285,24 +365,17 @@ def auto_generate_and_cutout_character(
     # Map existing AFS_Visual_Bank files by lowercased filename
     bank_by_name: Dict[str, Dict[str, Any]] = {}
     if bank_files is None:
-        try:
-            import dharma_drive_sync as dds
-
-            if os.environ.get("DHARMA_GAS_URL", "").strip():
-                bank_files = dds.list_visual_bank_images("01_characters")
-            else:
-                bank_files = []
-        except Exception:
-            bank_files = []
+        bank_files = _list_character_bank_files(mode_pfx)
     for item in bank_files or []:
         nm = str(item.get("name") or "").strip().lower()
-        if nm:
+        if nm and nm not in bank_by_name:
             bank_by_name[nm] = item
 
     resolved_emotions: Dict[str, str] = {}
     bank_filenames: Dict[str, str] = {}
     generated_count = 0
     reused_count = 0
+    upload_folder = "03_characters" if mode_pfx == "m12" else "01_characters"
 
     for expr in norm["emotions"]:
         bank_name = dab.format_mode_cutout_filename(mode_pfx, cid, expr)
@@ -316,23 +389,51 @@ def auto_generate_and_cutout_character(
             reused_count += 1
             continue
 
-        # 2) Exists in AFS_Visual_Bank -> download
-        bank_hit = bank_by_name.get(bank_name.lower())
+        # 2) Exists in AFS_Visual_Bank (`03_characters` / `01_characters`) -> download (+ borderless diecut if opaque)
+        bank_hit = _find_character_bank_hit(bank_by_name, mode_pfx, cid, expr)
         if bank_hit and bank_hit.get("id"):
             try:
                 import dharma_drive_sync as dds
 
-                if dds.download_visual_bank_image(str(bank_hit["id"]), local_p):
+                gas_url = _effective_gas_url()
+                prev_dharma = os.environ.get("DHARMA_GAS_URL")
+                if gas_url and not (prev_dharma or "").strip():
+                    os.environ["DHARMA_GAS_URL"] = gas_url
+                tmp_dl = local_p.with_suffix(".drive_tmp")
+                try:
+                    dl_ok = dds.download_visual_bank_image(str(bank_hit["id"]), tmp_dl)
+                finally:
+                    if gas_url and not (prev_dharma or "").strip():
+                        if prev_dharma is None:
+                            os.environ.pop("DHARMA_GAS_URL", None)
+                        else:
+                            os.environ["DHARMA_GAS_URL"] = prev_dharma
+                if dl_ok and tmp_dl.is_file() and tmp_dl.stat().st_size > 1500:
+                    raw_dl = tmp_dl.read_bytes()
+                    try:
+                        tmp_dl.unlink()
+                    except Exception:
+                        pass
+                    with Image.open(io.BytesIO(raw_dl)) as im_check:
+                        if _needs_borderless_diecut(im_check):
+                            cut_im = auto_cutout_white_sticker_png(raw_dl, target_h=target_h, border_px=border_px)
+                            cut_im.save(local_p, format="PNG", optimize=True)
+                        else:
+                            im_check.convert("RGBA").save(local_p, format="PNG", optimize=True)
                     resolved_emotions[expr] = str(local_p)
                     reused_count += 1
                     continue
             except Exception:
                 pass
 
-        # 3) Missing -> generate via CF FLUX ($0), auto-cutout with crisp white outline, upload to AFS_Visual_Bank
+        # 3) Missing -> generate via CF FLUX ($0, use_paid_image=false), borderless diecut, upload to AFS_Visual_Bank
         prompt = build_character_flux_prompt(norm, expr, mode=mode_pfx)
         raw_bytes = gen_fn(prompt, 768, 1024)
         if not raw_bytes:
+            # Fallback to already-resolved neutral sprite for the same character if available
+            neutral_p = Path(resolved_emotions.get("neutral", "")) if resolved_emotions.get("neutral") else None
+            if neutral_p and neutral_p.is_file() and neutral_p.stat().st_size > 1500:
+                resolved_emotions[expr] = str(neutral_p)
             continue
         sticker = auto_cutout_white_sticker_png(raw_bytes, target_h=target_h, border_px=border_px)
         sticker.save(local_p, format="PNG", optimize=True)
@@ -343,12 +444,23 @@ def auto_generate_and_cutout_character(
             try:
                 import dharma_drive_sync as dds
 
-                if os.environ.get("DHARMA_GAS_URL", "").strip():
-                    dds.upload_visual_bank_image(
-                        local_p,
-                        mode="01_characters",
-                        filename=bank_name,
-                    )
+                gas_url = _effective_gas_url()
+                if gas_url:
+                    prev_dharma = os.environ.get("DHARMA_GAS_URL")
+                    if not (prev_dharma or "").strip():
+                        os.environ["DHARMA_GAS_URL"] = gas_url
+                    try:
+                        dds.upload_visual_bank_image(
+                            local_p,
+                            mode=upload_folder,
+                            filename=bank_name,
+                        )
+                    finally:
+                        if not (prev_dharma or "").strip():
+                            if prev_dharma is None:
+                                os.environ.pop("DHARMA_GAS_URL", None)
+                            else:
+                                os.environ["DHARMA_GAS_URL"] = prev_dharma
             except Exception as ex:
                 print(f"⚠️ [AutoCast Upload] {bank_name}: {str(ex)[:90]}", flush=True)
 
@@ -375,7 +487,7 @@ def ensure_script_cast_assets(
     flux_generator: Optional[Callable[[str, int, int], Optional[bytes]]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """
-    Ensure all `> CAST:` characters exist with cutouts, register their gender-locked voices,
+    Ensure all `> CAST:` / recurring characters exist with cutouts, register their gender-locked voices,
     and patch `manifest["characters"]` (for Mode 12) in-place.
     """
     specs = [s for s in (cast_specs or []) if isinstance(s, dict)]
@@ -383,14 +495,7 @@ def ensure_script_cast_assets(
         return {}
 
     mode_pfx = dab.normalize_mode_cutout_prefix(mode) or "m12"
-    bank_files: Optional[List[Dict[str, Any]]] = None
-    try:
-        import dharma_drive_sync as dds
-
-        if os.environ.get("DHARMA_GAS_URL", "").strip():
-            bank_files = dds.list_visual_bank_images("01_characters")
-    except Exception:
-        bank_files = []
+    bank_files: Optional[List[Dict[str, Any]]] = _list_character_bank_files(mode_pfx)
 
     results: Dict[str, Dict[str, Any]] = {}
     for raw_spec in specs:

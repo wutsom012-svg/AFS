@@ -56,6 +56,230 @@ def load_manifest(manifest_path: Optional[Path] = None) -> Dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+VISUAL_BANK_BACKGROUND_IDS: Tuple[str, ...] = (
+    "cafe_day",
+    "bedroom_night",
+    "living_room_night",
+    "classroom_day",
+    "library_warm",
+    "temple_morning",
+    "street_day",
+    "convenience_store_night",
+    "office_day",
+)
+
+CANONICAL_CHARACTER_EMOTIONS: Tuple[str, ...] = (
+    "neutral",
+    "happy",
+    "shock",
+    "determined",
+    "smirk",
+    "serious",
+    "worried",
+    "tired",
+    "angry",
+    "sad",
+    "laugh",
+    "proud",
+    "stern",
+    "thinking",
+    "talk",
+    "back",
+)
+
+_SEMANTIC_BG_FALLBACK_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
+    (("cafe", "coffee", "bistro", "bakery", "canteen", "cafeteria", "food_court", "tea_shop"), "cafe_day"),
+    (("exam", "test_room", "auditorium", "assembly", "quiz_hall"), "exam_hall"),
+    (("library", "bookstore", "reading_room", "tutor_room", "tutor", "study_hall"), "library_tutor"),
+    (("corridor", "hallway", "balcony", "rooftop", "sunset", "stairs", "staircase", "locker", "courtyard", "field", "playground", "gym"), "school_corridor_sunset"),
+    (("bedroom", "bed", "dorm", "study_desk", "desk_night", "midnight"), "bedroom_desk_night"),
+    (("dining", "kitchen", "breakfast", "dinner", "lunch", "home_table"), "home_dining"),
+    (("living", "sofa", "lounge", "condo", "apartment", "home_night", "house_night"), "living_room_night"),
+    (("convenience", "7eleven", "minimart", "mart", "store_night", "shop_night"), "convenience_store_night"),
+    (("temple", "wat", "shrine", "monk", "sala"), "temple_morning"),
+    (("office", "meeting", "conference", "staff_room", "teacher_room", "principal"), "office_day"),
+    (("street", "road", "gate", "bus", "bts", "mrt", "train", "station", "park", "market", "sidewalk", "outside", "outdoor", "alley"), "street_day"),
+    (("classroom", "class", "school", "lab", "science", "computer_room", "board"), "classroom_day"),
+)
+
+_DRIVE_BG_TO_LOCAL_FALLBACK: Dict[str, str] = {
+    "cafe_day": "home_dining",
+    "bedroom_night": "bedroom_desk_night",
+    "living_room_night": "home_dining",
+    "classroom_day": "classroom_day",
+    "library_warm": "library_tutor",
+    "temple_morning": "school_corridor_sunset",
+    "street_day": "street_day",
+    "convenience_store_night": "street_day",
+    "office_day": "classroom_day",
+}
+
+_RECURRING_CAST_DEFAULTS: Dict[str, Dict[str, str]] = {
+    "jet": {
+        "name": "เจ็ต",
+        "gender": "male",
+        "visual_prompt": "sharp confident Thai high school king-class rival boy in neat white school shirt and dark tie, cool anime webtoon style",
+    },
+    "tutor_nat": {
+        "name": "ติวเตอร์นัท",
+        "gender": "male",
+        "visual_prompt": "smart friendly young Thai tutor man wearing thin glasses and neat casual polo shirt, warm mentor vibe, anime webtoon style",
+    },
+    "bank": {
+        "name": "แบงค์",
+        "gender": "male",
+        "visual_prompt": "friendly Thai M.6 high school classmate boy in white Thai school uniform shirt and shorts, lively expression, anime webtoon style",
+    },
+    "shadow_extra_m": {
+        "name": "นักเรียนชาย",
+        "gender": "male",
+        "visual_prompt": "stylized minimal Thai high school male background classmate silhouette in muted cool grey-blue school uniform, clean 2D webtoon paper cutout",
+    },
+    "shadow_extra_f": {
+        "name": "นักเรียนหญิง",
+        "gender": "female",
+        "visual_prompt": "stylized minimal Thai high school female background classmate silhouette in muted cool grey-blue school uniform, clean 2D webtoon paper cutout",
+    },
+    "shadow_crowd": {
+        "name": "กลุ่มนักเรียน",
+        "gender": "male",
+        "visual_prompt": "stylized minimal Thai high school student classmate extra in muted grey-blue school uniform, clean 2D webtoon paper cutout",
+    },
+}
+
+_FEMALE_CHAR_ID_HINTS: Tuple[str, ...] = (
+    "mom",
+    "may",
+    "mother",
+    "girl",
+    "woman",
+    "sister",
+    "aunt",
+    "female",
+    "extra_f",
+    "ploy",
+    "fern",
+    "pim",
+    "mind",
+    "mint",
+    "fah",
+    "nan",
+    "praew",
+    "cream",
+    "kru_female",
+)
+
+
+def normalize_bg_id(raw_bg: str) -> str:
+    """Normalize a background ID: lowercase, strip extension and optional leading `bg_` prefix."""
+    s = str(raw_bg or "").strip().lower()
+    if not s:
+        return ""
+    s = re.sub(r"\.(?:png|jpe?g|webp)$", "", s)
+    s = re.sub(r"[^a-z0-9_]+", "_", s).strip("_")
+    if s.startswith("bg_") and len(s) > 3:
+        s = s[3:]
+    return s
+
+
+def resolve_background_id(
+    raw_bg: str,
+    manifest: Optional[Dict[str, Any]] = None,
+    *,
+    warn: bool = True,
+) -> Tuple[str, bool]:
+    """
+    Resolve a script background ID against manifest backgrounds + `AFS_Visual_Bank/02_backgrounds`.
+    - Strips optional `bg_` prefix (`bg_cafe_day` <-> `cafe_day`).
+    - Never raises on unlisted/new background IDs: deterministically maps to closest valid ID and logs warning.
+    Returns `(resolved_id, was_fallback)`.
+    """
+    norm = normalize_bg_id(raw_bg)
+    exact_map: Dict[str, str] = {}
+    for b in (manifest or {}).get("backgrounds", []) or []:
+        if isinstance(b, dict) and b.get("id"):
+            bid = str(b["id"]).strip()
+            exact_map[normalize_bg_id(bid)] = bid
+    known_bgs = set(exact_map.keys()) | set(VISUAL_BANK_BACKGROUND_IDS)
+
+    if not norm:
+        return exact_map.get("classroom_day", "classroom_day"), True
+
+    if norm in known_bgs:
+        return exact_map.get(norm, norm), False
+
+    mapped = ""
+    for keywords, target in _SEMANTIC_BG_FALLBACK_RULES:
+        if any(kw in norm for kw in keywords):
+            mapped = target
+            break
+    if not mapped:
+        if any(tok in norm for tok in ("night", "evening", "dark", "late", "midnight")):
+            mapped = "bedroom_desk_night"
+        else:
+            mapped = "classroom_day"
+
+    if mapped not in known_bgs:
+        mapped = exact_map.get("classroom_day") or next(iter(sorted(known_bgs)), "classroom_day")
+    else:
+        mapped = exact_map.get(mapped, mapped)
+
+    if warn:
+        print(f"⚠️ [Mode 12 Parser] Unknown background id '{raw_bg}' -> mapped to '{mapped}'", flush=True)
+    return mapped, True
+
+
+def resolve_local_fallback_bg(bg_id: str, local_bg_ids: Optional[List[str]] = None) -> str:
+    """Map any Drive/visual-bank or unlisted bg_id deterministically to an existing local manifest background."""
+    norm = normalize_bg_id(bg_id)
+    avail = [str(x).strip() for x in (local_bg_ids or []) if str(x).strip()]
+    avail_by_norm = {normalize_bg_id(x): x for x in avail}
+    if norm in avail_by_norm:
+        return avail_by_norm[norm]
+    direct = _DRIVE_BG_TO_LOCAL_FALLBACK.get(norm)
+    if direct and normalize_bg_id(direct) in avail_by_norm:
+        return avail_by_norm[normalize_bg_id(direct)]
+    for keywords, target in _SEMANTIC_BG_FALLBACK_RULES:
+        if any(kw in norm for kw in keywords):
+            cand = _DRIVE_BG_TO_LOCAL_FALLBACK.get(target, target)
+            if normalize_bg_id(cand) in avail_by_norm:
+                return avail_by_norm[normalize_bg_id(cand)]
+    if any(tok in norm for tok in ("night", "evening", "dark", "late", "midnight")) and "bedroom_desk_night" in avail_by_norm:
+        return avail_by_norm["bedroom_desk_night"]
+    return avail_by_norm.get("classroom_day") or (avail[0] if avail else "classroom_day")
+
+
+def _infer_dynamic_cast_spec(cid: str, emotions: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Build a normalized auto-cast spec for recurring/extra characters not yet in manifest.json."""
+    clean_id = re.sub(r"[^a-z0-9_]+", "_", str(cid or "").strip().lower()).strip("_")
+    preset = _RECURRING_CAST_DEFAULTS.get(clean_id)
+    if preset:
+        name = preset["name"]
+        gender = preset["gender"]
+        visual_prompt = preset["visual_prompt"]
+    else:
+        is_female = clean_id.endswith("_f") or any(h in clean_id for h in _FEMALE_CHAR_ID_HINTS)
+        gender = "female" if is_female else "male"
+        name = clean_id
+        visual_prompt = (
+            f"Thai high school webtoon female character named {clean_id}, modern casual or school uniform outfit"
+            if is_female
+            else f"Thai high school webtoon male character named {clean_id}, modern casual or school uniform outfit"
+        )
+    emo_list: List[str] = ["neutral"]
+    for e in emotions or []:
+        ec = re.sub(r"[^a-z0-9_]+", "_", str(e or "").strip().lower()).strip("_")
+        if ec and ec not in emo_list:
+            emo_list.append(ec)
+    return {
+        "id": clean_id,
+        "name": name,
+        "gender": gender,
+        "visual_prompt": visual_prompt,
+        "emotions": emo_list,
+    }
+
+
 def sanitize_thai_narration(text: str) -> str:
     """Clean narration per AGENTS.md: remove stacked ?/! and normalize spacing."""
     s = (text or "").strip()
@@ -606,7 +830,8 @@ def validate_shot(
     if tpl not in SHOT_TEMPLATES:
         errors.append(f"Invalid shot template: {tpl!r}")
 
-    valid_bgs = {b["id"] for b in manifest.get("backgrounds", [])}
+    valid_bgs = {normalize_bg_id(b["id"]) for b in manifest.get("backgrounds", []) if isinstance(b, dict) and b.get("id")}
+    valid_bgs.update(VISUAL_BANK_BACKGROUND_IDS)
     valid_props = {p["id"] for p in manifest.get("props", [])}
     valid_chars = {c["id"]: set(c.get("emotions", {}).keys()) for c in manifest.get("characters", [])}
     allowed_speakers = set(VALID_SPEAKERS)
@@ -623,7 +848,8 @@ def validate_shot(
         allowed_speakers.add(cid)
 
     bg = shot.get("bg")
-    if bg not in valid_bgs:
+    bg_norm = normalize_bg_id(str(bg or ""))
+    if not bg_norm or bg_norm not in valid_bgs:
         errors.append(f"Unknown background id: {bg!r}")
 
     for ch in shot.get("characters", []):
@@ -1555,9 +1781,16 @@ def story_bible_to_markdown(bible: Dict[str, Any]) -> str:
         f"- total_thai_chars: `{bible.get('total_thai_chars', 0)}`",
         "",
     ]
+    cast_manifest_chars: List[Dict[str, Any]] = []
+    seen_cast_ids: set[str] = set()
     for c_spec in bible.get("cast") or []:
         if isinstance(c_spec, dict) and c_spec.get("id"):
             lines.append(f"> CAST: {json.dumps(c_spec, ensure_ascii=False)}")
+            cid = str(c_spec["id"]).strip().lower()
+            if cid and cid not in seen_cast_ids:
+                seen_cast_ids.add(cid)
+                emos = {str(e).strip().lower() for e in (c_spec.get("emotions") or ["neutral"]) if str(e).strip()} | {"neutral"}
+                cast_manifest_chars.append({"id": cid, "emotions": {e: {} for e in emos}})
     if bible.get("cast"):
         lines.append("")
     for ch in bible.get("chapters", []):
@@ -1586,7 +1819,23 @@ def story_bible_to_markdown(bible: Dict[str, Any]) -> str:
                 lines.append(f"> SLAM: {json.dumps(sh['slam_papers'], ensure_ascii=False)}")
             if sh.get("prop_caption"):
                 lines.append(f"> PROP_CAPTION: {json.dumps(sh['prop_caption'], ensure_ascii=False)}")
-            shot_lines = normalize_shot_lines(sh)
+            shot_cast_manifest: Optional[Dict[str, Any]] = None
+            if cast_manifest_chars or sh.get("characters"):
+                local_chars = list(cast_manifest_chars)
+                local_ids = set(seen_cast_ids)
+                for c_ref in sh.get("characters") or []:
+                    cid = str(c_ref.get("id") or "").strip().lower()
+                    if cid and cid not in local_ids:
+                        local_ids.add(cid)
+                        local_chars.append({"id": cid, "emotions": {e: {} for e in CANONICAL_CHARACTER_EMOTIONS}})
+                for ln_raw in sh.get("lines") or []:
+                    if isinstance(ln_raw, dict):
+                        cid = str(ln_raw.get("speaker") or "").strip().lower()
+                        if cid and cid != "narrator" and cid not in local_ids:
+                            local_ids.add(cid)
+                            local_chars.append({"id": cid, "emotions": {e: {} for e in CANONICAL_CHARACTER_EMOTIONS}})
+                shot_cast_manifest = {"characters": local_chars}
+            shot_lines = normalize_shot_lines(sh, manifest=shot_cast_manifest)
             for ln in shot_lines:
                 lines.append(f"[{ln['speaker']}|{ln['type']}|{ln.get('emotion', 'neutral')}] {ln['text']}")
             lines.append("")
@@ -1596,16 +1845,80 @@ def story_bible_to_markdown(bible: Dict[str, Any]) -> str:
 _MD_LINE_RE = re.compile(r"^\[([a-zA-Z0-9_]+)\|(narration|dialogue)(?:\|([a-zA-Z0-9_]+))?\]\s*(.+)$")
 
 _EMOTION_ALIAS_FALLBACKS: Dict[str, Tuple[str, ...]] = {
-    "worried": ("tired", "shock", "serious", "neutral"),
-    "serious": ("determined", "stern", "neutral"),
-    "determined": ("serious", "stern", "happy", "neutral"),
-    "smirk": ("laugh", "happy", "neutral"),
-    "angry": ("stern", "shock", "serious", "neutral"),
-    "sad": ("worried", "tired", "neutral"),
-    "happy": ("laugh", "proud", "neutral"),
-    "laugh": ("happy", "smirk", "neutral"),
-    "proud": ("happy", "neutral"),
-    "stern": ("serious", "neutral"),
+    "worried": ("worried", "tired", "shock", "serious", "neutral"),
+    "serious": ("serious", "determined", "stern", "neutral"),
+    "determined": ("determined", "serious", "stern", "happy", "neutral"),
+    "smirk": ("smirk", "laugh", "happy", "neutral"),
+    "angry": ("angry", "stern", "shock", "serious", "neutral"),
+    "sad": ("sad", "worried", "tired", "neutral"),
+    "happy": ("happy", "laugh", "proud", "neutral"),
+    "laugh": ("laugh", "happy", "smirk", "neutral"),
+    "proud": ("proud", "happy", "smirk", "neutral"),
+    "stern": ("stern", "serious", "angry", "neutral"),
+    "tired": ("tired", "worried", "sad", "neutral"),
+    "shock": ("shock", "worried", "serious", "neutral"),
+    "thinking": ("thinking", "serious", "determined", "neutral"),
+    "talk": ("talk", "happy", "neutral"),
+    # Common drama/webtoon script aliases
+    "smug": ("smirk", "laugh", "happy", "neutral"),
+    "arrogant": ("smirk", "stern", "serious", "neutral"),
+    "cocky": ("smirk", "laugh", "determined", "neutral"),
+    "teasing": ("smirk", "laugh", "happy", "neutral"),
+    "playful": ("laugh", "smirk", "happy", "neutral"),
+    "confident": ("determined", "smirk", "serious", "proud", "neutral"),
+    "focused": ("determined", "serious", "neutral"),
+    "intense": ("determined", "serious", "stern", "shock", "neutral"),
+    "resolved": ("determined", "serious", "neutral"),
+    "brave": ("determined", "proud", "happy", "neutral"),
+    "nervous": ("worried", "tired", "shock", "neutral"),
+    "anxious": ("worried", "tired", "shock", "neutral"),
+    "scared": ("shock", "worried", "tired", "neutral"),
+    "afraid": ("shock", "worried", "tired", "neutral"),
+    "panic": ("shock", "worried", "tired", "neutral"),
+    "panicked": ("shock", "worried", "tired", "neutral"),
+    "sweat": ("worried", "tired", "shock", "neutral"),
+    "embarrassed": ("worried", "shock", "happy", "neutral"),
+    "shy": ("worried", "happy", "neutral"),
+    "guilty": ("worried", "sad", "tired", "neutral"),
+    "surprised": ("shock", "worried", "neutral"),
+    "startled": ("shock", "worried", "neutral"),
+    "stunned": ("shock", "serious", "neutral"),
+    "amazed": ("shock", "happy", "neutral"),
+    "disbelief": ("shock", "serious", "neutral"),
+    "excited": ("happy", "laugh", "shock", "neutral"),
+    "cheerful": ("happy", "laugh", "neutral"),
+    "joy": ("happy", "laugh", "neutral"),
+    "smile": ("happy", "smirk", "neutral"),
+    "smiling": ("happy", "smirk", "neutral"),
+    "relieved": ("happy", "tired", "neutral"),
+    "warm": ("happy", "proud", "neutral"),
+    "gentle": ("happy", "neutral"),
+    "kind": ("happy", "neutral"),
+    "furious": ("angry", "stern", "shock", "serious", "neutral"),
+    "annoyed": ("angry", "stern", "serious", "neutral"),
+    "irritated": ("angry", "stern", "serious", "neutral"),
+    "frustrated": ("angry", "tired", "worried", "serious", "neutral"),
+    "glare": ("stern", "angry", "serious", "neutral"),
+    "cold": ("serious", "stern", "smirk", "neutral"),
+    "strict": ("stern", "serious", "neutral"),
+    "crying": ("sad", "worried", "tired", "neutral"),
+    "tears": ("sad", "worried", "tired", "neutral"),
+    "depressed": ("sad", "tired", "worried", "neutral"),
+    "exhausted": ("tired", "worried", "sad", "neutral"),
+    "sleepy": ("tired", "neutral"),
+    "drained": ("tired", "worried", "neutral"),
+    "hurt": ("sad", "worried", "shock", "neutral"),
+    "disappointed": ("sad", "worried", "tired", "neutral"),
+    "thoughtful": ("thinking", "serious", "neutral"),
+    "curious": ("thinking", "shock", "neutral"),
+    "confused": ("shock", "worried", "thinking", "neutral"),
+    "puzzled": ("thinking", "worried", "neutral"),
+    "suspicious": ("serious", "smirk", "stern", "neutral"),
+    "whisper": ("serious", "worried", "neutral"),
+    "whispering": ("serious", "worried", "neutral"),
+    "quiet": ("serious", "neutral"),
+    "calm": ("neutral",),
+    "normal": ("neutral",),
 }
 
 
@@ -1651,20 +1964,46 @@ def normalize_slam_papers(raw: Any) -> List[Dict[str, str]]:
 
 
 def _resolve_valid_char_emotion(cid: str, emo: str, valid_chars: Dict[str, set]) -> str:
+    emo_l = re.sub(r"[^a-z0-9_]+", "_", str(emo or "neutral").strip().lower()).strip("_") or "neutral"
     allowed = valid_chars.get(cid)
-    if not allowed:
-        return emo or "neutral"
-    emo_l = str(emo or "neutral").strip().lower() or "neutral"
-    if emo_l in allowed:
+    if allowed:
+        if emo_l in allowed:
+            return emo_l
+        for cand in _EMOTION_ALIAS_FALLBACKS.get(emo_l, ()):
+            if cand in allowed:
+                return cand
+        for alias_key, cands in _EMOTION_ALIAS_FALLBACKS.items():
+            if alias_key in emo_l:
+                for cand in cands:
+                    if cand in allowed:
+                        return cand
+        return "neutral" if "neutral" in allowed else next(iter(sorted(allowed)))
+
+    # Dynamic/unlisted character: map to closest canonical emotion or neutral
+    canonical_set = set(CANONICAL_CHARACTER_EMOTIONS)
+    if emo_l in canonical_set:
         return emo_l
-    for cand in _EMOTION_ALIAS_FALLBACKS.get(emo_l, ("neutral",)):
-        if cand in allowed:
+    for cand in _EMOTION_ALIAS_FALLBACKS.get(emo_l, ()):
+        if cand in canonical_set:
             return cand
-    return "neutral" if "neutral" in allowed else next(iter(sorted(allowed)))
+    for alias_key, cands in _EMOTION_ALIAS_FALLBACKS.items():
+        if alias_key in emo_l:
+            for cand in cands:
+                if cand in canonical_set:
+                    return cand
+    return "neutral"
 
 
 def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Parse an edited script.md back into a validated story_bible dictionary (supports `> CAST:`, dual `> TAG:` / `> SLAM:`)."""
+    """
+    Parse an edited or Drive-queued script.md into a validated story_bible dictionary.
+    Resilient for serial episodes (`S01_DAY02`–`S01_DAY30`):
+    - Supports `> CAST:`, dual `> TAG:` / `> SLAM:`, and `bg_` prefix normalization (`bg_cafe_day` <-> `cafe_day`).
+    - Accepts all `AFS_Visual_Bank/02_backgrounds` IDs and deterministically maps unlisted BG IDs with a warning.
+    - Passes recurring/extra characters (`jet`, `tutor_nat`, `bank`, `shadow_extra_*`, or custom speakers) through
+      into `bible["cast"]` so `auto_cast_builder.py` hydrates from Drive `03_characters` or auto-generates ($0).
+    - Aliases unrecognized emotions gracefully to the closest supported emotion or `neutral`.
+    """
     md_text = str(md_text or "").lstrip("\ufeff")
     manifest = manifest or load_manifest()
     title = DEFAULT_TOPIC
@@ -1683,28 +2022,89 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
     except Exception:
         parsed_cast = []
 
-    effective_manifest = manifest
-    if parsed_cast:
-        effective_manifest = dict(manifest)
-        eff_chars = list(manifest.get("characters", []))
-        existing_ids = {c.get("id") for c in eff_chars if isinstance(c, dict)}
-        for c_spec in parsed_cast:
-            if c_spec["id"] not in existing_ids:
-                eff_chars.append(
-                    {
-                        "id": c_spec["id"],
-                        "name_th": c_spec["name"],
-                        "gender": c_spec["gender"],
-                        "emotions": {e: {"path": f"../sprites/m12/{c_spec['id']}/{e}.png"} for e in c_spec["emotions"]},
-                    }
-                )
-        effective_manifest["characters"] = eff_chars
-
-    valid_chars_map = {
-        c["id"]: set((c.get("emotions") or {}).keys())
-        for c in effective_manifest.get("characters", [])
+    effective_manifest: Dict[str, Any] = dict(manifest)
+    eff_chars: List[Dict[str, Any]] = [
+        dict(c, emotions=dict(c.get("emotions") or {}))
+        for c in manifest.get("characters", [])
         if isinstance(c, dict) and c.get("id")
+    ]
+    existing_ids = {str(c["id"]).strip().lower() for c in eff_chars}
+    cast_by_id: Dict[str, Dict[str, Any]] = {}
+    for c_spec in parsed_cast:
+        cid = str(c_spec.get("id") or "").strip().lower()
+        if not cid:
+            continue
+        cast_by_id[cid] = dict(c_spec)
+        if cid not in existing_ids:
+            eff_chars.append(
+                {
+                    "id": cid,
+                    "name_th": c_spec["name"],
+                    "gender": c_spec["gender"],
+                    "emotions": {e: {"path": f"../sprites/m12/{cid}/{e}.png"} for e in c_spec["emotions"]},
+                }
+            )
+            existing_ids.add(cid)
+    effective_manifest["characters"] = eff_chars
+
+    valid_chars_map: Dict[str, set] = {
+        str(c["id"]).strip().lower(): set((c.get("emotions") or {}).keys())
+        for c in eff_chars
     }
+    valid_props = {str(p["id"]).strip() for p in effective_manifest.get("props", []) if isinstance(p, dict) and p.get("id")}
+
+    def _ensure_character_known(raw_cid: str, raw_emo: str = "neutral") -> Tuple[str, str]:
+        """Register any recurring/extra character on the fly and resolve its emotion cleanly."""
+        cid = re.sub(r"[^a-z0-9_]+", "_", str(raw_cid or "").strip().lower()).strip("_")
+        if not cid or cid == "narrator":
+            return "narrator", _resolve_valid_char_emotion("narrator", raw_emo, valid_chars_map)
+
+        if cid in valid_chars_map:
+            emo = _resolve_valid_char_emotion(cid, raw_emo, valid_chars_map)
+            return cid, emo
+
+        # Auto-discovered recurring or extra character (e.g. jet, tutor_nat, bank, shadow_extra_m)
+        emo = _resolve_valid_char_emotion(cid, raw_emo, valid_chars_map)
+        spec = cast_by_id.get(cid)
+        if spec is None:
+            spec = _infer_dynamic_cast_spec(cid, emotions=["neutral", emo])
+            cast_by_id[cid] = spec
+            print(
+                f"ℹ️ [Mode 12 Parser] Auto-registered recurring/extra character '{cid}' "
+                f"(gender={spec['gender']}, emotions={spec['emotions']})",
+                flush=True,
+            )
+        else:
+            if emo not in spec["emotions"]:
+                spec["emotions"].append(emo)
+
+        emo_dict = {e: {"path": f"../sprites/m12/{cid}/{e}.png"} for e in spec["emotions"]}
+        eff_chars.append(
+            {
+                "id": cid,
+                "name_th": spec["name"],
+                "gender": spec["gender"],
+                "emotions": emo_dict,
+            }
+        )
+        existing_ids.add(cid)
+        valid_chars_map[cid] = set(emo_dict.keys())
+        return cid, emo
+
+    def _record_dynamic_char_emotion(cid: str, raw_emo: str) -> str:
+        """For auto-discovered dynamic characters (not in original manifest), allow adding canonical emotions."""
+        if cid in cast_by_id and cid not in {str(c.get("id") or "").strip().lower() for c in manifest.get("characters", []) if isinstance(c, dict)}:
+            emo = _resolve_valid_char_emotion(cid, raw_emo, {})
+            if emo not in valid_chars_map.get(cid, set()):
+                valid_chars_map.setdefault(cid, set()).add(emo)
+                if emo not in cast_by_id[cid]["emotions"]:
+                    cast_by_id[cid]["emotions"].append(emo)
+                for entry in eff_chars:
+                    if str(entry.get("id") or "").strip().lower() == cid:
+                        entry.setdefault("emotions", {})[emo] = {"path": f"../sprites/m12/{cid}/{emo}.png"}
+                        break
+            return emo
+        return _resolve_valid_char_emotion(cid, raw_emo, valid_chars_map)
 
     chapters: List[Dict[str, Any]] = []
     cur_ch: Optional[Dict[str, Any]] = None
@@ -1752,7 +2152,12 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
             flush_shot()
             ch_id = int(ch_match.group(1))
             ch_title = ch_match.group(2).strip()
-            ch_bgm = (ch_match.group(3) or "warm_nostalgic").strip()
+            raw_ch_bgm = (ch_match.group(3) or "warm_nostalgic").strip()
+            if raw_ch_bgm not in BGM_MOODS:
+                print(f"⚠️ [Mode 12 Parser] Unknown chapter bgm '{raw_ch_bgm}' -> fallback to 'warm_nostalgic'", flush=True)
+                ch_bgm = "warm_nostalgic"
+            else:
+                ch_bgm = raw_ch_bgm
             cur_ch = {"chapter_id": ch_id, "title": ch_title, "bgm": ch_bgm, "shots": []}
             chapters.append(cur_ch)
             continue
@@ -1777,19 +2182,58 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
                     cid, emo = item.split(":", 1)
                 else:
                     cid, emo = item, "neutral"
-                cid_clean = cid.strip().lower()
-                emo_clean = _resolve_valid_char_emotion(cid_clean, emo.strip().lower(), valid_chars_map)
-                chars.append({"id": cid_clean, "emotion": emo_clean, "slot": slot.strip()})
-            props = [p.strip() for p in kv.get("props", "").split(",") if p.strip()]
+                cid_clean, _ = _ensure_character_known(cid, emo)
+                if cid_clean == "narrator":
+                    continue
+                emo_clean = _record_dynamic_char_emotion(cid_clean, emo)
+                chars.append({"id": cid_clean, "emotion": emo_clean, "slot": slot.strip() or "center"})
+
+            raw_props = [p.strip() for p in kv.get("props", "").split(",") if p.strip()]
+            props: List[str] = []
+            for p_id in raw_props:
+                if p_id in valid_props:
+                    props.append(p_id)
+                else:
+                    print(f"⚠️ [Mode 12 Parser] Unknown prop id '{p_id}' -> skipped", flush=True)
+
+            raw_tpl = kv.get("template", "two_shot_dialogue").strip()
+            if raw_tpl not in SHOT_TEMPLATES:
+                print(f"⚠️ [Mode 12 Parser] Unknown template '{raw_tpl}' -> fallback to 'two_shot_dialogue'", flush=True)
+                tpl_clean = "two_shot_dialogue"
+            else:
+                tpl_clean = raw_tpl
+
+            bg_clean, _ = resolve_background_id(kv.get("bg", "classroom_day"), effective_manifest, warn=True)
+
+            raw_bgm = kv.get("bgm", cur_ch["bgm"]).strip()
+            if raw_bgm not in BGM_MOODS:
+                print(f"⚠️ [Mode 12 Parser] Unknown bgm '{raw_bgm}' -> fallback to '{cur_ch['bgm']}'", flush=True)
+                bgm_clean = cur_ch["bgm"] if cur_ch["bgm"] in BGM_MOODS else "warm_nostalgic"
+            else:
+                bgm_clean = raw_bgm
+
+            raw_sfx = kv.get("sfx", "none").strip()
+            if raw_sfx not in SFX_CUES:
+                print(f"⚠️ [Mode 12 Parser] Unknown sfx '{raw_sfx}' -> fallback to 'none'", flush=True)
+                sfx_clean = "none"
+            else:
+                sfx_clean = raw_sfx
+
+            raw_spk = kv.get("speaker", "narrator").strip().lower()
+            if raw_spk and raw_spk != "narrator":
+                spk_clean, _ = _ensure_character_known(raw_spk, "neutral")
+            else:
+                spk_clean = "narrator"
+
             cur_shot = {
                 "shot_id": kv.get("id") or f"ch{cur_ch['chapter_id']:02d}_s{len(cur_ch['shots']) + 1:02d}",
-                "template": kv.get("template", "two_shot_dialogue"),
-                "bg": kv.get("bg", "classroom_day"),
-                "speaker": kv.get("speaker", "narrator"),
+                "template": tpl_clean,
+                "bg": bg_clean,
+                "speaker": spk_clean,
                 "characters": chars,
                 "props": props,
-                "bgm": kv.get("bgm", cur_ch["bgm"]),
-                "sfx": kv.get("sfx", "none"),
+                "bgm": bgm_clean,
+                "sfx": sfx_clean,
                 "narration": "",
             }
             continue
@@ -1804,12 +2248,15 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
             elif not line.startswith("- "):
                 m_ln = _MD_LINE_RE.match(line)
                 if m_ln:
-                    ln_spk = m_ln.group(1).strip().lower()
-                    ln_emo = _resolve_valid_char_emotion(ln_spk, (m_ln.group(3) or "neutral").strip().lower(), valid_chars_map)
+                    raw_ln_spk = m_ln.group(1).strip().lower()
+                    ln_type = m_ln.group(2).strip().lower()
+                    raw_ln_emo = (m_ln.group(3) or "neutral").strip().lower()
+                    ln_spk, _ = _ensure_character_known(raw_ln_spk, raw_ln_emo)
+                    ln_emo = _record_dynamic_char_emotion(ln_spk, raw_ln_emo)
                     parsed_lines.append(
                         {
                             "speaker": ln_spk,
-                            "type": m_ln.group(2).strip().lower(),
+                            "type": ln_type,
                             "emotion": ln_emo,
                             "text": m_ln.group(4).strip(),
                         }
@@ -1832,8 +2279,8 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
         "total_thai_chars": total_chars,
         "chapters": chapters,
     }
-    if parsed_cast:
-        bible["cast"] = parsed_cast
+    if cast_by_id:
+        bible["cast"] = list(cast_by_id.values())
     errs = validate_story_bible(bible, effective_manifest)
     if errs:
         raise ValueError("Invalid parsed script.md:\n" + "\n".join(errs))
