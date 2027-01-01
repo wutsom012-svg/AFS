@@ -242,23 +242,24 @@ class TestPatchAudioSegmentCLI(unittest.TestCase):
                 timeout=30,
             )
 
-            def fake_tts(_text, wav_path, voice="Puck", **_kw):
+            def fake_tts(_text, voice, wav_path, **_kw):
                 _write_tone_wav(wav_path, dur_sec=0.5, freq_hz=880.0, sr=48000)
-                return f"mock:{voice}"
+                return {"engine": f"mock:{voice}"}
 
-            with mock.patch.object(pas, "synthesize_replacement_line", side_effect=fake_tts):
-                res = pas.patch_audio_segment(
-                    input_mp4=src_mp4,
-                    output_mp4=out_mp4,
-                    start_sec=0.5,
-                    end_sec=1.1,
-                    text="เฮ้ย พีท แก้คำนี้แล้วนะ",
-                    voice="Puck",
-                )
+            res = pas.patch_mp4_audio_segment(
+                input_mp4=src_mp4,
+                output_mp4=out_mp4,
+                start_sec=0.5,
+                end_sec=1.1,
+                text="เฮ้ย พีท แก้คำนี้แล้วนะ",
+                voice="Puck",
+                synth_fn=fake_tts,
+            )
             self.assertTrue(out_mp4.is_file() and out_mp4.stat().st_size > 2000)
-            self.assertTrue(res["video_copied"])
-            self.assertAlmostEqual(res["start"], 0.5, places=2)
-            self.assertAlmostEqual(res["end"], 1.1, places=2)
+            self.assertFalse(res["video_reencoded"])
+            self.assertEqual(res["ffmpeg_video_codec"], "copy")
+            self.assertAlmostEqual(res["start_sec"], 0.5, places=2)
+            self.assertAlmostEqual(res["end_sec"], 1.1, places=2)
 
 
 class TestCC0AudioKitAndInlineSFX(unittest.TestCase):

@@ -293,14 +293,14 @@ class TestMode07VisualAndSubtitleFixes(unittest.TestCase):
         src = (SCRIPTS_DIR / "asset_scene_director.py").read_text(encoding="utf-8")
 
         expected_rules = {
-            r"\.actor-sprite\s*\{\{([^}]+)\}\}": ["bottom:260px", "opacity:1"],
-            r"\.slot-center_mid\s*\{\{([^}]+)\}\}": ["left:50%", "height:42%", "max-width:74%"],
-            r"\.slot-left_mid\s*\{\{([^}]+)\}\}": ["left:3%", "height:40%", "max-width:46%"],
-            r"\.slot-right_mid\s*\{\{([^}]+)\}\}": ["right:3%", "height:40%", "max-width:46%"],
-            r"\.slot-left_fg\s*\{\{([^}]+)\}\}": ["left:2%", "bottom:260px", "height:42%", "max-width:47%"],
-            r"\.slot-right_fg\s*\{\{([^}]+)\}\}": ["right:2%", "bottom:260px", "height:42%", "max-width:47%"],
-            r"\.slot-closeup_center\s*\{\{([^}]+)\}\}": ["bottom:260px", "height:45%", "max-width:76%"],
-            r"\.subtitle-dock\s*\{\{([^}]+)\}\}": ["bottom:118px", "width:88%"],
+            r"\.actor-sprite\s*\{\{([^}]+)\}\}": ["bottom:544px", "opacity:1"],
+            r"\.slot-center_mid\s*\{\{([^}]+)\}\}": ["left:45%", "height:35%", "max-width:66%"],
+            r"\.slot-left_mid\s*\{\{([^}]+)\}\}": ["left:4%", "height:33%", "max-width:40%"],
+            r"\.slot-right_mid\s*\{\{([^}]+)\}\}": ["right:12.5%", "height:33%", "max-width:40%"],
+            r"\.slot-left_fg\s*\{\{([^}]+)\}\}": ["left:4%", "bottom:544px", "height:35%", "max-width:41%"],
+            r"\.slot-right_fg\s*\{\{([^}]+)\}\}": ["right:12.5%", "bottom:544px", "height:35%", "max-width:41%"],
+            r"\.slot-closeup_center\s*\{\{([^}]+)\}\}": ["bottom:544px", "height:38%", "max-width:68%"],
+            r"\.subtitle-dock\s*\{\{([^}]+)\}\}": ["bottom:380px", "left:48px", "right:155px"],
             r"\.speaker-pill\s*\{\{([^}]+)\}\}": ["align-self:flex-start", "margin-left:14px"],
         }
         for pattern, tokens in expected_rules.items():
@@ -409,7 +409,7 @@ class TestMode07VisualAndSubtitleFixes(unittest.TestCase):
             self.assertIn("color:#ffffff;", html)
             self.assertIn("font-size:32px;", html)
             self.assertIn("background:rgba(12, 16, 28, 0.88);", html)
-            self.assertIn("bottom:118px;", html)
+            self.assertIn("bottom:380px;", html)
             self.assertIn("z-index:60;", html)
             # ZERO karaoke sweep / yellow highlight overlay artifacts
             self.assertFalse((out_dir / "karaoke_map.json").exists())

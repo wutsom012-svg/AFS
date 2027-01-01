@@ -109,10 +109,10 @@ class TestMode06AntiBlankAndLayout(unittest.TestCase):
             self.assertIn('data-expect-characters="true"', html_doc)
             self.assertIn("data:image/png;base64,", html_doc)
             self.assertIn('modeStr.includes("WALK") || modeStr.includes("NEN")', html_doc)
-            # Zero overlap layout: characters above subtitle dock (bottom: 206px > bottom: 80px)
-            self.assertIn("bottom: 206px !important;", html_doc)
-            self.assertIn("bottom: 80px !important;", html_doc)
-            self.assertIn("width: 88% !important;", html_doc)
+            # Universal 9:16 Safe-Zone layout: characters (364px stage = 546px) above lifted subtitle dock (254px stage = 381px)
+            self.assertIn("bottom: 364px !important;", html_doc)
+            self.assertIn("bottom: 254px !important;", html_doc)
+            self.assertIn("right: 104px !important;", html_doc)
             self.assertIn("align-self: flex-start !important;", html_doc)
 
         # Hard DOM & render assertion in hf_render_runner.mjs
@@ -134,11 +134,11 @@ class TestMode07LayoutSpeakerPillAndConsistency(unittest.TestCase):
         self.assertEqual(monk_path.name, "m06_monk_neutral.png")
         self.assertEqual(monk_path.parent.name, "m06")
 
-        # Verify Mode 07 HTML layout rules in source
+        # Verify Mode 07 HTML Universal 9:16 Safe-Zone layout rules in source
         src = (SCRIPTS_DIR / "asset_scene_director.py").read_text(encoding="utf-8")
-        self.assertIn("bottom:118px;", src)
-        self.assertIn("width:88%;", src)
-        self.assertIn("bottom:260px;", src)
+        self.assertIn("bottom:380px;", src)
+        self.assertIn("right:155px;", src)
+        self.assertIn("bottom:544px;", src)
         self.assertIn('id="subtitle-dock"', src)
         self.assertIn('id="active-speaker-pill"', src)
         self.assertIn("align-self:flex-start;", src)
@@ -406,8 +406,8 @@ class TestProductionPolishAndUnified25DCore(unittest.TestCase):
             chars_b64={"ton": "data:image/png;base64,AAA", "friend": "data:image/png;base64,BBB"},
         )
         self.assertIn('data-expect-characters="true"', html)
-        self.assertIn("bottom: 206px;", html)
-        self.assertIn("bottom: 80px;", html)
+        self.assertIn("bottom: 364px;", html)
+        self.assertIn("bottom: 254px;", html)
         self.assertIn("background: rgba(10, 14, 24, 0.88);", html)
         self.assertIn(".sub-block.side-left .sub-speaker", html)
         self.assertIn(".sub-block.side-right .sub-speaker", html)
@@ -447,11 +447,99 @@ class TestProductionPolishAndUnified25DCore(unittest.TestCase):
 
         # 3) Compact floating .fg-prop badge above heads & side-aligned speaker pill
         src = (SCRIPTS_DIR / "asset_scene_director.py").read_text(encoding="utf-8")
-        self.assertIn("top:17%;", src)
-        self.assertIn("max-width:240px;", src)
+        self.assertIn("top:270px;", src)
+        self.assertIn("max-width:220px;", src)
         self.assertIn(".speaker-pill.side-right", src)
         self.assertIn('data-speaker-side="{speaker_side}"', src)
         self.assertNotIn("Math.sin(localT * 6.5)", src)
+
+    def test_universal_916_safe_zone_and_mode06_card_count_sync(self) -> None:
+        import re
+        import ton_freestyle_talk_engine as m05
+
+        def _extract_px(css_text: str, selector_regex: str, prop: str) -> float:
+            m = re.search(selector_regex + r"\s*\{+([^}]+)\}+", css_text)
+            self.assertIsNotNone(m, f"Selector {selector_regex} not found")
+            pm = re.search(rf"{prop}\s*:\s*([0-9.]+)px", m.group(1))
+            self.assertIsNotNone(pm, f"Property {prop} not found in {selector_regex}: {m.group(1)}")
+            return float(pm.group(1))
+
+        # 1) Mode 05 (720x1280 stage @ 1.5x = 1080x1920)
+        m05_html = m05.build_freestyle_walk_html(
+            {"title": "ทดสอบ Safe Zone", "badge": "จิตวิทยา • เรื่องรอบตัว"},
+            [{"id": 1, "speaker": "ton", "mood": "calm", "start": 0.0, "dur": 4.0, "shots": [], "subtitles": []}],
+            total_dur=4.7,
+            chars_b64={"ton": "data:image/png;base64,AAA", "friend": "data:image/png;base64,BBB"},
+        )
+        self.assertGreaterEqual(_extract_px(m05_html, r"#sub-layer", "bottom") * 1.5, 360.0)
+        self.assertGreaterEqual(_extract_px(m05_html, r"#sub-layer", "right") * 1.5, 140.0)
+        self.assertGreaterEqual(_extract_px(m05_html, r"#top-progress-track", "top") * 1.5, 200.0)
+        self.assertGreaterEqual(_extract_px(m05_html, r"#topic-pill", "top") * 1.5, 200.0)
+        self.assertGreaterEqual(_extract_px(m05_html, r"#cards-layer", "top") * 1.5, 268.0)
+        self.assertGreaterEqual(_extract_px(m05_html, r"#cards-layer", "right") * 1.5, 140.0)
+        self.assertGreater(_extract_px(m05_html, r"#walk-stage", "bottom"), _extract_px(m05_html, r"#sub-layer", "bottom"))
+        m05_pad = re.search(r"#walk-stage\s*\{[^}]+padding:\s*0\s+([0-9.]+)px", m05_html)
+        self.assertIsNotNone(m05_pad)
+        self.assertGreaterEqual(float(m05_pad.group(1)) / 720.0, 0.12)
+
+        # 2) Mode 06 (720x1280 stage @ 1.5x = 1080x1920) + dynamic summary card heading count sync
+        m06_html = dhe.build_hyperframes_html(
+            {"title": "ธรรมะใกล้ใจ", "sutta_ref": "มงคลสูตร"},
+            [
+                {
+                    "id": 1,
+                    "start": 0.0,
+                    "dur": 5.0,
+                    "mood": "calm",
+                    "speaker": "dharma",
+                    "speaker_name": "พี่ธรรม",
+                    "caption_pop": "3 วิธีสร้างเหตุให้เป็นมงคล",
+                    "bullet_card": ["คบคนดีมีปัญญา", "ตั้งตนไว้ชอบ", "หมั่นฝึกสติทุกวัน", "ทำหน้าที่ให้ดีที่สุด"],
+                    "shots": ["./assets/bg_01.png"],
+                    "subtitles": [{"s": 0.1, "e": 4.8, "text": "ทดสอบ"}],
+                }
+            ],
+            total_dur=5.7,
+            mode_key="NEN_DHARMA_WALK",
+            has_local_fonts=False,
+        )
+        self.assertGreaterEqual(_extract_px(m06_html, r"#sub-layer", "bottom") * 1.5, 360.0)
+        self.assertGreaterEqual(_extract_px(m06_html, r"#sub-layer", "right") * 1.5, 140.0)
+        self.assertGreaterEqual(_extract_px(m06_html, r"#top-progress-track", "top") * 1.5, 200.0)
+        self.assertGreaterEqual(_extract_px(m06_html, r"#brand-watermark", "top") * 1.5, 200.0)
+        self.assertGreaterEqual(_extract_px(m06_html, r"#cards-layer", "top") * 1.5, 268.0)
+        self.assertGreaterEqual(_extract_px(m06_html, r"#cards-layer", "right") * 1.5, 140.0)
+        self.assertGreater(_extract_px(m06_html, r"#walk-stage", "bottom"), _extract_px(m06_html, r"#sub-layer", "bottom"))
+        m06_pad = re.search(r"#walk-stage\s*\{[^}]+padding:\s*0\s+([0-9.]+)px", m06_html)
+        self.assertIsNotNone(m06_pad)
+        self.assertGreaterEqual(float(m06_pad.group(1)) / 720.0, 0.12)
+
+        # Card count sync assertions: "3 วิธี..." with 4 items -> "4 วิธี..."
+        self.assertIn("4 วิธีสร้างเหตุให้เป็นมงคล", m06_html)
+        self.assertNotIn("3 วิธีสร้างเหตุให้เป็นมงคล", m06_html)
+        self.assertEqual(
+            dhe.sync_bullet_card_heading_count("3 วิธีสร้างเหตุให้เป็นมงคล", ["a", "b", "c", "d"]),
+            "4 วิธีสร้างเหตุให้เป็นมงคล",
+        )
+        self.assertEqual(
+            dhe.sync_bullet_card_heading_count("๓ ข้อคิดเตือนใจ", ["a", "b", "c", "d"]),
+            "๔ ข้อคิดเตือนใจ",
+        )
+        self.assertEqual(
+            dhe.sync_bullet_card_heading_count("3 วิธีสร้างเหตุให้เป็นมงคล", ["a", "b", "c"]),
+            "3 วิธีสร้างเหตุให้เป็นมงคล",
+        )
+
+        # 3) Mode 07 (1080x1920 native 1:1)
+        m07_src = (SCRIPTS_DIR / "asset_scene_director.py").read_text(encoding="utf-8")
+        self.assertGreaterEqual(_extract_px(m07_src, r"\.subtitle-dock", "bottom"), 360.0)
+        self.assertGreaterEqual(_extract_px(m07_src, r"\.subtitle-dock", "right"), 140.0)
+        self.assertGreaterEqual(_extract_px(m07_src, r"\.hanging-title-card", "top"), 200.0)
+        self.assertGreaterEqual(_extract_px(m07_src, r"\.hanging-title-card", "right"), 140.0)
+        self.assertGreater(_extract_px(m07_src, r"\.actor-sprite", "bottom"), _extract_px(m07_src, r"\.subtitle-dock", "bottom"))
+        m07_right = re.search(r"\.slot-right_mid\s*\{\{[^}]+right:([0-9.]+)%", m07_src)
+        self.assertIsNotNone(m07_right)
+        self.assertGreaterEqual(float(m07_right.group(1)), 12.0)
 
     def test_mode03_17th_century_history_tts_rules_and_mode12_alevel_plus_mode08_lock(self) -> None:
         # Mode 03: 17th-century Thai-European historical pronunciation rules

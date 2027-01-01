@@ -697,24 +697,25 @@ def build_freestyle_walk_html(
         linear-gradient(to bottom, rgba(10, 14, 24, 0.42) 0%, rgba(10, 14, 24, 0.0) 16%),
         linear-gradient(to top, rgba(8, 12, 22, 0.92) 0%, rgba(8, 12, 22, 0.60) 22%, rgba(8, 12, 22, 0.0) 44%);
     }
+    /* Universal 9:16 Safe-Zone (720x1280 stage @ 1.5x = 1080x1920): top >= 210px, right >= 155px, bottom >= 380px */
     #top-progress-track {
-      position: absolute; top: 52px; left: 38px; right: 38px; height: 4px;
+      position: absolute; top: 142px; left: 32px; right: 104px; height: 4px;
       background: rgba(255, 255, 255, 0.24); z-index: 15; overflow: hidden; border-radius: 4px; display: __BG_DISP__;
     }
     #top-progress-bar { width: 100%; height: 100%; background: linear-gradient(90deg, #facc15, #fef08a); transform-origin: left center; }
     #topic-pill {
-      position: absolute; top: 70px; left: 38px; z-index: 16; display: __BG_DISP__;
+      position: absolute; top: 154px; left: 32px; max-width: 584px; z-index: 16; display: __BG_DISP__;
       padding: 6px 18px; border-radius: 999px;
       background: rgba(15, 23, 42, 0.76); backdrop-filter: blur(10px);
       border: 1.5px solid rgba(250, 204, 21, 0.60);
       color: #fde047; font-size: 18px; font-weight: 700;
     }
     #cards-layer {
-      position: absolute; top: 122px; left: 36px; right: 36px; z-index: 22; pointer-events: none; display: __BG_DISP__;
+      position: absolute; top: 198px; left: 32px; right: 104px; z-index: 22; pointer-events: none; display: __BG_DISP__;
     }
     .glass-card {
-      position: absolute; top: 0; left: 0; width: 100%; height: auto;
-      padding: 16px 20px 12px; border-radius: 20px;
+      position: absolute; top: 0; left: 0; width: 100%; height: auto; max-height: 295px;
+      padding: 14px 18px 10px; border-radius: 20px;
       background: rgba(253, 250, 244, 0.92);
       backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
       border: 2px solid rgba(234, 179, 8, 0.78);
@@ -722,32 +723,32 @@ def build_freestyle_walk_html(
       opacity: 0; visibility: hidden;
     }
     .gc-head {
-      font-size: 22px; font-weight: 700; color: #0f172a;
-      padding-bottom: 8px; border-bottom: 2px solid rgba(234, 179, 8, 0.42); margin-bottom: 10px;
+      font-size: 20px; font-weight: 700; color: #0f172a;
+      padding-bottom: 6px; border-bottom: 2px solid rgba(234, 179, 8, 0.42); margin-bottom: 8px;
     }
-    .gc-item { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+    .gc-item { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
     .gc-num {
-      min-width: 30px; height: 30px; border-radius: 9px;
-      background: #facc15; color: #0f172a; font-size: 15px; font-weight: 800;
+      min-width: 28px; height: 28px; border-radius: 8px;
+      background: #facc15; color: #0f172a; font-size: 14px; font-weight: 800;
       display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
-    .gc-txt { font-size: 20px; line-height: 1.3; font-weight: 600; color: #1e293b; }
-    /* Unified 2.5D dialogue layout (Mode 06/12 parity): characters strictly ABOVE bottom dark subtitle box */
+    .gc-txt { font-size: 18px; line-height: 1.28; font-weight: 600; color: #1e293b; }
+    /* Unified 2.5D dialogue layout: characters anchored directly above lifted subtitle box & right >= 12.2% clear of TikTok buttons */
     #walk-stage {
-      position: absolute; left: 0; right: 0; bottom: 206px; height: 420px;
+      position: absolute; left: 0; right: 0; bottom: 364px; height: 350px;
       z-index: 20; pointer-events: none;
       display: flex; align-items: flex-end; justify-content: space-between;
-      padding: 0 20px;
+      padding: 0 88px 0 22px;
     }
     #walk-fg-bar {
-      position: absolute; left: 0; right: 0; bottom: 196px; height: 14px;
+      position: absolute; left: 0; right: 0; bottom: 356px; height: 14px;
       z-index: 26; pointer-events: none; display: __BG_DISP__;
       background: linear-gradient(180deg, rgba(226, 186, 120, 0.92) 0%, rgba(120, 78, 36, 0.96) 55%, rgba(56, 34, 16, 0.98) 100%);
       border-top: 2px solid rgba(255, 236, 194, 0.72);
       box-shadow: 0 -6px 18px rgba(8, 10, 16, 0.45), 0 4px 12px rgba(0, 0, 0, 0.55);
     }
     .walk-actor {
-      position: relative; width: 315px; height: 410px; transform-origin: center bottom;
+      position: relative; width: 285px; height: 350px; transform-origin: center bottom;
       transition: filter 0.25s ease;
     }
     .walk-actor.is-speaking {
@@ -766,12 +767,12 @@ def build_freestyle_walk_html(
       filter: drop-shadow(0 14px 20px rgba(0,0,0,0.40));
     }
     .emote-pop {
-      position: absolute; top: 10px; right: 24px; font-size: 42px;
+      position: absolute; top: 10px; right: 24px; font-size: 40px;
       opacity: 0; transform: scale(0.4); filter: drop-shadow(0 4px 10px rgba(0,0,0,0.45));
     }
-    /* Bottom dark subtitle box strictly in bottom safe zone (bottom:80px stage = 120px @ 1080x1920, width:88%) */
+    /* Bottom dark subtitle box in Universal 9:16 Safe-Zone (bottom:254px stage = 381px @ 1080x1920, left:48px, right:156px) */
     #sub-layer {
-      position: absolute; left: 6%; right: 6%; width: 88%; bottom: 80px; min-height: 78px;
+      position: absolute; left: 32px; right: 104px; width: auto; bottom: 254px; min-height: 76px;
       display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch;
       z-index: 45; pointer-events: none;
     }
@@ -800,13 +801,13 @@ def build_freestyle_walk_html(
     .sub-text {
       width: 100%; max-width: 100%;
       font-family: "IBM Plex Sans Thai", "Noto Sans Thai", "Kanit", sans-serif;
-      font-size: 24px; font-weight: 600; line-height: 1.38; color: #ffffff;
+      font-size: 23px; font-weight: 600; line-height: 1.36; color: #ffffff;
       text-align: center;
       text-shadow: 0 2px 8px rgba(0, 0, 0, 0.90);
       background: rgba(10, 14, 24, 0.88);
       border: 1px solid rgba(250, 204, 21, 0.28);
       border-radius: 14px;
-      padding: 13px 16px 11px;
+      padding: 12px 15px 10px;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.50);
       word-break: keep-all; overflow-wrap: break-word;
     }

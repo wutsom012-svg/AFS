@@ -1485,41 +1485,41 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
   .bg-layer {{ position:absolute; inset:-48px; background-size:cover; background-position:center; z-index:10; }}
   .scene-scrim {{ position:absolute; inset:0; z-index:14; pointer-events:none; background:linear-gradient(to top, rgba(8,12,22,0.90) 0%, rgba(8,12,22,0.42) 22%, rgba(8,12,22,0.0) 44%); }}
   .mid-actors {{ position:absolute; inset:0; z-index:20; pointer-events:none; }}
-  /* Clean Mode 12-parity lower foreground bar directly beneath characters, separating cast from subtitle zone */
+  /* Universal 9:16 Safe-Zone (1080x1920 native): bottom>=380px, right>=155px, top>=210px, right cast>=12.5% */
   .stage-fg-bar {{
-    position:absolute; left:0; right:0; bottom:250px; height:18px; z-index:26; pointer-events:none;
+    position:absolute; left:0; right:0; bottom:534px; height:18px; z-index:26; pointer-events:none;
     background:linear-gradient(180deg, rgba(217,175,112,0.92) 0%, rgba(118,78,38,0.96) 55%, rgba(44,28,16,0.98) 100%);
     border-top:2px solid rgba(255,238,200,0.68);
     box-shadow:0 -8px 20px rgba(8,12,22,0.42), 0 6px 14px rgba(0,0,0,0.52);
   }}
-  /* Compact floating prop badge strictly ABOVE character heads (top:17%, y<=28%, max-width:240px) — never overlaps cast */
-  .fg-prop {{ position:absolute; left:50%; top:17%; bottom:auto; transform:translateX(-50%) scale(0.95); max-width:240px; max-height:200px; width:auto; height:auto; padding:12px; border-radius:22px; background:rgba(15,23,42,0.72); border:1.5px solid rgba(250,204,21,0.48); object-fit:contain; z-index:28; filter:drop-shadow(0 10px 20px rgba(0,0,0,0.42)); }}
+  /* Compact floating prop badge strictly ABOVE character heads (top:270px = 14.1%, max-width:220px) — clears top & right safe zones */
+  .fg-prop {{ position:absolute; left:45%; top:270px; bottom:auto; transform:translateX(-50%) scale(0.95); max-width:220px; max-height:180px; width:auto; height:auto; padding:12px; border-radius:22px; background:rgba(15,23,42,0.72); border:1.5px solid rgba(250,204,21,0.48); object-fit:contain; z-index:28; filter:drop-shadow(0 10px 20px rgba(0,0,0,0.42)); }}
   .fg-actors {{ position:absolute; inset:0; z-index:35; pointer-events:none; }}
-  /* Characters strictly ABOVE the subtitle box (bottom:260px) so subtitles NEVER cut across character bodies */
-  .actor-sprite {{ position:absolute; bottom:260px; object-fit:contain; object-position:bottom center; transform-origin:bottom center; will-change:transform; opacity:1; transition:filter 0.2s ease; }}
+  /* Characters anchored directly above lifted subtitle box (bottom:544px > 385px) so subtitles NEVER overlap bodies */
+  .actor-sprite {{ position:absolute; bottom:544px; object-fit:contain; object-position:bottom center; transform-origin:bottom center; will-change:transform; opacity:1; transition:filter 0.2s ease; }}
   .actor-sprite.is-speaking {{ z-index:32; opacity:1; filter:brightness(1.0) saturate(1.03) drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
   .actor-sprite.is-listening {{ z-index:18; opacity:1; filter:brightness(0.72) saturate(0.85) drop-shadow(0 8px 14px rgba(0,0,0,0.28)); }}
   .actor-sprite.is-neutral {{ z-index:24; opacity:1; filter:drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
-  .slot-center_mid {{ left:50%; transform:translateX(-50%); height:42%; max-width:74%; }}
-  .slot-left_mid {{ left:3%; height:40%; max-width:46%; }}
-  .slot-right_mid {{ right:3%; height:40%; max-width:46%; }}
-  .slot-left_fg {{ left:2%; bottom:260px; height:42%; max-width:47%; }}
-  .slot-right_fg {{ right:2%; bottom:260px; height:42%; max-width:47%; }}
-  .slot-closeup_center {{ left:50%; bottom:260px; transform:translateX(-50%); height:45%; max-width:76%; }}
+  .slot-center_mid {{ left:45%; transform:translateX(-50%); height:35%; max-width:66%; }}
+  .slot-left_mid {{ left:4%; height:33%; max-width:40%; }}
+  .slot-right_mid {{ right:12.5%; height:33%; max-width:40%; }}
+  .slot-left_fg {{ left:4%; bottom:544px; height:35%; max-width:41%; }}
+  .slot-right_fg {{ right:12.5%; bottom:544px; height:35%; max-width:41%; }}
+  .slot-closeup_center {{ left:45%; bottom:544px; transform:translateX(-50%); height:38%; max-width:68%; }}
   .hanging-title-card {{
-    position:fixed; top:110px; left:50%; transform:translateX(-50%); z-index:68;
-    width:82%; max-width:860px; padding:22px 28px; border-radius:20px;
+    position:fixed; top:220px; left:48px; right:155px; z-index:68;
+    width:auto; padding:20px 24px; border-radius:20px;
     background:rgba(255, 250, 240, 0.94); border:2px solid rgba(217, 169, 86, 0.85);
     box-shadow:0 16px 36px rgba(8, 12, 22, 0.45); text-align:center; pointer-events:none;
     transform-origin:top center;
   }}
-  .hanging-string {{ position:absolute; top:-110px; left:50%; width:3px; height:110px; background:rgba(217,169,86,0.85); transform:translateX(-50%); }}
+  .hanging-string {{ position:absolute; top:-220px; left:50%; width:3px; height:220px; background:rgba(217,169,86,0.85); transform:translateX(-50%); }}
   .hanging-badge {{ display:inline-block; padding:4px 16px; border-radius:999px; background:#0f172a; color:#fde047; font-size:20px; font-weight:700; letter-spacing:1.5px; margin-bottom:10px; }}
-  .hanging-title {{ color:#1e293b; font-size:36px; font-weight:700; line-height:1.3; }}
-  /* Subtitle dock strictly in bottom safe zone (bottom:118px, max-width:88%), ZERO overlap with characters */
+  .hanging-title {{ color:#1e293b; font-size:34px; font-weight:700; line-height:1.3; }}
+  /* Universal 9:16 Safe-Zone subtitle dock (bottom:380px, left:48px, right:155px — clears TikTok bottom 20% & right buttons) */
   .subtitle-dock {{
-    position:fixed; left:50%; transform:translateX(-50%); bottom:118px;
-    width:88%; max-width:950px; z-index:60; pointer-events:none;
+    position:fixed; left:48px; right:155px; bottom:380px;
+    width:auto; z-index:60; pointer-events:none;
     display:flex; flex-direction:column; align-items:flex-start;
   }}
   /* Speaker name pill docked strictly to the subtitle box edge matching the speaking character's side */
@@ -1542,7 +1542,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     width:100%; z-index:60; pointer-events:none;
     background:rgba(12, 16, 28, 0.88);
     border:1.5px solid rgba(255, 255, 255, 0.16);
-    border-radius:18px; padding:12px 24px 11px;
+    border-radius:18px; padding:12px 22px 11px;
     box-shadow:0 8px 24px rgba(0,0,0,0.48);
     color:#ffffff; font-size:32px; font-weight:700; line-height:1.34;
     text-align:center; text-shadow:0 2px 6px rgba(0,0,0,0.65);
@@ -1626,7 +1626,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             var fadeOut = t > 2.4 ? Math.max(0, 1 - (t - 2.4) / 0.5) : 1;
             var sway = Math.sin(t * 3.4) * (3.2 * Math.exp(-t * 0.6));
             hangCard.style.opacity = (fadeIn * fadeOut).toFixed(3);
-            hangCard.style.transform = "translateX(-50%) rotate(" + sway.toFixed(2) + "deg)";
+            hangCard.style.transform = "rotate(" + sway.toFixed(2) + "deg)";
             hangCard.style.visibility = "visible";
           }} else {{
             hangCard.style.opacity = "0";

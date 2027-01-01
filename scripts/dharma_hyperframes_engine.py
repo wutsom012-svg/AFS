@@ -256,6 +256,33 @@ def _pick_responsive_title_font_px(text: str, base_px: int = 34, mid_px: int = 2
     return compact_px
 
 
+_THAI_DIGITS = "๐๑๒๓๔๕๖๗๘๙"
+_ARABIC_TO_THAI = str.maketrans("0123456789", _THAI_DIGITS)
+_THAI_TO_ARABIC = str.maketrans(_THAI_DIGITS, "0123456789")
+_CARD_COUNT_RE = re.compile(
+    r"(?<![0-9๐-๙])([1-9]|[๑-๙])(\s*(?:วิธี|ข้อคิด|ข้อห้าม|ข้อ|เคล็ดลับ|หลัก|อย่าง|ประการ|เรื่อง|ขั้น|สิ่ง|แนวทาง|ทาง|บทเรียน|เทคนิค|กฎ|นิสัย))"
+)
+
+
+def sync_bullet_card_heading_count(heading: str, items: list) -> str:
+    """Sync any numeric count in a summary card heading with the actual rendered bullet item count."""
+    h = str(heading or "").strip()
+    n = len([x for x in (items or []) if str(x).strip()][:4])
+    if not h or n <= 0:
+        return h
+
+    def _repl(m: re.Match) -> str:
+        raw_num = m.group(1)
+        use_thai = raw_num in _THAI_DIGITS
+        cur_val = int(raw_num.translate(_THAI_TO_ARABIC))
+        if cur_val == n:
+            return m.group(0)
+        rep = str(n).translate(_ARABIC_TO_THAI) if use_thai else str(n)
+        return f"{rep}{m.group(2)}"
+
+    return _CARD_COUNT_RE.sub(_repl, h, count=1)
+
+
 def synthesize_mode_ambient(dur_sec: float, mode_key: str, out_wav: Path) -> bool:
     import random as _rand
     repo_root = Path(__file__).resolve().parent.parent
@@ -412,6 +439,18 @@ def build_hyperframes_html(script: dict, timeline_scenes: list, total_dur: float
             "    @font-face { font-family: 'KanitLocal'; src: url('./assets/fonts/Kanit-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }\n"
         )
 
+    normalized_scenes = []
+    for sc in (timeline_scenes or []):
+        sc_copy = dict(sc)
+        b_items = [str(b).strip() for b in (sc_copy.get("bullet_card") or []) if str(b).strip()]
+        if b_items:
+            sc_copy["bullet_card"] = b_items[:4]
+            sc_copy["caption_pop"] = sync_bullet_card_heading_count(
+                sc_copy.get("caption_pop") or "",
+                sc_copy["bullet_card"],
+            )
+        normalized_scenes.append(sc_copy)
+
     payload_json = json.dumps(
         {
             "title": raw_title,
@@ -421,7 +460,7 @@ def build_hyperframes_html(script: dict, timeline_scenes: list, total_dur: float
             "pose_hold_sec": WALK_POSE_HOLD_SEC,
             "tail_hold_sec": FINAL_TAIL_HOLD_SEC,
             "total_dur": round(total_dur, 3),
-            "scenes": timeline_scenes,
+            "scenes": normalized_scenes,
         },
         ensure_ascii=False,
     )
@@ -496,20 +535,21 @@ __FONT_FACES__
         linear-gradient(to bottom, rgba(8, 10, 16, 0.52) 0%, rgba(8, 10, 16, 0.0) 20%),
         linear-gradient(to top, rgba(8, 10, 16, 0.86) 0%, rgba(8, 10, 16, 0.56) 24%, rgba(8, 10, 16, 0.0) 46%);
     }
+    /* Universal 9:16 Safe-Zone (720x1280 stage @ 1.5x = 1080x1920): top >= 210px, right >= 155px, bottom >= 380px */
     #top-progress-track {
-      position: absolute; top: 64px; left: 42px; right: 42px; height: 2px;
-      background: rgba(255, 250, 240, 0.16); z-index: 15; overflow: hidden; border-radius: 2px;
+      position: absolute; top: 142px; left: 32px; right: 104px; height: 2px;
+      background: rgba(255, 250, 240, 0.18); z-index: 15; overflow: hidden; border-radius: 2px;
     }
     #top-progress-bar { width: 100%; height: 100%; background: linear-gradient(90deg, #e8c27c, #fff5dc); transform-origin: left center; }
     #brand-watermark {
-      position: absolute; top: 76px; left: 0; right: 0; text-align: center;
+      position: absolute; top: 154px; left: 32px; right: 104px; text-align: center;
       font-size: 16px; font-weight: 500; letter-spacing: 3.5px;
-      color: rgba(255, 248, 234, 0.72); text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+      color: rgba(255, 248, 234, 0.78); text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
       z-index: 15; opacity: 0; visibility: hidden;
     }
-    /* Locked consistent opening header from t=0.0s (no 0:00->0:01 title flash, clean 2-line wrap) */
+    /* Locked consistent opening header from t=0.0s (no 0:00->0:01 title flash, clean 2-line wrap, safe right margin) */
     #opening-title {
-      position: absolute; top: 102px; left: 42px; right: 42px;
+      position: absolute; top: 176px; left: 32px; right: 104px;
       text-align: center; z-index: 20; pointer-events: none;
     }
     .ot-eyebrow {
@@ -522,7 +562,7 @@ __FONT_FACES__
       transform-origin: center; opacity: 0.9; visibility: visible;
     }
     .ot-main {
-      margin: 12px auto; max-width: 632px;
+      margin: 12px auto; max-width: 584px;
       font-size: __TITLE_FONT_PX__px; line-height: 1.30; font-weight: 700; color: #fffcf5;
       text-shadow: 0 4px 20px rgba(0, 0, 0, 0.76), 0 1px 4px rgba(0, 0, 0, 0.92);
       white-space: normal; word-break: keep-all; overflow-wrap: break-word; text-wrap: balance;
@@ -532,22 +572,22 @@ __FONT_FACES__
       position: absolute; inset: 0; z-index: 90; pointer-events: none;
       background: #07080c; opacity: 0;
     }
-    /* Layer 4.5: Mode 12-Parity 2.5D Two-Shot Stage positioned strictly ABOVE subtitle box (Zero Overlap) */
+    /* Layer 4.5: Mode 12-Parity 2.5D Two-Shot Stage anchored directly above lifted subtitle box & right >= 12.2% */
     #walk-stage {
-      position: absolute; left: 0; right: 0; bottom: 206px; height: 420px;
+      position: absolute; left: 0; right: 0; bottom: 364px; height: 350px;
       z-index: 20; pointer-events: none; display: none;
-      align-items: flex-end; justify-content: space-between; padding: 0 20px;
+      align-items: flex-end; justify-content: space-between; padding: 0 88px 0 22px;
     }
     #walk-fg-bar {
-      position: absolute; left: 0; right: 0; bottom: 196px; height: 14px;
+      position: absolute; left: 0; right: 0; bottom: 356px; height: 14px;
       z-index: 26; pointer-events: none; display: none;
       background: linear-gradient(180deg, rgba(226, 186, 120, 0.92) 0%, rgba(120, 78, 36, 0.96) 55%, rgba(56, 34, 16, 0.98) 100%);
       border-top: 2px solid rgba(255, 236, 194, 0.72);
       box-shadow: 0 -6px 18px rgba(8, 10, 16, 0.45), 0 4px 12px rgba(0, 0, 0, 0.55);
     }
-    .walk-actor { position: relative; width: 315px; height: 410px; transform-origin: center bottom; transition: filter 0.25s ease; }
+    .walk-actor { position: relative; width: 285px; height: 350px; transform-origin: center bottom; transition: filter 0.25s ease; }
     .walk-png { width: 100%; height: 100%; object-fit: contain; object-position: bottom center; transform-origin: center bottom; filter: drop-shadow(0 12px 18px rgba(0,0,0,0.34)); }
-    .emote-pop { position: absolute; top: 8px; right: 18px; font-size: 42px; opacity: 0; transform: scale(0.4); filter: drop-shadow(0 4px 10px rgba(0,0,0,0.4)); pointer-events: none; }
+    .emote-pop { position: absolute; top: 8px; right: 18px; font-size: 40px; opacity: 0; transform: scale(0.4); filter: drop-shadow(0 4px 10px rgba(0,0,0,0.4)); pointer-events: none; }
 
     /* Layer 4.6: Surreal Dharma Art (Letterbox + Double Exposure) */
     body.surreal-mode { background: #000000 !important; }
@@ -596,16 +636,19 @@ __FONT_FACES__
     body.walk-mode .hero-quote-wrap,
     body.walk-mode .hero-quote,
     body.walk-mode #hero-quote {
-      top: 185px !important;
+      top: 196px !important;
+      left: 32px !important;
+      right: 104px !important;
       bottom: auto !important;
+      padding: 0 !important;
       transform: none !important;
     }
-    /* Safe-zone clearance: closing summary card sits strictly BELOW #brand-watermark (top:76px) and ABOVE characters */
+    /* Safe-zone clearance: closing summary card starts below y=14% (204px stage = 306px @ 1080x1920), clears right TikTok column, stays above characters */
     body.walk-mode #cards-layer {
       top: 204px !important;
       bottom: auto !important;
-      left: 42px !important;
-      right: 42px !important;
+      left: 32px !important;
+      right: 104px !important;
       width: auto !important;
       align-items: flex-start !important;
       justify-content: flex-start !important;
@@ -614,28 +657,28 @@ __FONT_FACES__
     body.walk-mode .bullet-card,
     body.walk-mode .summary-card,
     body.walk-mode #cards-layer > div {
-      max-height: 360px !important;
-      padding: 18px 22px !important;
+      max-height: 295px !important;
+      padding: 14px 18px !important;
       margin-top: 0 !important;
       transform-origin: top center !important;
     }
-    #cards-layer { position: absolute; top: 204px; left: 42px; right: 42px; width: auto; z-index: 22; pointer-events: none; }
+    #cards-layer { position: absolute; top: 204px; left: 32px; right: 104px; width: auto; z-index: 22; pointer-events: none; }
     .glass-card {
-      position: absolute; top: 0; left: 0; width: 100%; padding: 22px 24px 20px;
-      border-radius: 22px; background: rgba(252, 247, 236, 0.90);
+      position: absolute; top: 0; left: 0; width: 100%; padding: 14px 18px 12px;
+      border-radius: 20px; background: rgba(252, 247, 236, 0.92);
       backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
       border: 1px solid rgba(206, 170, 106, 0.72);
       box-shadow: 0 18px 42px rgba(8, 10, 16, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.75);
       opacity: 0; visibility: hidden;
     }
-    .gc-head { font-size: 22px; font-weight: 700; color: #704216; padding-bottom: 12px; border-bottom: 1px solid rgba(206, 170, 106, 0.45); margin-bottom: 14px; }
-    .gc-item { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 12px; opacity: 0; visibility: hidden; }
-    .gc-num { font-size: 18px; font-weight: 700; color: #b27a2a; min-width: 28px; padding-top: 2px; }
-    .gc-txt { font-size: 20px; line-height: 1.38; font-weight: 400; color: #26221e; }
-    .gc-ref { margin-top: 10px; font-size: 14px; color: #806c54; }
-    /* Subtitle dock strictly in bottom safe zone (80px stage = 120px @ 1080x1920, max-width 88%) */
+    .gc-head { font-size: 20px; font-weight: 700; color: #704216; padding-bottom: 8px; border-bottom: 1px solid rgba(206, 170, 106, 0.45); margin-bottom: 10px; }
+    .gc-item { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 8px; opacity: 0; visibility: hidden; }
+    .gc-num { font-size: 16px; font-weight: 700; color: #b27a2a; min-width: 24px; padding-top: 2px; }
+    .gc-txt { font-size: 18px; line-height: 1.32; font-weight: 500; color: #26221e; }
+    .gc-ref { margin-top: 6px; font-size: 13px; color: #806c54; }
+    /* Universal 9:16 Safe-Zone subtitle dock (bottom:254px stage = 381px @ 1080x1920, left:48px, right:156px) */
     #sub-layer {
-      position: absolute; left: 6%; right: 6%; width: 88%; bottom: 80px; min-height: 78px;
+      position: absolute; left: 32px; right: 104px; width: auto; bottom: 254px; min-height: 76px;
       display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch;
       z-index: 42; pointer-events: none;
     }
@@ -656,38 +699,39 @@ __FONT_FACES__
       box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
     }
     .sub-text {
-      width: 100%; padding: 14px 18px 12px;
+      width: 100%; padding: 12px 15px 10px;
       border-radius: 14px;
       background: rgba(10, 14, 24, 0.86);
       border: 1px solid rgba(248, 224, 170, 0.24);
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.50);
-      font-size: 24px; line-height: 1.38; font-weight: 600; color: #fffbf4;
+      font-size: 23px; line-height: 1.36; font-weight: 600; color: #fffbf4;
       text-align: center;
       text-shadow: 0 2px 8px rgba(0, 0, 0, 0.90);
       word-break: keep-all; overflow-wrap: break-word;
     }
-      /* === Mode 12-Parity 2.5D Studio Thai Typography & Zero-Overlap 9:16 Stage === */
+      /* === Mode 12-Parity 2.5D Studio Thai Typography & Universal 9:16 Safe-Zone === */
     body {
       font-family: 'IBM Plex Sans Thai', 'Noto Sans Thai', 'Kanit', sans-serif !important;
       -webkit-font-smoothing: antialiased;
       text-rendering: optimizeLegibility;
     }
-    /* Characters positioned strictly ABOVE subtitle box (206px stage = 309px @ 1080x1920) behind clean fg bar */
+    /* Characters positioned directly ABOVE lifted subtitle box (364px stage = 546px @ 1080x1920) & nudged inward right >= 12.2% */
     body.walk-mode #walk-stage {
-      bottom: 206px !important;
-      height: 420px !important;
+      bottom: 364px !important;
+      height: 350px !important;
       z-index: 20 !important;
       justify-content: space-between !important;
-      padding: 0 20px !important;
+      padding: 0 88px 0 22px !important;
     }
     body.walk-mode #walk-fg-bar {
       display: block !important;
+      bottom: 356px !important;
     }
     body.walk-mode .walk-actor {
-      width: 315px !important;
-      height: 410px !important;
+      width: 285px !important;
+      height: 350px !important;
     }
-    /* Subtitle dock strictly in bottom safe zone (80px stage = 120px @ 1080x1920, max-width 88%) */
+    /* Universal 9:16 Safe-Zone subtitle dock (bottom:254px stage = 381px @ 1080x1920, left:48px, right:156px) */
     body.walk-mode #caption-layer,
     body.walk-mode #sub-layer,
     body.walk-mode #sub-wrap,
@@ -695,11 +739,11 @@ __FONT_FACES__
     body.walk-mode #subtitle-wrap,
     body.walk-mode .sub-box,
     body.walk-mode .subtitle-box {
-      bottom: 80px !important;
-      left: 6% !important;
-      right: 6% !important;
-      width: 88% !important;
-      max-width: 88% !important;
+      bottom: 254px !important;
+      left: 32px !important;
+      right: 104px !important;
+      width: auto !important;
+      max-width: none !important;
       top: auto !important;
       z-index: 45 !important;
       padding-left: 0 !important;
@@ -1062,15 +1106,28 @@ __FONT_FACES__
       });
 
       if (sc.bullet_card && sc.bullet_card.length) {
+        const visibleItems = sc.bullet_card.filter((b) => String(b || "").trim()).slice(0, 4);
         const card = document.createElement("div");
         card.className = "glass-card";
         const head = document.createElement("div");
         head.className = "gc-head";
-        head.textContent = sc.caption_pop || "ข้อคิดฝากไว้ในคืนนี้";
+        let rawHead = String(sc.caption_pop || "ข้อคิดฝากไว้ในคืนนี้").trim();
+        if (visibleItems.length > 0) {
+          const thaiDigits = "๐๑๒๓๔๕๖๗๘๙";
+          rawHead = rawHead.replace(
+            /(^|[^0-9๐-๙])([1-9]|[๑-๙])(\\s*(?:วิธี|ข้อคิด|ข้อห้าม|ข้อ|เคล็ดลับ|หลัก|อย่าง|ประการ|เรื่อง|ขั้น|สิ่ง|แนวทาง|ทาง|บทเรียน|เทคนิค))/,
+            (_m, pre, d, suf) => {
+              const isThai = thaiDigits.indexOf(d) >= 0;
+              const rep = isThai ? String(visibleItems.length).replace(/\\d/g, (c) => thaiDigits[Number(c)]) : String(visibleItems.length);
+              return pre + rep + suf;
+            }
+          );
+        }
+        head.textContent = rawHead;
         card.appendChild(head);
 
         const itemEls = [];
-        sc.bullet_card.slice(0, 4).forEach((btxt, bi) => {
+        visibleItems.forEach((btxt, bi) => {
           const row = document.createElement("div");
           row.className = "gc-item";
           const num = document.createElement("div");
@@ -1328,6 +1385,11 @@ def main():
             spk_meta = core.CHAR_META.get(meta_k, core.CHAR_META["narrator"])
             spk_name = core.sanitize_display_text(sc.get("speaker_name") or spk_meta["label"])[:14]
 
+        bullet_clean = [core.sanitize_display_text(b) for b in (sc.get("bullet_card") or []) if str(b).strip()][:4]
+        caption_clean = sync_bullet_card_heading_count(
+            core.sanitize_display_text(sc.get("caption_pop") or ""),
+            bullet_clean,
+        )
         scene_meta_raw.append(
             {
                 "id": sid,
@@ -1336,8 +1398,8 @@ def main():
                 "speaker": spk_key,
                 "speaker_name": spk_name,
                 "hero_quote": core.sanitize_display_text(sc.get("hero_quote") or ""),
-                "caption_pop": core.sanitize_display_text(sc.get("caption_pop") or ""),
-                "bullet_card": [core.sanitize_display_text(b) for b in (sc.get("bullet_card") or []) if str(b).strip()],
+                "caption_pop": caption_clean,
+                "bullet_card": bullet_clean,
                 "shots": rel_shots,
                 "subtitles": [{"s": round(s, 3), "e": round(e, 3), "text": txt} for (s, e, txt) in sub_timeline if txt.strip()],
             }
