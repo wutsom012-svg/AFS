@@ -51,7 +51,7 @@
     var id = String(el.id || "").toLowerCase();
     var pCls = el.parentElement ? String(el.parentElement.className || "").toLowerCase() + " " + String(el.parentElement.id || "").toLowerCase() : "";
     var hay = src.slice(0, 140) + " " + cls + " " + id + " " + pCls;
-    if (hay.indexOf("characters") !== -1 || hay.indexOf("dharma_rigs") !== -1) return true;
+    if (hay.indexOf("sprites") !== -1 || hay.indexOf("characters") !== -1) return true;
     if (/(ton|friend|nen|dharma)(?:_step|_talk|_blink|_0)?\.png/.test(hay)) return true;
     if (/\b(char|character|actor|puppet|sprite|cutout|rig|left-actor|right-actor)\b/.test(cls + " " + id + " " + pCls)) return true;
     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;

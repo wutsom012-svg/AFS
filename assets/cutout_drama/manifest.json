@@ -16,43 +16,43 @@
       "default_emotion": "neutral",
       "emotions": {
         "neutral": {
-          "path": "characters/pete/neutral.png",
+          "path": "../sprites/m12/pete/neutral.png",
           "width": 319,
           "height": 927,
           "size_kb": 109.9
         },
         "determined": {
-          "path": "characters/pete/determined.png",
+          "path": "../sprites/m12/pete/determined.png",
           "width": 331,
           "height": 928,
           "size_kb": 115.0
         },
         "shock": {
-          "path": "characters/pete/shock.png",
+          "path": "../sprites/m12/pete/shock.png",
           "width": 379,
           "height": 928,
           "size_kb": 120.8
         },
         "smirk": {
-          "path": "characters/pete/smirk.png",
+          "path": "../sprites/m12/pete/smirk.png",
           "width": 333,
           "height": 926,
           "size_kb": 104.5
         },
         "tired": {
-          "path": "characters/pete/tired.png",
+          "path": "../sprites/m12/pete/tired.png",
           "width": 369,
           "height": 928,
           "size_kb": 118.0
         },
         "happy": {
-          "path": "characters/pete/happy.png",
+          "path": "../sprites/m12/pete/happy.png",
           "width": 369,
           "height": 928,
           "size_kb": 119.6
         },
         "back": {
-          "path": "characters/pete/back.png",
+          "path": "../sprites/m12/pete/back.png",
           "width": 315,
           "height": 925,
           "size_kb": 137.0
@@ -67,31 +67,31 @@
       "default_emotion": "neutral",
       "emotions": {
         "neutral": {
-          "path": "characters/may/neutral.png",
+          "path": "../sprites/m12/may/neutral.png",
           "width": 309,
           "height": 928,
           "size_kb": 102.0
         },
         "happy": {
-          "path": "characters/may/happy.png",
+          "path": "../sprites/m12/may/happy.png",
           "width": 312,
           "height": 927,
           "size_kb": 233.4
         },
         "shock": {
-          "path": "characters/may/shock.png",
+          "path": "../sprites/m12/may/shock.png",
           "width": 309,
           "height": 926,
           "size_kb": 233.3
         },
         "serious": {
-          "path": "characters/may/serious.png",
+          "path": "../sprites/m12/may/serious.png",
           "width": 310,
           "height": 927,
           "size_kb": 231.0
         },
         "smirk": {
-          "path": "characters/may/smirk.png",
+          "path": "../sprites/m12/may/smirk.png",
           "width": 309,
           "height": 926,
           "size_kb": 232.6
@@ -106,25 +106,25 @@
       "default_emotion": "neutral",
       "emotions": {
         "neutral": {
-          "path": "characters/ton/neutral.png",
+          "path": "../sprites/m12/ton/neutral.png",
           "width": 331,
           "height": 925,
           "size_kb": 114.0
         },
         "laugh": {
-          "path": "characters/ton/laugh.png",
+          "path": "../sprites/m12/ton/laugh.png",
           "width": 348,
           "height": 926,
           "size_kb": 108.8
         },
         "shock": {
-          "path": "characters/ton/shock.png",
+          "path": "../sprites/m12/ton/shock.png",
           "width": 327,
           "height": 925,
           "size_kb": 109.6
         },
         "tired": {
-          "path": "characters/ton/tired.png",
+          "path": "../sprites/m12/ton/tired.png",
           "width": 326,
           "height": 925,
           "size_kb": 106.5
@@ -139,19 +139,19 @@
       "default_emotion": "neutral",
       "emotions": {
         "neutral": {
-          "path": "characters/kru_somchai/neutral.png",
+          "path": "../sprites/m12/kru_somchai/neutral.png",
           "width": 385,
           "height": 928,
           "size_kb": 132.7
         },
         "stern": {
-          "path": "characters/kru_somchai/stern.png",
+          "path": "../sprites/m12/kru_somchai/stern.png",
           "width": 385,
           "height": 926,
           "size_kb": 122.5
         },
         "proud": {
-          "path": "characters/kru_somchai/proud.png",
+          "path": "../sprites/m12/kru_somchai/proud.png",
           "width": 384,
           "height": 927,
           "size_kb": 123.7
@@ -166,19 +166,19 @@
       "default_emotion": "neutral",
       "emotions": {
         "neutral": {
-          "path": "characters/mom/neutral.png",
+          "path": "../sprites/m12/mom/neutral.png",
           "width": 419,
           "height": 928,
           "size_kb": 161.6
         },
         "worried": {
-          "path": "characters/mom/worried.png",
+          "path": "../sprites/m12/mom/worried.png",
           "width": 420,
           "height": 927,
           "size_kb": 149.9
         },
         "happy": {
-          "path": "characters/mom/happy.png",
+          "path": "../sprites/m12/mom/happy.png",
           "width": 419,
           "height": 928,
           "size_kb": 149.8
@@ -234,6 +234,14 @@
       "height": 1080,
       "size_kb": 3325.3,
       "description": "Warm Thai home dining table in the evening"
+    },
+    {
+      "id": "street_day",
+      "path": "backgrounds/street_day.png",
+      "width": 1920,
+      "height": 1080,
+      "size_kb": 3658.3,
+      "description": "Warm Thai high school front gate and sunlit neighborhood street in afternoon"
     }
   ],
   "props": [

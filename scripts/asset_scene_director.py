@@ -374,6 +374,13 @@ def normalize_shadian_cast_and_scenes(
     return out
 
 
+_MONK_SPEECH_RE = re.compile(r"(?:โยม|อาตมา|เจริญพร|หลวงพี่|หลวงพ่อ)")
+
+
+def _scene_has_monk_speech(text: str) -> bool:
+    return bool(_MONK_SPEECH_RE.search(str(text or "")))
+
+
 def build_director_prompt(catalog: Dict[str, Any], casting_mode: str, custom_prompt: str) -> str:
     from drive_asset_bank import format_catalog_for_prompt
 
@@ -383,13 +390,15 @@ def build_director_prompt(catalog: Dict[str, Any], casting_mode: str, custom_pro
     if casting_mode == "USE_EXISTING_ONLY":
         cast_rule = (
             "โหมด CASTING = USE_EXISTING_ONLY: บังคับล็อกนักแสดงหลัก 2-3 ตัวเดิมตลอดทั้งเรื่องจากรายการ "
-            "[1. CHARACTERS & POSES] ด้านล่างเท่านั้น (แนะนำใช้คู่ ton กับ friend และเสริม dharma หรือ nen ได้) "
-            "ห้ามเปลี่ยนชื่อตัวละครกลางเรื่องและห้ามแต่งตัวละครนอกลิสต์"
+            "[1. CHARACTERS & POSES] ด้านล่างเท่านั้น (แนะนำใช้คู่ m07_pao กับ m07_khao หรือ ton กับ friend) "
+            "ห้ามเปลี่ยนชื่อตัวละครกลางเรื่องและห้ามแต่งตัวละครนอกลิสต์ — ตัวละครฆราวาส (m07_pao, m07_khao, ton, friend) "
+            "ต้องพูดภาษาพูดคนทั่วไป (ห้ามใช้คำพระอย่าง 'โยม' หรือ 'อาตมา')"
         )
     else:
         cast_rule = (
             "โหมด CASTING = SCRIPT_FIRST_CASTING (Default): ให้ล็อกนักแสดงหลัก 2-3 ตัวให้คงที่ตลอดทั้งเรื่อง "
-            "ถ้ามีตัวละคร/ท่าใน [1. CHARACTERS & POSES] ให้หยิบใช้ได้เลย หากต้องเพิ่มตัวละครใหม่ให้ระบุใน character_specs ให้ชัดเจน"
+            "ถ้ามีตัวละคร/ท่าใน [1. CHARACTERS & POSES] ให้หยิบใช้ได้เลย หากต้องเพิ่มตัวละครใหม่ให้ระบุใน character_specs ให้ชัดเจน "
+            "ตัวละครฆราวาสต้องพูดภาษาคนทั่วไป (ห้ามใช้คำพระอย่าง 'โยม'/'อาตมา')"
         )
 
     topic_line = custom_prompt.strip() or (
@@ -403,7 +412,7 @@ def build_director_prompt(catalog: Dict[str, Any], casting_mode: str, custom_pro
         f"=== MISSION (CLEAN MULTI-VOICE SHADIAN 2D) ===\n"
         f"{cast_rule}\n"
         "กฎเสียงพากย์หลายตัวละคร (ห้ามเสียงเดียวทั้งเรื่องเด็ดขาด!):\n"
-        "- ทุกซีนต้องระบุฟิลด์ \"speaker\" ให้ชัดเจน: ใช้ \"narrator\" เฉพาะซีนปูเรื่อง/สรุป และใช้ชื่อตัวละคร (เช่น \"ton\", \"friend\", \"dharma\", \"nen\") ในซีนบทพูดโต้ตอบ เพื่อให้ระบบแยกเสียงพากย์แต่ละตัวละครชัดเจน\n"
+        "- ทุกซีนต้องระบุฟิลด์ \"speaker\" ให้ชัดเจน: ใช้ \"narrator\" เฉพาะซีนปูเรื่อง/สรุป และใช้ชื่อตัวละคร (เช่น \"m07_pao\", \"m07_khao\", \"ton\", \"friend\") ในซีนบทพูดโต้ตอบ เพื่อให้ระบบแยกเสียงพากย์แต่ละตัวละครชัดเจน\n"
         "- จัดฉากให้สะอาดตา อ่านง่าย: ใส่ตัวละครไม่เกิน 2 ตัวต่อซีน, ไม่ต้องใส่สติกเกอร์รกหน้าจอ, ไม่ต้องใส่ danmaku วิ่งกวนสายตา\n"
         f"โจทย์เรื่องตอนนี้: {topic_line}\n\n"
         "ตอบกลับเป็น JSON OBJECT เดียวตามโครงสร้างนี้เท่านั้น:\n"
@@ -411,13 +420,13 @@ def build_director_prompt(catalog: Dict[str, Any], casting_mode: str, custom_pro
         '  "episode_id": "SHADIAN_EP01",\n'
         '  "title": "ชื่อตอนภาษาไทยสั้นๆ กระแทกใจ",\n'
         '  "character_specs": {\n'
-        '    "ton": "playful expressive Thai male lead",\n'
-        '    "friend": "sharp witty Thai male best friend"\n'
+        '    "m07_pao": "witty expressive Thai male office worker",\n'
+        '    "m07_khao": "sharp humorous Thai male coworker"\n'
         "  },\n"
         '  "scenes": [\n'
         "    {\n"
         '      "id": 1,\n'
-        '      "speaker": "narrator | ton | friend | dharma | nen",\n'
+        '      "speaker": "narrator | m07_pao | m07_khao | ton | friend",\n'
         '      "shot_type": "closeup_hook | dialogue_two_shot | reaction_cut | aftermath_twist",\n'
         '      "narration": "บทพูดหรือบทเล่าภาษาไทยธรรมชาติสั้นกระชับ (1-2 ประโยค)",\n'
         '      "bg": "ชื่อไฟล์จากคลัง หรือ NEW",\n'
@@ -425,8 +434,8 @@ def build_director_prompt(catalog: Dict[str, Any], casting_mode: str, custom_pro
         '      "bg_save_name": "bg_office_night.png",\n'
         '      "fg_prop": null,\n'
         '      "actors": [\n'
-        '        {"name": "ton", "pose": "idle", "slot": "left_mid", "motion": "pop"},\n'
-        '        {"name": "friend", "pose": "shock", "slot": "right_mid", "motion": "pop"}\n'
+        '        {"name": "m07_pao", "pose": "idle", "slot": "left_mid", "motion": "pop"},\n'
+        '        {"name": "m07_khao", "pose": "talk", "slot": "right_mid", "motion": "pop"}\n'
         "      ]\n"
         "    }\n"
         "  ]\n"
@@ -434,14 +443,29 @@ def build_director_prompt(catalog: Dict[str, Any], casting_mode: str, custom_pro
     )
 
 
-def _resolve_shadian_actor_sprite(actor: str, pose: str, catalog: Dict[str, Any]) -> Optional[Path]:
-    """Resolve a Mode 07 character sprite from catalog or direct repo disk paths (handling base `idle` -> `<actor>.png`)."""
+def _resolve_shadian_actor_sprite(
+    actor: str,
+    pose: str,
+    catalog: Dict[str, Any],
+    *,
+    monk_speech: bool = False,
+) -> Optional[Path]:
+    """Resolve a Mode 07 character sprite from catalog or canonical `assets/sprites/{m07,m06}` paths."""
     from drive_asset_bank import resolve_asset_to_local
 
     actor_l = re.sub(r"[^a-z0-9_]+", "_", str(actor or "").strip().lower()).strip("_")
     pose_l = re.sub(r"[^a-z0-9_]+", "_", str(pose or "idle").strip().lower()).strip("_") or "idle"
     if not actor_l:
         return None
+
+    # Character consistency lock: `พี่ธรรม` (`dharma`/`monk`) ALWAYS wears proper Buddhist monk robe
+    # when speaking monk speech (`โยม`/`อาตมา`) or acting as monk mentor.
+    if actor_l in ("monk", "m06_monk") or (actor_l == "dharma" and monk_speech):
+        m06_dir = REPO_ROOT / "assets" / "sprites" / "m06"
+        pref = "talk" if pose_l == "talk" else "neutral"
+        for cand in (m06_dir / f"m06_monk_{pref}.png", m06_dir / "m06_monk_neutral.png"):
+            if cand.is_file() and cand.stat().st_size > 0:
+                return cand
 
     direct = resolve_asset_to_local(pose_l, catalog, category="characters", actor=actor_l)
     if direct and direct.is_file() and direct.stat().st_size > 0:
@@ -451,7 +475,7 @@ def _resolve_shadian_actor_sprite(actor: str, pose: str, catalog: Dict[str, Any]
     poses_map = chars_in_cat.get(actor_l) or {}
     pose_keys = [pose_l]
     if pose_l in ("idle", "front_calm", "base"):
-        pose_keys.extend(["idle", actor_l])
+        pose_keys.extend(["idle", "neutral", actor_l])
     for pk in pose_keys:
         entry = poses_map.get(pk)
         if isinstance(entry, dict):
@@ -463,13 +487,28 @@ def _resolve_shadian_actor_sprite(actor: str, pose: str, catalog: Dict[str, Any]
                 if cand.is_file() and cand.stat().st_size > 0:
                     return cand
 
-    # Direct repo disk fallback (prevents false missing alerts for existing assets/characters/<actor>.png)
+    # Direct canonical repo disk fallback (`assets/sprites/m07/` & `assets/sprites/m06/`)
+    m07_dir = REPO_ROOT / "assets" / "sprites" / "m07"
+    m06_dir = REPO_ROOT / "assets" / "sprites" / "m06"
     disk_candidates: List[Path] = []
     if pose_l in ("idle", "front_calm", "base"):
-        disk_candidates.append(REPO_ROOT / "assets" / "characters" / f"{actor_l}.png")
-        disk_candidates.append(REPO_ROOT / "assets" / "characters" / f"{actor_l}_{pose_l}.png")
+        disk_candidates.extend(
+            [
+                m07_dir / f"{actor_l}_neutral.png",
+                m07_dir / f"{actor_l}.png",
+                m07_dir / f"{actor_l}_{pose_l}.png",
+                m06_dir / f"{actor_l}_neutral.png",
+            ]
+        )
     else:
-        disk_candidates.append(REPO_ROOT / "assets" / "characters" / f"{actor_l}_{pose_l}.png")
+        disk_candidates.extend(
+            [
+                m07_dir / f"{actor_l}_{pose_l}.png",
+                m07_dir / f"{actor_l}_neutral.png",
+                m07_dir / f"{actor_l}.png",
+                m06_dir / f"{actor_l}_{pose_l}.png",
+            ]
+        )
     for cand in disk_candidates:
         if cand.is_file() and cand.stat().st_size > 0:
             return cand
@@ -507,7 +546,9 @@ def audit_missing_assets(script: Dict[str, Any], catalog: Dict[str, Any]) -> Tup
     chars_in_cat = catalog.get("characters") or {}
     for actor, poses in actors_needed.items():
         has_any_base = (actor in chars_in_cat and bool(chars_in_cat[actor])) or (
-            REPO_ROOT / "assets" / "characters" / f"{actor}.png"
+            REPO_ROOT / "assets" / "sprites" / "m07" / f"{actor}.png"
+        ).is_file() or (
+            REPO_ROOT / "assets" / "sprites" / "m07" / f"{actor}_neutral.png"
         ).is_file()
         ordered_poses = list(poses)
         if not has_any_base and "front_calm" not in ordered_poses and "idle" not in ordered_poses:
@@ -1296,6 +1337,8 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
 
         active_spk = str(tm.get("speaker") or "narrator")
         spk_badge_lbl = str(tm.get("speaker_label") or "")
+        scene_narr = str(tm.get("narration") or sc.get("narration") or "")
+        scene_monk_speech = _scene_has_monk_speech(scene_narr)
 
         mid_html, fg_html = [], []
         for ac in sc.get("actors") or []:
@@ -1309,18 +1352,19 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             # Active speaker uses talk/emotion sprite when available; listener dims cleanly
             is_active = (active_spk == a_name)
             pose_try = a_pose
-            ap_img = _resolve_shadian_actor_sprite(a_name, pose_try, catalog)
+            use_monk_robe = (a_name in ("monk", "m06_monk")) or (a_name == "dharma" and scene_monk_speech)
+            ap_img = _resolve_shadian_actor_sprite(a_name, pose_try, catalog, monk_speech=use_monk_robe)
             if not ap_img and is_active:
-                ap_img = _resolve_shadian_actor_sprite(a_name, "talk", catalog)
+                ap_img = _resolve_shadian_actor_sprite(a_name, "talk", catalog, monk_speech=use_monk_robe)
             if not ap_img:
-                ap_img = _resolve_shadian_actor_sprite(a_name, "idle", catalog)
+                ap_img = _resolve_shadian_actor_sprite(a_name, "idle", catalog, monk_speech=use_monk_robe)
             a_uri = _img_to_data_uri(ap_img)
             if not a_uri:
                 if a_name:
                     sprite_target_rel = (
-                        f"assets/characters/{a_name}_{a_pose}.png"
+                        f"assets/sprites/m07/{a_name}_{a_pose}.png"
                         if a_pose != "idle"
-                        else f"assets/characters/{a_name}.png"
+                        else f"assets/sprites/m07/{a_name}.png"
                     )
                     if not (REPO_ROOT / sprite_target_rel).is_file():
                         missing_assets_found.append(
@@ -1352,22 +1396,18 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             if p_uri:
                 fg_prop_html = f'<img class="fg-prop" src="{p_uri}" />'
 
-        badge_html = (
-            f'  <div class="speaker-pill speaker-{active_spk}">{spk_badge_lbl}</div>\n'
-            if spk_badge_lbl and active_spk != "narrator"
-            else ""
-        )
+        safe_spk_lbl = spk_badge_lbl.replace('"', "&quot;") if active_spk != "narrator" else ""
         init_cls = " active" if idx == 1 else ""
         rendered_scenes_html.append(
-            f'<section class="shadian-scene{init_cls}" id="scene-{idx}" data-speaker="{active_spk}" data-start="{tm["start"]}" data-end="{tm["end"]}">\n'
+            f'<section class="shadian-scene{init_cls}" id="scene-{idx}" data-speaker="{active_spk}" data-speaker-label="{safe_spk_lbl}" data-start="{tm["start"]}" data-end="{tm["end"]}">\n'
             f'  <div class="camera-world">\n'
             f'    <div class="bg-layer" style="{bg_style}"></div>\n'
             f'    <div class="scene-scrim"></div>\n'
             f'    <div class="mid-actors">{"".join(mid_html)}</div>\n'
+            f'    <div class="stage-fg-bar"></div>\n'
             f'    {fg_prop_html}\n'
             f'    <div class="fg-actors">{"".join(fg_html)}</div>\n'
             f'  </div>\n'
-            f'{badge_html}'
             f'</section>'
         )
 
@@ -1382,7 +1422,14 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     show_subs = os.environ.get("SHOW_SUBTITLES", "true").strip().lower() not in ("false", "0", "no", "off")
     subtitle_cues = build_plain_subtitle_cues(timings, max_chars=48) if show_subs else []
     subtitle_cues_json = json.dumps(subtitle_cues, ensure_ascii=False).replace("</", "<\\/")
-    subtitle_bar_html = '<div id="plain-subtitle-bar" class="plain-subtitle-bar"></div>' if show_subs else ""
+    subtitle_dock_html = (
+        '<div id="subtitle-dock" class="subtitle-dock">'
+        '<div id="active-speaker-pill" class="speaker-pill"></div>'
+        '<div id="plain-subtitle-bar" class="plain-subtitle-bar"></div>'
+        '</div>'
+        if show_subs
+        else ""
+    )
 
     title_txt = str(script.get("title") or "Shadian 2D Story")
     hanging_card_html = (
@@ -1406,21 +1453,28 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
   .shadian-scene.active {{ opacity:1; visibility:visible; z-index:5; }}
   .camera-world {{ position:absolute; inset:0; transform-origin:center center; will-change:transform; }}
   .bg-layer {{ position:absolute; inset:-48px; background-size:cover; background-position:center; z-index:10; }}
-  .scene-scrim {{ position:absolute; inset:0; z-index:14; pointer-events:none; background:linear-gradient(to top, rgba(8,12,22,0.88) 0%, rgba(8,12,22,0.34) 24%, rgba(8,12,22,0.0) 48%); }}
+  .scene-scrim {{ position:absolute; inset:0; z-index:14; pointer-events:none; background:linear-gradient(to top, rgba(8,12,22,0.90) 0%, rgba(8,12,22,0.42) 22%, rgba(8,12,22,0.0) 44%); }}
   .mid-actors {{ position:absolute; inset:0; z-index:20; pointer-events:none; }}
-  .fg-prop {{ position:absolute; left:50%; bottom:18%; transform:translateX(-50%) scale(0.95); width:84%; max-height:34%; object-fit:contain; z-index:28; filter:drop-shadow(0 12px 24px rgba(0,0,0,0.42)); }}
+  /* Clean Mode 12-parity lower foreground bar directly beneath characters, separating cast from subtitle zone */
+  .stage-fg-bar {{
+    position:absolute; left:0; right:0; bottom:250px; height:18px; z-index:26; pointer-events:none;
+    background:linear-gradient(180deg, rgba(217,175,112,0.92) 0%, rgba(118,78,38,0.96) 55%, rgba(44,28,16,0.98) 100%);
+    border-top:2px solid rgba(255,238,200,0.68);
+    box-shadow:0 -8px 20px rgba(8,12,22,0.42), 0 6px 14px rgba(0,0,0,0.52);
+  }}
+  .fg-prop {{ position:absolute; left:50%; bottom:265px; transform:translateX(-50%) scale(0.95); width:84%; max-height:30%; object-fit:contain; z-index:28; filter:drop-shadow(0 12px 24px rgba(0,0,0,0.42)); }}
   .fg-actors {{ position:absolute; inset:0; z-index:35; pointer-events:none; }}
-  /* Mode 12-parity bottom-anchored 2.5D sprites (anchored cleanly at bottom:0, never floating mid-screen) */
-  .actor-sprite {{ position:absolute; bottom:0; object-fit:contain; object-position:bottom center; transform-origin:center bottom; opacity:1; transition:filter 0.2s ease; }}
+  /* Characters strictly ABOVE the subtitle box (bottom:260px) so subtitles NEVER cut across character bodies */
+  .actor-sprite {{ position:absolute; bottom:260px; object-fit:contain; object-position:bottom center; transform-origin:center bottom; opacity:1; transition:filter 0.2s ease; }}
   .actor-sprite.is-speaking {{ z-index:32; opacity:1; filter:brightness(1.0) saturate(1.03) drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
   .actor-sprite.is-listening {{ z-index:18; opacity:1; filter:brightness(0.72) saturate(0.85) drop-shadow(0 8px 14px rgba(0,0,0,0.28)); }}
   .actor-sprite.is-neutral {{ z-index:24; opacity:1; filter:drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
-  .slot-center_mid {{ left:50%; transform:translateX(-50%); height:47%; max-width:74%; }}
-  .slot-left_mid {{ left:2%; height:44%; max-width:48%; }}
-  .slot-right_mid {{ right:2%; height:44%; max-width:48%; }}
-  .slot-left_fg {{ left:1%; bottom:0; height:48%; max-width:49%; }}
-  .slot-right_fg {{ right:1%; bottom:0; height:48%; max-width:49%; }}
-  .slot-closeup_center {{ left:50%; bottom:0; transform:translateX(-50%); height:52%; max-width:78%; }}
+  .slot-center_mid {{ left:50%; transform:translateX(-50%); height:42%; max-width:74%; }}
+  .slot-left_mid {{ left:3%; height:40%; max-width:46%; }}
+  .slot-right_mid {{ right:3%; height:40%; max-width:46%; }}
+  .slot-left_fg {{ left:2%; bottom:260px; height:42%; max-width:47%; }}
+  .slot-right_fg {{ right:2%; bottom:260px; height:42%; max-width:47%; }}
+  .slot-closeup_center {{ left:50%; bottom:260px; transform:translateX(-50%); height:45%; max-width:76%; }}
   .hanging-title-card {{
     position:fixed; top:110px; left:50%; transform:translateX(-50%); z-index:68;
     width:82%; max-width:860px; padding:22px 28px; border-radius:20px;
@@ -1431,22 +1485,31 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
   .hanging-string {{ position:absolute; top:-110px; left:50%; width:3px; height:110px; background:rgba(217,169,86,0.85); transform:translateX(-50%); }}
   .hanging-badge {{ display:inline-block; padding:4px 16px; border-radius:999px; background:#0f172a; color:#fde047; font-size:20px; font-weight:700; letter-spacing:1.5px; margin-bottom:10px; }}
   .hanging-title {{ color:#1e293b; font-size:36px; font-weight:700; line-height:1.3; }}
-  .speaker-pill {{
-    position:absolute; left:64px; bottom:24.5%; z-index:62;
-    padding:8px 24px; border-radius:999px;
-    background:rgba(15,23,42,0.88); color:#fde047;
-    border:2px solid rgba(250,204,21,0.72);
-    font-size:28px; font-weight:700; letter-spacing:0.4px;
-    box-shadow:0 8px 20px rgba(0,0,0,0.45);
+  /* Subtitle dock strictly in bottom safe zone (bottom:118px, max-width:88%), ZERO overlap with characters */
+  .subtitle-dock {{
+    position:fixed; left:50%; transform:translateX(-50%); bottom:118px;
+    width:88%; max-width:950px; z-index:60; pointer-events:none;
+    display:flex; flex-direction:column; align-items:flex-start;
   }}
+  /* Speaker name pill docked strictly to the top-left edge of the subtitle box (never over character faces/sides) */
+  .speaker-pill {{
+    position:relative; z-index:65; align-self:flex-start;
+    margin-left:14px; margin-bottom:-8px;
+    padding:4px 20px; border-radius:12px 12px 12px 4px;
+    background:rgba(15,23,42,0.95); color:#fde047;
+    border:2px solid rgba(250,204,21,0.82);
+    font-size:22px; font-weight:700; letter-spacing:0.4px;
+    box-shadow:0 6px 16px rgba(0,0,0,0.48);
+    display:none;
+  }}
+  .speaker-pill.visible {{ display:inline-flex; align-items:center; }}
   .plain-subtitle-bar {{
-    position:absolute; left:50%; transform:translateX(-50%); bottom:15%;
-    width:88%; max-width:940px; z-index:60; pointer-events:none;
-    background:rgba(12, 16, 28, 0.86);
-    border:1.5px solid rgba(255, 255, 255, 0.14);
-    border-radius:18px; padding:14px 24px;
-    box-shadow:0 8px 24px rgba(0,0,0,0.45);
-    color:#ffffff; font-size:38px; font-weight:700; line-height:1.42;
+    width:100%; z-index:60; pointer-events:none;
+    background:rgba(12, 16, 28, 0.88);
+    border:1.5px solid rgba(255, 255, 255, 0.16);
+    border-radius:18px; padding:12px 24px 11px;
+    box-shadow:0 8px 24px rgba(0,0,0,0.48);
+    color:#ffffff; font-size:32px; font-weight:700; line-height:1.34;
     text-align:center; text-shadow:0 2px 6px rgba(0,0,0,0.65);
     text-wrap:balance; word-break:keep-all; overflow-wrap:break-word;
     display:none;
@@ -1455,12 +1518,13 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
 </style>
 </head>
 <body>
-  <div id="ep_stage" data-composition-id="ep_stage" data-start="0" data-duration="{total_dur}" style="position:fixed;inset:0;width:1080px;height:1920px;overflow:hidden;">{"".join(rendered_scenes_html)}{hanging_card_html}{subtitle_bar_html}</div>
+  <div id="ep_stage" data-composition-id="ep_stage" data-expect-characters="true" data-start="0" data-duration="{total_dur}" style="position:fixed;inset:0;width:1080px;height:1920px;overflow:hidden;">{"".join(rendered_scenes_html)}{hanging_card_html}{subtitle_dock_html}</div>
   <script>
     (function () {{
       var scenes = Array.from(document.querySelectorAll(".shadian-scene"));
       var subtitleCues = {subtitle_cues_json};
       var subBar = document.getElementById("plain-subtitle-bar");
+      var spkPill = document.getElementById("active-speaker-pill");
       var hangCard = document.getElementById("hanging-title-card");
       var totalDur = {total_dur};
       function resolveActiveSceneIndex(t) {{
@@ -1481,6 +1545,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
       function syncScene(t) {{
         window.__HF_TIME__ = t;
         var activeIdx = resolveActiveSceneIndex(t);
+        var activeScene = activeIdx >= 0 ? scenes[activeIdx] : null;
         for (var i = 0; i < scenes.length; i++) {{
           var sc = scenes[i];
           var s = Number(sc.dataset.start || 0);
@@ -1531,8 +1596,8 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             hangCard.style.visibility = "hidden";
           }}
         }}
+        var activeSub = "";
         if (subBar) {{
-          var activeSub = "";
           for (var sIdx = 0; sIdx < subtitleCues.length; sIdx++) {{
             var cue = subtitleCues[sIdx];
             var isLastCue = (sIdx === subtitleCues.length - 1);
@@ -1547,6 +1612,18 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
           }} else {{
             if (subBar.textContent !== "") subBar.textContent = "";
             subBar.classList.remove("visible");
+          }}
+        }}
+        if (spkPill) {{
+          var spkKey = activeScene ? String(activeScene.dataset.speaker || "narrator") : "narrator";
+          var spkLbl = activeScene ? String(activeScene.dataset.speakerLabel || "") : "";
+          if (activeSub && spkLbl && spkKey !== "narrator") {{
+            if (spkPill.textContent !== spkLbl) spkPill.textContent = spkLbl;
+            spkPill.dataset.speaker = spkKey;
+            spkPill.classList.add("visible");
+          }} else {{
+            spkPill.textContent = "";
+            spkPill.classList.remove("visible");
           }}
         }}
       }}
@@ -1669,6 +1746,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
         "episode_code": ep_code,
         "mode_code": "07",
         "story_mode": "SHADIAN_ASSET_DIRECTOR",
+        "expect_characters": True,
         "aspect_ratio": "9:16",
         "title": title_txt,
         "duration": total_dur,

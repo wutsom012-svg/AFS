@@ -96,7 +96,7 @@ jobs:
               --source freesound \
               --query "$FREESOUND_QUERY" \
               --limit "$LIMIT_VAL" \
-              --out assets/sfx
+              --out assets/audio/sfx
           fi
 
       - name: Commit and Push New Media Assets
@@ -108,12 +108,12 @@ jobs:
           if [ -d assets/broll ]; then
             git add assets/broll/
           fi
-          if [ -d assets/sfx ]; then
-            git add assets/sfx/
+          if [ -d assets/audio/sfx ]; then
+            git add assets/audio/sfx/
           fi
 
           if git diff --cached --quiet; then
-            echo "No new files in assets/broll/ or assets/sfx/ to commit."
+            echo "No new files in assets/broll/ or assets/audio/sfx/ to commit."
             exit 0
           fi
 

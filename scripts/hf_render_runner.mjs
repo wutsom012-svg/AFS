@@ -130,6 +130,83 @@ async function renderWithPlaywrightDeterministic() {
       throw new Error('Missing window.__timelines["ep_stage"] in _hf_project/index.html');
     }
 
+    // Hard Anti-Blank Character DOM & Render Assertion (Modes 06 / 07 / 2D Cutout stages)
+    const storyModeUp = String(meta.story_mode || "").toUpperCase();
+    const expectCharsFromMeta =
+      Boolean(meta.expect_characters) ||
+      storyModeUp.includes("WALK") ||
+      storyModeUp.includes("NEN") ||
+      storyModeUp.includes("DHARMA_FRIENDS") ||
+      storyModeUp.includes("SHADIAN");
+    const sampleT = Math.min(TOTAL_DUR * 0.25, 1.0);
+    await page.evaluate((sec) => {
+      window.__timelines["ep_stage"].pause(sec, false);
+    }, sampleT);
+    const charAudit = await page.evaluate(
+      ({ expectMeta, vw, vh }) => {
+        const stage = document.getElementById("stage") || document.getElementById("ep_stage");
+        const expectDom =
+          expectMeta ||
+          (stage && stage.getAttribute("data-expect-characters") === "true") ||
+          document.body.classList.contains("walk-mode");
+        const isWalk = document.body.classList.contains("walk-mode");
+        const isShadian = document.querySelectorAll(".shadian-scene").length > 0;
+        const selectors = isWalk
+          ? "#walk-stage .walk-actor img.sp-base"
+          : (isShadian ? ".shadian-scene.active img.actor-sprite, .shadian-scene img.actor-sprite" : "img.actor-sprite, img.sprite-frame.sp-base");
+        const imgs = Array.from(document.querySelectorAll(selectors));
+        const activeImgs = isShadian
+          ? Array.from(document.querySelectorAll(".shadian-scene.active img.actor-sprite"))
+          : imgs;
+        const broken = [];
+        let visibleCount = 0;
+        for (const img of imgs) {
+          const actor = img.getAttribute("data-actor") || img.className || "sprite";
+          if (!img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) {
+            broken.push(`${actor}:naturalWidth=${img.naturalWidth}`);
+          }
+        }
+        const checkVisibleList = activeImgs.length > 0 ? activeImgs : imgs;
+        for (const img of checkVisibleList) {
+          const r = img.getBoundingClientRect();
+          const st = window.getComputedStyle(img);
+          const inViewport = r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+          if (r.width > 20 && r.height > 20 && st.display !== "none" && st.visibility !== "hidden" && inViewport) {
+            visibleCount += 1;
+          }
+        }
+        const walkStageEl = document.getElementById("walk-stage");
+        const walkDisplay = walkStageEl ? window.getComputedStyle(walkStageEl).display : "";
+        return {
+          expectDom,
+          isWalk,
+          walkDisplay,
+          totalCount: imgs.length,
+          visibleCount,
+          broken,
+        };
+      },
+      { expectMeta: expectCharsFromMeta, vw: WIDTH, vh: HEIGHT }
+    );
+    if (charAudit.expectDom) {
+      if (charAudit.broken.length > 0) {
+        throw new Error(`❌ [Anti-Blank Guard] Broken character <img> (naturalWidth===0): ${charAudit.broken.join(", ")}`);
+      }
+      if (charAudit.totalCount === 0 || charAudit.visibleCount === 0) {
+        throw new Error(
+          `❌ [Anti-Blank Guard] ZERO visible character sprites on screen (total=${charAudit.totalCount}, visible=${charAudit.visibleCount}, walkDisplay=${charAudit.walkDisplay})`
+        );
+      }
+      if (charAudit.isWalk && charAudit.visibleCount < 2) {
+        throw new Error(
+          `❌ [Anti-Blank Guard] Mode 06 walk-stage expected >=2 visible character sprites, found ${charAudit.visibleCount}`
+        );
+      }
+      console.log(
+        `✅ [Anti-Blank Guard] Verified ${charAudit.visibleCount}/${charAudit.totalCount} visible character <img> sprites with naturalWidth > 0`
+      );
+    }
+
     const totalFrames = Math.max(1, Math.ceil(TOTAL_DUR * FPS));
     const ff = spawn(
       "ffmpeg",

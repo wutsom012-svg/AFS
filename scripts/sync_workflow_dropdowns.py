@@ -75,7 +75,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add assets/rigs/
+          git add assets/sprites/
           if ! git diff --cached --quiet; then
             git commit -m "feat(rig): build ${{ github.event.inputs.entity_type }} rig"
             git pull --rebase origin main || true

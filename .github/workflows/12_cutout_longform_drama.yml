@@ -68,6 +68,7 @@ jobs:
       CF_ACCOUNTS: ${{ secrets.CF_ACCOUNTS }}
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
       DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+      MODE12_QUEUE_SHEET_ID: '1Qhis04qXxiP3vG4GVQXxHEFmc36DS9slXpYRWyOiNrc'
       TELEGRAM_ROUTES_JSON: ${{ secrets.TELEGRAM_ROUTES_JSON }}
       TG_YOUTUBE_BOT_TOKEN: ${{ secrets.TG_YOUTUBE_BOT_TOKEN }}
       TG_YOUTUBE_CHAT_ID: ${{ secrets.TG_YOUTUBE_CHAT_ID }}

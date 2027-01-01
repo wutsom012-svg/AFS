@@ -218,7 +218,7 @@ def upload_episode_images_to_drive(episode_code: str, image_paths: list, story_m
             continue
         rp = str(p.resolve())
         norm = rp.replace("\\", "/")
-        if rp in seen_paths or "assets/characters" in norm or "node_modules" in norm:
+        if rp in seen_paths or "assets/sprites" in norm or "assets/characters" in norm or "node_modules" in norm:
             continue
         seen_paths.add(rp)
         ext = p.suffix.lower()

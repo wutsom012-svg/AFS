@@ -76,7 +76,7 @@ Return ONLY a valid JSON object with these exact keys:
     sub = folder_map.get(ENTITY_TYPE, "props")
     prefix = prefix_map.get(ENTITY_TYPE, "prop")
 
-    out_dir = Path("assets/rigs") / sub
+    out_dir = Path("assets/sprites/rigs") / sub
     out_dir.mkdir(parents=True, exist_ok=True)
     out_file = out_dir / f"{prefix}_{safe_slug(ENTITY_NAME)}.js"
 

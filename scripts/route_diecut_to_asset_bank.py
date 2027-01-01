@@ -9,21 +9,26 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-CHAR_DIR = REPO_ROOT / "assets" / "characters"
+SPRITE_DIRS = (
+    REPO_ROOT / "assets" / "sprites" / "m06",
+    REPO_ROOT / "assets" / "sprites" / "m07",
+)
 BANK_ROOT = REPO_ROOT / "assets" / "asset_bank"
 
 
 def route_all_assets() -> int:
     moved = 0
-    if CHAR_DIR.exists():
-        for p in sorted(CHAR_DIR.glob("*.png")):
+    for sdir in SPRITE_DIRS:
+        if not sdir.exists():
+            continue
+        for p in sorted(sdir.glob("*.png")):
             stem = p.stem.lower()
             if stem.startswith("prop__"):
                 dst = BANK_ROOT / "props" / (stem[6:] + ".png")
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(p, dst)
                 moved += 1
-            # [V13.4 NO_DUP_CHAR_COPY] เก็บภาพตัวละครไว้ที่ assets/characters/ จุดเดียว (drive_asset_bank สแกนตรงอยู่แล้ว ไม่ก๊อปซ้ำลง asset_bank/characters/)
+            # [V13.4 NO_DUP_CHAR_COPY] เก็บภาพตัวละครไว้ที่ assets/sprites/ จุดเดียว (drive_asset_bank สแกนตรงอยู่แล้ว)
 
     try:
         from drive_asset_bank import build_asset_catalog

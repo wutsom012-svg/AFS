@@ -10,9 +10,10 @@ for _v92d_sk in ('STORY_MODE', 'DHARMA_STORY_MODE', 'INPUT_STORY_MODE'):
 # === [V9.2-D COMIC_TON_FRIEND_ALIAS END] ===
 # === [V9.5 STRICT_NO_TON_ISOLATION START] ===
 import os as _v95_os
-_V95_TON_ALLOWED_MODES = {'WALK_TON_FRIEND', 'COMIC_TON_FRIEND', 'WALK_NEN_DHARMA'}
+_V95_TON_ALLOWED_MODES = {'WALK_TON_FRIEND', 'COMIC_TON_FRIEND', 'WALK_NEN_DHARMA', 'NEN_DHARMA_WALK', 'DHARMA_FRIENDS_2D'}
 _v95_cur_mode = (_v95_os.environ.get('STORY_MODE') or _v95_os.environ.get('DHARMA_STORY_MODE') or '').strip().upper()
-if _v95_cur_mode and _v95_cur_mode not in _V95_TON_ALLOWED_MODES and _v95_cur_mode != 'AUTO_RANDOM':
+_v95_mode_code = (_v95_os.environ.get('MODE_CODE') or '').strip()
+if _v95_cur_mode and _v95_cur_mode not in _V95_TON_ALLOWED_MODES and _v95_cur_mode != 'AUTO_RANDOM' and _v95_mode_code != '06':
     _v95_os.environ['DISABLE_2D_CUTOUT_CHARS'] = 'true'
     _v95_os.environ['FORCE_LOCK_STORY_MODE'] = _v95_cur_mode
     print(f'🛡️ [V9.5 Strict Isolation] โหมด {_v95_cur_mode} -> ปิดตัวละคร ต้น/เพื่อน 100% ห้ามโผล่และห้ามชีตเขียนทับโหมด!', flush=True)
@@ -31,6 +32,7 @@ from typing import Optional
 import numpy as np
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -39,15 +41,37 @@ import dharma_hybrid_engine as core
 HF_W = 1080
 HF_H = 1920
 
-def _load_character_png_map_json() -> str:
+M06_SPRITES_DIR = REPO_ROOT / "assets" / "sprites" / "m06"
+M07_SPRITES_DIR = REPO_ROOT / "assets" / "sprites" / "m07"
+
+
+def _is_walk_2d_mode(mode_key: str) -> bool:
+    m = str(mode_key or "").strip().upper()
+    return ("WALK" in m) or ("NEN" in m) or ("DHARMA_FRIENDS" in m) or (str(os.environ.get("MODE_CODE") or "").strip() == "06")
+
+
+def _load_character_png_map_json(mode_key: str = "") -> str:
     import base64
     cmap = {}
-    cdir = Path("assets/characters_github/active_rig") if (os.environ.get("USE_GITHUB_CHARACTERS", "false").strip().lower() in ("true", "1", "yes", "on") and Path("assets/characters_github/active_rig/ton.png").exists()) else Path("assets/characters")
-    if cdir.exists() and os.environ.get("DISABLE_2D_CUTOUT_CHARS", "false").lower() != "true":
+    is_m06 = _is_walk_2d_mode(mode_key or os.environ.get("STORY_MODE", ""))
+    disable_flag = os.environ.get("DISABLE_2D_CUTOUT_CHARS", "false").strip().lower() == "true"
+    if disable_flag and not is_m06:
+        return json.dumps(cmap)
+
+    use_gh = os.environ.get("USE_GITHUB_CHARACTERS", "false").strip().lower() in ("true", "1", "yes", "on")
+    gh_dir = REPO_ROOT / "assets" / "characters_github" / "active_rig"
+    scan_dirs = [M06_SPRITES_DIR, M07_SPRITES_DIR]
+    if use_gh and (gh_dir / "ton.png").exists():
+        scan_dirs.append(gh_dir)
+
+    for cdir in scan_dirs:
+        if not cdir.exists():
+            continue
         for p in sorted(cdir.glob("*.png")):
-            if p.stat().st_size > 2000:
+            if p.stat().st_size > 2000 and p.stem not in cmap:
                 cmap[p.stem] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
-    # Bind dedicated Mode 06 novice monk (`m06_nen_*`) and senior monk (`m06_monk_*`) sprites cleanly
+
+    # Bind dedicated Mode 06 novice monk (`m06_nen_*`) and senior monk (`m06_monk_*` in proper Buddhist robe)
     if "m06_nen_neutral" in cmap:
         cmap["m06_nen"] = cmap["m06_nen_neutral"]
         cmap["nen"] = cmap["m06_nen_neutral"]
@@ -55,8 +79,10 @@ def _load_character_png_map_json() -> str:
         cmap["nen_talk"] = cmap["m06_nen_talk"]
     if "m06_monk_neutral" in cmap:
         cmap["m06_monk"] = cmap["m06_monk_neutral"]
+        cmap["monk"] = cmap["m06_monk_neutral"]
         cmap["dharma"] = cmap["m06_monk_neutral"]
     if "m06_monk_talk" in cmap:
+        cmap["monk_talk"] = cmap["m06_monk_talk"]
         cmap["dharma_talk"] = cmap["m06_monk_talk"]
     return json.dumps(cmap)
 
@@ -131,7 +157,7 @@ def _gatekeep_cast_before_render(script_data: dict, mode_key: str) -> None:
     # V12.3: ขาดตัวละคร -> เก็บบทลงชีตเป็น 'รอสร้างตัวละคร' (ไม่ตัดเป็นผลิตแล้ว) + แจ้ง Telegram + ตั้ง CAST_WAITING=true
     import os, re, sys
     mode_u = str(mode_key or "").upper()
-    if not (mode_u.startswith("WALK_") or "JONG" in mode_u or "COMIC" in mode_u):
+    if not ("WALK" in mode_u or "NEN" in mode_u or "JONG" in mode_u or "COMIC" in mode_u):
         return
 
     # Auto-resolve optional `cast` / `> CAST:` custom characters for Mode 06 via CF FLUX ($0) + auto-cutout
@@ -145,10 +171,10 @@ def _gatekeep_cast_before_render(script_data: dict, mode_key: str) -> None:
             print(f"⚠️ [Mode 06 AutoCast] {_ex}", flush=True)
 
     req = set()
-    if mode_u.startswith("WALK_") or "COMIC" in mode_u:
+    if "WALK" in mode_u or "NEN" in mode_u or "COMIC" in mode_u:
         if "NEN" in mode_u:
             # Dedicated Mode 06 sprites satisfy the cast gate immediately if present
-            if Path("assets/characters/m06_nen_neutral.png").is_file() and Path("assets/characters/m06_monk_neutral.png").is_file():
+            if (M06_SPRITES_DIR / "m06_nen_neutral.png").is_file() and (M06_SPRITES_DIR / "m06_monk_neutral.png").is_file():
                 return
             req.update(["m06_nen_neutral", "m06_monk_neutral"])
         else:
@@ -159,7 +185,7 @@ def _gatekeep_cast_before_render(script_data: dict, mode_key: str) -> None:
         for k_id in ("char_id", "speaker"):
             cid = str(sc.get(k_id) or "").strip().lower()
             if cid and cid not in ("narrator", "none", "auto", "system"):
-                if "NEN" in mode_u and cid in ("nen", "dharma", "monk"):
+                if "NEN" in mode_u and cid in ("nen", "dharma", "monk", "m06_nen", "m06_monk"):
                     continue
                 req.add(cid)
     if not req:
@@ -178,7 +204,7 @@ def _gatekeep_cast_before_render(script_data: dict, mode_key: str) -> None:
                             "mode": str(os.environ.get("MODE_CODE") or "06"),
                             "asset_type": "sprite",
                             "name": str(m_id),
-                            "target_path": f"assets/characters/{m_id}.png",
+                            "target_path": f"assets/sprites/m06/{m_id}.png",
                             "style_prompt": f"2D Thai storybook character sprite '{m_id}' clean transparent PNG cutout, dark brown outline, no white sticker halo",
                         }
                         for m_id in missing
@@ -481,13 +507,20 @@ __FONT_FACES__
       text-shadow: 0 4px 20px rgba(0, 0, 0, 0.72), 0 1px 4px rgba(0, 0, 0, 0.9);
       opacity: 0; visibility: hidden;
     }
-    /* Layer 4.5: Mode 12-Parity 2.5D Bottom-Anchored Two-Shot Stage (Zero SVG bean puppets, never floating mid-screen) */
+    /* Layer 4.5: Mode 12-Parity 2.5D Two-Shot Stage positioned strictly ABOVE subtitle box (Zero Overlap) */
     #walk-stage {
-      position: absolute; left: 0; right: 0; bottom: 0; height: 500px;
-      z-index: 18; pointer-events: none; display: none;
-      align-items: flex-end; justify-content: space-between; padding: 0 18px;
+      position: absolute; left: 0; right: 0; bottom: 206px; height: 420px;
+      z-index: 20; pointer-events: none; display: none;
+      align-items: flex-end; justify-content: space-between; padding: 0 20px;
     }
-    .walk-actor { position: relative; width: 320px; height: 470px; transform-origin: center bottom; transition: filter 0.25s ease; }
+    #walk-fg-bar {
+      position: absolute; left: 0; right: 0; bottom: 196px; height: 14px;
+      z-index: 26; pointer-events: none; display: none;
+      background: linear-gradient(180deg, rgba(226, 186, 120, 0.92) 0%, rgba(120, 78, 36, 0.96) 55%, rgba(56, 34, 16, 0.98) 100%);
+      border-top: 2px solid rgba(255, 236, 194, 0.72);
+      box-shadow: 0 -6px 18px rgba(8, 10, 16, 0.45), 0 4px 12px rgba(0, 0, 0, 0.55);
+    }
+    .walk-actor { position: relative; width: 315px; height: 410px; transform-origin: center bottom; transition: filter 0.25s ease; }
     .walk-png { width: 100%; height: 100%; object-fit: contain; object-position: bottom center; transform-origin: center bottom; filter: drop-shadow(0 12px 18px rgba(0,0,0,0.34)); }
     .emote-pop { position: absolute; top: 8px; right: 18px; font-size: 42px; opacity: 0; transform: scale(0.4); filter: drop-shadow(0 4px 10px rgba(0,0,0,0.4)); pointer-events: none; }
 
@@ -542,7 +575,7 @@ __FONT_FACES__
       bottom: auto !important;
       transform: none !important;
     }
-    /* Safe-zone clearance: closing summary card sits strictly BELOW #brand-watermark (top:76px) and ABOVE bottom-anchored characters */
+    /* Safe-zone clearance: closing summary card sits strictly BELOW #brand-watermark (top:76px) and ABOVE characters */
     body.walk-mode #cards-layer {
       top: 204px !important;
       bottom: auto !important;
@@ -556,8 +589,8 @@ __FONT_FACES__
     body.walk-mode .bullet-card,
     body.walk-mode .summary-card,
     body.walk-mode #cards-layer > div {
-      max-height: 410px !important;
-      padding: 20px 24px !important;
+      max-height: 360px !important;
+      padding: 18px 22px !important;
       margin-top: 0 !important;
       transform-origin: top center !important;
     }
@@ -575,33 +608,61 @@ __FONT_FACES__
     .gc-num { font-size: 18px; font-weight: 700; color: #b27a2a; min-width: 28px; padding-top: 2px; }
     .gc-txt { font-size: 20px; line-height: 1.38; font-weight: 400; color: #26221e; }
     .gc-ref { margin-top: 10px; font-size: 14px; color: #806c54; }
+    /* Subtitle dock strictly in bottom safe zone (80px stage = 120px @ 1080x1920, max-width 88%) */
     #sub-layer {
-      position: absolute; left: 36px; right: 36px; bottom: 200px; min-height: 120px;
-      display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
-      text-align: center; z-index: 42; pointer-events: none;
+      position: absolute; left: 6%; right: 6%; width: 88%; bottom: 80px; min-height: 78px;
+      display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch;
+      z-index: 42; pointer-events: none;
     }
-    .sub-block { position: absolute; bottom: 0; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; opacity: 0; visibility: hidden; }
-    .sub-speaker { display: inline-flex; align-items: center; gap: 6px; padding: 4px 14px; border-radius: 999px; background: rgba(20, 18, 16, 0.72); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(240, 200, 120, 0.48); font-size: 16px; font-weight: 500; letter-spacing: 1px; color: #f8d692; margin-bottom: 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
-    .sub-text { font-size: 28px; line-height: 1.38; font-weight: 500; color: #fffbf4; text-shadow: 0 3px 14px rgba(0, 0, 0, 0.92), 0 1px 3px rgba(0, 0, 0, 0.95); word-break: keep-all; }
-      /* === Mode 12-Parity 2.5D Studio Thai Typography & Bottom-Anchored Two-Shot Layout === */
+    .sub-block {
+      position: absolute; bottom: 0; left: 0; right: 0;
+      display: flex; flex-direction: column; align-items: flex-start;
+      opacity: 0; visibility: hidden;
+    }
+    /* Speaker pill docked cleanly to the top-left edge of the subtitle box (never over character faces) */
+    .sub-speaker {
+      position: relative; z-index: 48; align-self: flex-start;
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 14px; margin-left: 10px; margin-bottom: -8px;
+      border-radius: 10px 10px 10px 4px;
+      background: rgba(20, 24, 34, 0.94);
+      border: 1.5px solid rgba(246, 210, 128, 0.78);
+      font-size: 16px; font-weight: 600; letter-spacing: 0.4px; color: #f8d692;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+    .sub-text {
+      width: 100%; padding: 14px 18px 12px;
+      border-radius: 14px;
+      background: rgba(10, 14, 24, 0.86);
+      border: 1px solid rgba(248, 224, 170, 0.24);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.50);
+      font-size: 24px; line-height: 1.38; font-weight: 600; color: #fffbf4;
+      text-align: center;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.90);
+      word-break: keep-all; overflow-wrap: break-word;
+    }
+      /* === Mode 12-Parity 2.5D Studio Thai Typography & Zero-Overlap 9:16 Stage === */
     body {
       font-family: 'IBM Plex Sans Thai', 'Noto Sans Thai', 'Kanit', sans-serif !important;
       -webkit-font-smoothing: antialiased;
       text-rendering: optimizeLegibility;
     }
-    /* Bottom-anchored two-shot characters (matching Mode 12: anchored flush to bottom, never floating mid-screen) */
+    /* Characters positioned strictly ABOVE subtitle box (206px stage = 309px @ 1080x1920) behind clean fg bar */
     body.walk-mode #walk-stage {
-      bottom: 0 !important;
-      height: 500px !important;
+      bottom: 206px !important;
+      height: 420px !important;
       z-index: 20 !important;
       justify-content: space-between !important;
-      padding: 0 18px !important;
+      padding: 0 20px !important;
+    }
+    body.walk-mode #walk-fg-bar {
+      display: block !important;
     }
     body.walk-mode .walk-actor {
-      width: 320px !important;
-      height: 470px !important;
+      width: 315px !important;
+      height: 410px !important;
     }
-    /* Subtitle pill safely in lower foreground band above TikTok/Reels HUD, zero face/card overlap */
+    /* Subtitle dock strictly in bottom safe zone (80px stage = 120px @ 1080x1920, max-width 88%) */
     body.walk-mode #caption-layer,
     body.walk-mode #sub-layer,
     body.walk-mode #sub-wrap,
@@ -609,13 +670,17 @@ __FONT_FACES__
     body.walk-mode #subtitle-wrap,
     body.walk-mode .sub-box,
     body.walk-mode .subtitle-box {
-      bottom: 190px !important;
+      bottom: 80px !important;
+      left: 6% !important;
+      right: 6% !important;
+      width: 88% !important;
+      max-width: 88% !important;
       top: auto !important;
       z-index: 45 !important;
-      padding-left: 36px !important;
-      padding-right: 36px !important;
+      padding-left: 0 !important;
+      padding-right: 0 !important;
     }
-    /* แก้ฟอนต์ไทยแปลก: paint-order: stroke fill ทำให้เส้นขอบออกด้านนอก ไม่กินเนื้อสระ/วรรณยุกต์ */
+    /* Clean Thai subtitle readability inside docked subtitle box (zero character body overlap) */
     #sub-line,
     #sub-text,
     #subtitle-text,
@@ -624,21 +689,18 @@ __FONT_FACES__
     .subtitle-text {
       font-family: 'IBM Plex Sans Thai', 'Noto Sans Thai', 'Kanit', sans-serif !important;
       font-weight: 600 !important;
-      font-size: 31px !important;
-      line-height: 1.54 !important;
-      letter-spacing: 0.015em !important;
+      font-size: 24px !important;
+      line-height: 1.38 !important;
+      letter-spacing: 0.01em !important;
       color: #ffffff !important;
-      paint-order: stroke fill !important;
-      -webkit-text-stroke: 5.5px rgba(8, 10, 16, 0.96) !important;
-      text-shadow: 0 3px 12px rgba(0, 0, 0, 0.96), 0 6px 24px rgba(0, 0, 0, 0.88) !important;
-      background: transparent !important;
-      backdrop-filter: none !important;
-      -webkit-backdrop-filter: none !important;
-      padding: 4px 10px !important;
-      border-radius: 0 !important;
-      border: none !important;
-      display: inline-block !important;
-      max-width: 92% !important;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.92) !important;
+      background: rgba(10, 14, 24, 0.86) !important;
+      border: 1px solid rgba(248, 224, 170, 0.24) !important;
+      border-radius: 14px !important;
+      padding: 13px 16px 11px !important;
+      display: block !important;
+      width: 100% !important;
+      max-width: 100% !important;
     }
     #speaker-pill,
     #spk-badge,
@@ -649,19 +711,21 @@ __FONT_FACES__
     .sub-speaker {
       font-family: 'IBM Plex Sans Thai', 'Noto Sans Thai', 'Kanit', sans-serif !important;
       font-weight: 600 !important;
-      font-size: 20px !important;
+      font-size: 16px !important;
       letter-spacing: 0.02em !important;
-      padding: 5px 18px !important;
-      margin-bottom: 10px !important;
-      background: rgba(24, 28, 38, 0.88) !important;
-      color: #f6e7c8 !important;
-      border: 1px solid rgba(246, 231, 200, 0.35) !important;
+      padding: 3px 14px !important;
+      margin-left: 10px !important;
+      margin-bottom: -8px !important;
+      align-self: flex-start !important;
+      background: rgba(20, 24, 34, 0.94) !important;
+      color: #f8d692 !important;
+      border: 1.5px solid rgba(246, 210, 128, 0.78) !important;
     }
   </style>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" />
 </head>
 <body>
-  <div id="stage" data-composition-id="ep_stage" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__">
+  <div id="stage" data-composition-id="ep_stage" data-expect-characters="__EXPECT_CHARS__" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__">
     <div id="shots-layer"></div>
     <div id="mood-grade"></div>
     <div id="light-leak"></div>
@@ -678,6 +742,7 @@ __FONT_FACES__
     <div id="paper-frame"></div>
     <div id="hero-quote-layer"></div>
     <div id="walk-stage"></div>
+    <div id="walk-fg-bar"></div>
     <div id="surreal-centerpiece"></div>
     <div id="surreal-particles"></div>
     <div id="cards-layer"></div>
@@ -719,11 +784,11 @@ __FONT_FACES__
       smug: "radial-gradient(circle at 50% 35%, rgba(255, 196, 126, 0.28), rgba(24, 16, 26, 0.45))"
     };
 
-    // Mode Setup: SURREAL_DHARMA_ART (Letterbox + Double Exposure) & WALK_ (2.5D)
+    // Mode Setup: SURREAL_DHARMA_ART (Letterbox + Double Exposure) & WALK_ / NEN_DHARMA_WALK (2.5D)
     const modeStr = String(DATA.mode || "").toUpperCase();
     const isSurrealMode = modeStr.includes("SURREAL");
-    const isWalkMode = modeStr.startsWith("WALK_");
-    const isNenCast = modeStr.includes("NEN");
+    const isWalkMode = modeStr.includes("WALK") || modeStr.includes("NEN") || modeStr.includes("DHARMA_FRIENDS");
+    const isNenCast = modeStr.includes("NEN") || modeStr.includes("DHARMA_FRIENDS");
 
     if (isSurrealMode) {
       document.body.classList.add("surreal-mode");
@@ -761,15 +826,15 @@ __FONT_FACES__
     const CHAR_PNG_MAP = __CHAR_PNG_MAP__;
     const EMOTE_BY_MOOD = { tense: '💢', sad: '💧', calm: '✨', warm: '✨', epiphany: '💡', question: '❓' };
     function renderWalkActorHtml(kind) {
-      const m06Key = (kind === "nen") ? "m06_nen" : ((kind === "dharma" || kind === "monk") ? "m06_monk" : kind);
+      const m06Key = (kind === "nen" || kind === "m06_nen") ? "m06_nen" : ((kind === "dharma" || kind === "monk" || kind === "m06_monk") ? "m06_monk" : kind);
       const baseSrc = (CHAR_PNG_MAP && (CHAR_PNG_MAP[m06Key + "_neutral"] || CHAR_PNG_MAP[m06Key] || CHAR_PNG_MAP[kind])) || "";
       const stepSrc = (CHAR_PNG_MAP && (CHAR_PNG_MAP[m06Key + "_step"] || CHAR_PNG_MAP[kind + "_step"])) || "";
       const talkSrc = (CHAR_PNG_MAP && (CHAR_PNG_MAP[m06Key + "_talk"] || CHAR_PNG_MAP[kind + "_talk"])) || "";
       const blinkSrc = (CHAR_PNG_MAP && (CHAR_PNG_MAP[m06Key + "_blink"] || CHAR_PNG_MAP[kind + "_blink"])) || "";
-      let imgs = baseSrc ? `<img class="sprite-frame sp-base" src="${baseSrc}" style="opacity:1;" />` : "";
-      if (stepSrc) imgs += `<img class="sprite-frame sp-step" src="${stepSrc}" style="opacity:0;" />`;
-      if (talkSrc) imgs += `<img class="sprite-frame sp-talk" src="${talkSrc}" style="opacity:0;" />`;
-      if (blinkSrc) imgs += `<img class="sprite-frame sp-blink" src="${blinkSrc}" style="opacity:0;z-index:5;" />`;
+      let imgs = baseSrc ? `<img class="sprite-frame sp-base" data-actor="${m06Key}" src="${baseSrc}" style="opacity:1;" />` : "";
+      if (stepSrc) imgs += `<img class="sprite-frame sp-step" data-actor="${m06Key}" src="${stepSrc}" style="opacity:0;" />`;
+      if (talkSrc) imgs += `<img class="sprite-frame sp-talk" data-actor="${m06Key}" src="${talkSrc}" style="opacity:0;" />`;
+      if (blinkSrc) imgs += `<img class="sprite-frame sp-blink" data-actor="${m06Key}" src="${blinkSrc}" style="opacity:0;z-index:5;" />`;
       return `<div class="actor-bob sprite-stack">${imgs}<div class="emote-pop">✨</div></div>`;
     }
 
@@ -1056,13 +1121,24 @@ __FONT_FACES__
 </body>
 </html>
 '''
+    expect_chars = _is_walk_2d_mode(mode_key)
+    char_map_json = _load_character_png_map_json(mode_key)
+    if expect_chars and "NEN" in str(mode_key or "").upper():
+        parsed_cmap = json.loads(char_map_json)
+        for req_k in ("m06_nen_neutral", "m06_monk_neutral"):
+            val = str(parsed_cmap.get(req_k) or "")
+            if not val.startswith("data:image/png;base64,") or len(val) < 1000:
+                raise RuntimeError(f"❌ [Mode 06 Anti-Blank Guard] Missing base64 PNG sprite for '{req_k}' in {M06_SPRITES_DIR}")
+
     return (
         tpl.replace("__TITLE__", title_safe)
         .replace("__FONT_FACES__", font_faces)
         .replace("__W__", str(HF_W))
         .replace("__H__", str(HF_H))
         .replace("__DUR__", f"{total_dur:.3f}")
+        .replace("__EXPECT_CHARS__", "true" if expect_chars else "false")
         .replace("__PAYLOAD__", payload_json)
+        .replace("__CHAR_PNG_MAP__", char_map_json)
     )
 
 
@@ -1248,7 +1324,9 @@ def main():
 
     scene_meta_raw = clamp_global_subtitles(scene_meta_raw)
     html_code = build_hyperframes_html(script, scene_meta_raw, total_dur, resolved_mode, has_local_fonts)
-    (project_dir / "index.html").write_text(html_code.replace("__CHAR_PNG_MAP__", _load_character_png_map_json()), encoding="utf-8")
+    if "__CHAR_PNG_MAP__" in html_code:
+        html_code = html_code.replace("__CHAR_PNG_MAP__", _load_character_png_map_json(resolved_mode))
+    (project_dir / "index.html").write_text(html_code, encoding="utf-8")
 
     safe_code = re.sub(r"[^a-zA-Z0-9_-]", "", str(script.get("episode_code") or "hf")).lower() or "hf"
     final_mp4 = f"dharma_hf_{safe_code}.mp4"
@@ -1267,6 +1345,7 @@ def main():
         "sutta_ref": script.get("sutta_ref", ""),
         "hashtags": script.get("hashtags", "#ธรรมใกล้ใจ #ข้อคิดชีวิต"),
         "story_mode": resolved_mode,
+        "expect_characters": _is_walk_2d_mode(resolved_mode),
         "total_duration": round(total_dur, 3),
         "fps": HF_FPS,
         "width": HF_W,

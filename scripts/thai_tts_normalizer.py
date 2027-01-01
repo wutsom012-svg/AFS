@@ -131,6 +131,14 @@ def _apply_mapping_single_pass(text: str, mapping: Dict[str, str]) -> str:
     return pattern.sub(lambda m: mapping[m.group(0)], text)
 
 
+COMMON_ACRONYM_TTS_MAP = (
+    ("TGAT/TPAT", "ทีแกท ทีแพท"),
+    ("TGAT", "ทีแกท"),
+    ("TPAT", "ทีแพท"),
+    ("TCAS", "ทีแคส"),
+)
+
+
 def normalize_for_tts(
     text: str,
     dict_path: Optional[Union[str, Path]] = None,
@@ -149,6 +157,14 @@ def normalize_for_tts(
 
     s = re.sub(r"\bEP\.?\s*(\d+)\b", lambda m: f"ตอนที่ {m.group(1)}", s, flags=re.IGNORECASE)
     s = re.sub(r"(^|\s)ณ\s+", lambda m: f"{m.group(1)}นะ ", s)
+
+    for en_acr, th_acr in COMMON_ACRONYM_TTS_MAP:
+        s = re.sub(
+            rf"(?<![A-Za-z]){re.escape(en_acr)}(?![A-Za-z])",
+            lambda _m, _rep=th_acr: f" {_rep} ",
+            s,
+            flags=re.IGNORECASE,
+        )
 
     mode_u = str(mode or "ANIME").upper()
     if "DHARMA" not in mode_u:

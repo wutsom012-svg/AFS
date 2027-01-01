@@ -274,7 +274,7 @@ def _is_cc0_license(license_text: str) -> bool:
 def collect_freesound(
     query: str,
     limit: int = 5,
-    out_dir: Path = Path("assets/sfx"),
+    out_dir: Path = Path("assets/audio/sfx"),
     api_key: str | None = None,
 ) -> list[dict[str, Any]]:
     """Search Freesound APIv2 strictly filtered to CC0 and download preview MP3s + ATTRIBUTION_LOG.json."""
@@ -366,7 +366,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--out",
         type=str,
         default=None,
-        help="Output directory (defaults to assets/broll/ for pixabay, assets/sfx/ for freesound)",
+        help="Output directory (defaults to assets/broll/ for pixabay, assets/audio/sfx/ for freesound)",
     )
     return parser
 
@@ -401,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
                 "Set FREESOUND_API_KEY to enable Freesound CC0 downloads. Exiting gracefully."
             )
             return 0
-        out_dir = Path(args.out) if args.out else Path("assets/sfx")
+        out_dir = Path(args.out) if args.out else Path("assets/audio/sfx")
         collect_freesound(
             query=args.query,
             limit=args.limit,

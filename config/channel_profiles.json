@@ -33,9 +33,9 @@
     "non_religious": true,
     "use_github_characters": true,
     "casting_mode": "USE_EXISTING_ONLY",
-    "cast_source": "assets/characters/",
+    "cast_source": "assets/sprites/m07/",
     "topics": ["เล่าเรื่องสั้นแบบตัดแปะ 2D จังหวะเร็ว"],
-    "topic_guidance": "เล่าเรื่องสั้น 2D cutout จังหวะเร็ว ใช้เฉพาะสติกเกอร์ PNG โปร่งใสที่มีอยู่แล้วใน assets/characters/ บนฉากหลังเรียบง่ายมินิมอล ห้ามสร้างตัวละครใหม่",
+    "topic_guidance": "เล่าเรื่องสั้น 2D cutout จังหวะเร็ว ใช้เฉพาะสติกเกอร์ PNG โปร่งใสที่มีอยู่แล้วใน assets/sprites/m07/ บนฉากหลังเรียบง่ายมินิมอล ห้ามสร้างตัวละครใหม่",
     "drive_subfolder": "07_นิทาน2D_Shadian"
   }
 }

@@ -379,7 +379,7 @@ class TestAutoCastBuilderAndNaming(unittest.TestCase):
 class TestModes06_07_08_10_AndFreshPolicy(unittest.TestCase):
     def test_mode06_png_sprites_no_svg_bean_puppets_and_card_spacing(self) -> None:
         for fn in ("m06_nen_neutral.png", "m06_nen_talk.png", "m06_monk_neutral.png", "m06_monk_talk.png"):
-            p = ROOT / "assets" / "characters" / fn
+            p = ROOT / "assets" / "sprites" / "m06" / fn
             self.assertTrue(p.is_file() and p.stat().st_size > 10_000, f"Missing Mode 06 PNG: {p}")
             im = Image.open(p).convert("RGBA")
             self.assertEqual(im.getpixel((0, 0))[3], 0, f"Mode 06 sprite corner not transparent: {fn}")
@@ -394,7 +394,7 @@ class TestModes06_07_08_10_AndFreshPolicy(unittest.TestCase):
 
     def test_mode07_zero_black_frame_transitions_and_dedicated_cast(self) -> None:
         for fn in ("m07_pao_neutral.png", "m07_pao_talk.png", "m07_khao_neutral.png", "m07_khao_talk.png"):
-            p = ROOT / "assets" / "characters" / fn
+            p = ROOT / "assets" / "sprites" / "m07" / fn
             self.assertTrue(p.is_file() and p.stat().st_size > 10_000, f"Missing Mode 07 PNG: {p}")
         self.assertIn("m07_pao", asd.SHADIAN_VOICE_CAST)
         self.assertIn("m07_khao", asd.SHADIAN_VOICE_CAST)

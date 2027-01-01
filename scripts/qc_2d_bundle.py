@@ -91,12 +91,16 @@ def check_character_png(path: Path) -> List[str]:
 
 
 def _referenced_characters(project: Path, meta: dict, char_dir: Path) -> List[Path]:
-    avail = {p.stem: p for p in char_dir.glob("*.png")} if char_dir.exists() else {}
+    avail = {}
+    for d in (char_dir, REPO_ROOT / "assets" / "sprites" / "m06", REPO_ROOT / "assets" / "sprites" / "m07"):
+        if d.exists():
+            for p in d.glob("*.png"):
+                avail.setdefault(p.stem, p)
     text = json.dumps(meta, ensure_ascii=False)
     idx = project / "index.html"
     if idx.exists():
         text += idx.read_text(encoding="utf-8", errors="ignore")
-    names = set(re.findall(r"characters/([A-Za-z0-9_\-]+)\.png", text))
+    names = set(re.findall(r"(?:characters|sprites/m\d{2})/([A-Za-z0-9_\-]+)\.png", text))
     try:
         from channel_profile_loader import active_profile
         for c in active_profile().get("cast", []) or []:
@@ -177,8 +181,21 @@ def run_qc(project: Path, char_dir: Optional[Path] = None) -> List[str]:
         except Exception:
             pass
 
+    # Mode 06 / Walk-mode anti-blank character check: ensure base64 PNG sprites are embedded (zero unreplaced placeholder)
+    story_mode_u = str(meta.get("story_mode") or os.environ.get("STORY_MODE") or "").strip().upper()
+    if idx.exists() and (meta.get("expect_characters") or "NEN" in story_mode_u or "WALK" in story_mode_u or "DHARMA_FRIENDS" in story_mode_u):
+        html_txt = idx.read_text(encoding="utf-8", errors="ignore")
+        if "__CHAR_PNG_MAP__" in html_txt:
+            errs.append("index.html contains unreplaced __CHAR_PNG_MAP__ placeholder")
+        if "data:image/png;base64," not in html_txt:
+            errs.append("index.html has zero embedded base64 PNG character sprites")
+        if "NEN" in story_mode_u:
+            for req_key in ("m06_nen_neutral", "m06_monk_neutral"):
+                if f'"{req_key}": "data:image/png;base64,' not in html_txt and f'"{req_key}":"data:image/png;base64,' not in html_txt:
+                    errs.append(f"Mode 06 index.html missing embedded base64 PNG for {req_key}")
+
     if os.environ.get("USE_GITHUB_CHARACTERS", "false").strip().lower() in ("true", "1", "yes", "on"):
-        cdir = char_dir or REPO_ROOT / "assets" / "characters"
+        cdir = char_dir or REPO_ROOT / "assets" / "sprites" / "m07"
         refs = _referenced_characters(project, meta, cdir)
         if not refs:
             refs = sorted(cdir.glob("*.png"))

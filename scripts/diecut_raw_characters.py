@@ -10,7 +10,7 @@ import requests
 from PIL import Image
 
 RAW_DIR = Path("assets/characters_raw")
-OUT_DIR = Path("assets/characters")
+OUT_DIR = Path("assets/sprites/m07")
 RAW_DIR.mkdir(parents=True, exist_ok=True)
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -184,7 +184,7 @@ def _notify_telegram(png_path: Path):
         with open(png_path, "rb") as f:
             requests.post(
                 f"https://api.telegram.org/bot{tok}/sendDocument",
-                data={"chat_id": cid, "caption": f"✂️ ไดคัทคมระดับสตูดิโอเสร็จแล้ว: assets/characters/{png_path.name}"},
+                data={"chat_id": cid, "caption": f"✂️ ไดคัทคมระดับสตูดิโอเสร็จแล้ว: assets/sprites/m07/{png_path.name}"},
                 files={"document": (png_path.name, f, "image/png")},
                 timeout=30,
             )

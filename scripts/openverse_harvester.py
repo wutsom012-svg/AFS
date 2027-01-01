@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # V9.2 Step A: Openverse Royalty-Free Audio Harvester (0 API Key Required)
-# ค้นเพลง BGM (CC0/CC-BY) แยก assets/bgm/anime & dharma + เสียง SFX (whoosh/impact/lightning) ลง assets/sfx/
+# ค้นเพลง BGM (CC0/CC-BY) แยก assets/audio/bgm/anime & dharma + เสียง SFX (whoosh/impact/lightning) ลง assets/audio/sfx/
 import argparse
 import re
 import subprocess
@@ -197,7 +197,7 @@ def harvest_openverse(target_bgm: int = 4, target_sfx: int = 2) -> dict:
             encoding="utf-8",
         )
 
-    sfx_dir = REPO_ROOT / "assets/sfx"
+    sfx_dir = REPO_ROOT / "assets/audio/sfx"
     sfx_dir.mkdir(parents=True, exist_ok=True)
     sfx_credits = sfx_dir / "CREDITS.md"
     sfx_rows = []

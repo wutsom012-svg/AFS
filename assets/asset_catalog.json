@@ -1,283 +1,16 @@
 {
   "version": "v9.3-asset-bank",
-  "generated_at": "2027-01-01T03:06:48Z",
+  "generated_at": "2027-01-01T04:11:59Z",
   "summary": {
-    "total_assets": 64,
-    "actors": 14,
-    "character_poses": 45,
-    "backgrounds": 1,
-    "props": 0,
+    "total_assets": 97,
+    "actors": 18,
+    "character_poses": 63,
+    "backgrounds": 8,
+    "props": 8,
     "comic_fx": 10,
     "legacy_unnamed_bgs": 0
   },
   "characters": {
-    "dharma": {
-      "idle": {
-        "name": "dharma.png",
-        "stem": "dharma",
-        "category": "characters",
-        "tags": [
-          "dharma"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "dharma",
-        "pose": "idle",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/dharma.png",
-        "drive_id": "",
-        "size_bytes": 161736
-      },
-      "angry": {
-        "name": "dharma_angry.png",
-        "stem": "dharma_angry",
-        "category": "characters",
-        "tags": [
-          "dharma",
-          "angry"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "dharma",
-        "pose": "angry",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/dharma_angry.png",
-        "drive_id": "",
-        "size_bytes": 70647
-      },
-      "laugh": {
-        "name": "dharma_laugh.png",
-        "stem": "dharma_laugh",
-        "category": "characters",
-        "tags": [
-          "dharma",
-          "laugh"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "dharma",
-        "pose": "laugh",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/dharma_laugh.png",
-        "drive_id": "",
-        "size_bytes": 75613
-      },
-      "step": {
-        "name": "dharma_step.png",
-        "stem": "dharma_step",
-        "category": "characters",
-        "tags": [
-          "dharma",
-          "step"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "dharma",
-        "pose": "step",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/dharma_step.png",
-        "drive_id": "",
-        "size_bytes": 150914
-      },
-      "talk": {
-        "name": "dharma_talk.png",
-        "stem": "dharma_talk",
-        "category": "characters",
-        "tags": [
-          "dharma",
-          "talk"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "dharma",
-        "pose": "talk",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/dharma_talk.png",
-        "drive_id": "",
-        "size_bytes": 143343
-      }
-    },
-    "friend": {
-      "idle": {
-        "name": "friend.png",
-        "stem": "friend",
-        "category": "characters",
-        "tags": [
-          "friend"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "friend",
-        "pose": "idle",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/friend.png",
-        "drive_id": "",
-        "size_bytes": 190944
-      },
-      "angry": {
-        "name": "friend_angry.png",
-        "stem": "friend_angry",
-        "category": "characters",
-        "tags": [
-          "friend",
-          "angry"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "friend",
-        "pose": "angry",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/friend_angry.png",
-        "drive_id": "",
-        "size_bytes": 206927
-      },
-      "blink": {
-        "name": "friend_blink.png",
-        "stem": "friend_blink",
-        "category": "characters",
-        "tags": [
-          "friend",
-          "blink"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "friend",
-        "pose": "blink",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/friend_blink.png",
-        "drive_id": "",
-        "size_bytes": 172860
-      },
-      "laugh": {
-        "name": "friend_laugh.png",
-        "stem": "friend_laugh",
-        "category": "characters",
-        "tags": [
-          "friend",
-          "laugh"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "friend",
-        "pose": "laugh",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/friend_laugh.png",
-        "drive_id": "",
-        "size_bytes": 97765
-      },
-      "shock": {
-        "name": "friend_shock.png",
-        "stem": "friend_shock",
-        "category": "characters",
-        "tags": [
-          "friend",
-          "shock"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "friend",
-        "pose": "shock",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/friend_shock.png",
-        "drive_id": "",
-        "size_bytes": 96059
-      },
-      "step": {
-        "name": "friend_step.png",
-        "stem": "friend_step",
-        "category": "characters",
-        "tags": [
-          "friend",
-          "step"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "friend",
-        "pose": "step",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/friend_step.png",
-        "drive_id": "",
-        "size_bytes": 188226
-      },
-      "talk": {
-        "name": "friend_talk.png",
-        "stem": "friend_talk",
-        "category": "characters",
-        "tags": [
-          "friend",
-          "talk"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "friend",
-        "pose": "talk",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/friend_talk.png",
-        "drive_id": "",
-        "size_bytes": 176589
-      },
-      "think": {
-        "name": "friend_think.png",
-        "stem": "friend_think",
-        "category": "characters",
-        "tags": [
-          "friend",
-          "think"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "friend",
-        "pose": "think",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/friend_think.png",
-        "drive_id": "",
-        "size_bytes": 204271
-      },
-      "ref": {
-        "name": "friend.png",
-        "stem": "friend",
-        "category": "characters",
-        "tags": [
-          "friend"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "friend",
-        "pose": "ref",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma_ref",
-        "local_path": "assets/chars/dharma/friend.png",
-        "drive_id": "",
-        "size_bytes": 1043889
-      }
-    },
     "m06_monk": {
       "idle": {
         "name": "m06_monk_neutral.png",
@@ -297,8 +30,8 @@
         "pose": "idle",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/m06_monk_neutral.png",
+        "domain": "m06",
+        "local_path": "assets/sprites/m06/m06_monk_neutral.png",
         "drive_id": "",
         "size_bytes": 488772
       },
@@ -320,8 +53,8 @@
         "pose": "talk",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/m06_monk_talk.png",
+        "domain": "m06",
+        "local_path": "assets/sprites/m06/m06_monk_talk.png",
         "drive_id": "",
         "size_bytes": 616372
       }
@@ -345,8 +78,8 @@
         "pose": "idle",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/m06_nen_neutral.png",
+        "domain": "m06",
+        "local_path": "assets/sprites/m06/m06_nen_neutral.png",
         "drive_id": "",
         "size_bytes": 510829
       },
@@ -368,10 +101,259 @@
         "pose": "talk",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/m06_nen_talk.png",
+        "domain": "m06",
+        "local_path": "assets/sprites/m06/m06_nen_talk.png",
         "drive_id": "",
         "size_bytes": 491722
+      }
+    },
+    "dharma": {
+      "idle": {
+        "name": "dharma.png",
+        "stem": "dharma",
+        "category": "characters",
+        "tags": [
+          "dharma"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "dharma",
+        "pose": "idle",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/dharma.png",
+        "drive_id": "",
+        "size_bytes": 161736
+      },
+      "angry": {
+        "name": "dharma_angry.png",
+        "stem": "dharma_angry",
+        "category": "characters",
+        "tags": [
+          "dharma",
+          "angry"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "dharma",
+        "pose": "angry",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/dharma_angry.png",
+        "drive_id": "",
+        "size_bytes": 70647
+      },
+      "laugh": {
+        "name": "dharma_laugh.png",
+        "stem": "dharma_laugh",
+        "category": "characters",
+        "tags": [
+          "dharma",
+          "laugh"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "dharma",
+        "pose": "laugh",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/dharma_laugh.png",
+        "drive_id": "",
+        "size_bytes": 75613
+      },
+      "step": {
+        "name": "dharma_step.png",
+        "stem": "dharma_step",
+        "category": "characters",
+        "tags": [
+          "dharma",
+          "step"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "dharma",
+        "pose": "step",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/dharma_step.png",
+        "drive_id": "",
+        "size_bytes": 150914
+      },
+      "talk": {
+        "name": "dharma_talk.png",
+        "stem": "dharma_talk",
+        "category": "characters",
+        "tags": [
+          "dharma",
+          "talk"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "dharma",
+        "pose": "talk",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/dharma_talk.png",
+        "drive_id": "",
+        "size_bytes": 143343
+      }
+    },
+    "friend": {
+      "idle": {
+        "name": "friend.png",
+        "stem": "friend",
+        "category": "characters",
+        "tags": [
+          "friend"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "idle",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/friend.png",
+        "drive_id": "",
+        "size_bytes": 190944
+      },
+      "angry": {
+        "name": "friend_angry.png",
+        "stem": "friend_angry",
+        "category": "characters",
+        "tags": [
+          "friend",
+          "angry"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "angry",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/friend_angry.png",
+        "drive_id": "",
+        "size_bytes": 206927
+      },
+      "blink": {
+        "name": "friend_blink.png",
+        "stem": "friend_blink",
+        "category": "characters",
+        "tags": [
+          "friend",
+          "blink"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "blink",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/friend_blink.png",
+        "drive_id": "",
+        "size_bytes": 172860
+      },
+      "laugh": {
+        "name": "friend_laugh.png",
+        "stem": "friend_laugh",
+        "category": "characters",
+        "tags": [
+          "friend",
+          "laugh"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "laugh",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/friend_laugh.png",
+        "drive_id": "",
+        "size_bytes": 97765
+      },
+      "shock": {
+        "name": "friend_shock.png",
+        "stem": "friend_shock",
+        "category": "characters",
+        "tags": [
+          "friend",
+          "shock"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "shock",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/friend_shock.png",
+        "drive_id": "",
+        "size_bytes": 96059
+      },
+      "step": {
+        "name": "friend_step.png",
+        "stem": "friend_step",
+        "category": "characters",
+        "tags": [
+          "friend",
+          "step"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "step",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/friend_step.png",
+        "drive_id": "",
+        "size_bytes": 188226
+      },
+      "talk": {
+        "name": "friend_talk.png",
+        "stem": "friend_talk",
+        "category": "characters",
+        "tags": [
+          "friend",
+          "talk"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "talk",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/friend_talk.png",
+        "drive_id": "",
+        "size_bytes": 176589
+      },
+      "think": {
+        "name": "friend_think.png",
+        "stem": "friend_think",
+        "category": "characters",
+        "tags": [
+          "friend",
+          "think"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "actor": "friend",
+        "pose": "think",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/friend_think.png",
+        "drive_id": "",
+        "size_bytes": 204271
       }
     },
     "m07_khao": {
@@ -393,8 +375,8 @@
         "pose": "idle",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/m07_khao_neutral.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/m07_khao_neutral.png",
         "drive_id": "",
         "size_bytes": 434012
       },
@@ -416,8 +398,8 @@
         "pose": "talk",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/m07_khao_talk.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/m07_khao_talk.png",
         "drive_id": "",
         "size_bytes": 507077
       }
@@ -441,8 +423,8 @@
         "pose": "idle",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/m07_pao_neutral.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/m07_pao_neutral.png",
         "drive_id": "",
         "size_bytes": 433485
       },
@@ -464,8 +446,8 @@
         "pose": "talk",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/m07_pao_talk.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/m07_pao_talk.png",
         "drive_id": "",
         "size_bytes": 522605
       }
@@ -484,8 +466,8 @@
         "pose": "idle",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/nen.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/nen.png",
         "drive_id": "",
         "size_bytes": 203468
       },
@@ -503,8 +485,8 @@
         "pose": "angry",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/nen_angry.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/nen_angry.png",
         "drive_id": "",
         "size_bytes": 77549
       },
@@ -522,8 +504,8 @@
         "pose": "laugh",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/nen_laugh.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/nen_laugh.png",
         "drive_id": "",
         "size_bytes": 83245
       },
@@ -541,8 +523,8 @@
         "pose": "shock",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/nen_shock.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/nen_shock.png",
         "drive_id": "",
         "size_bytes": 97774
       },
@@ -560,8 +542,8 @@
         "pose": "step",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/nen_step.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/nen_step.png",
         "drive_id": "",
         "size_bytes": 182806
       },
@@ -579,8 +561,8 @@
         "pose": "talk",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/nen_talk.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/nen_talk.png",
         "drive_id": "",
         "size_bytes": 184801
       },
@@ -598,28 +580,10 @@
         "pose": "think",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/nen_think.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/nen_think.png",
         "drive_id": "",
         "size_bytes": 79823
-      },
-      "ref": {
-        "name": "nen.png",
-        "stem": "nen",
-        "category": "characters",
-        "tags": [
-          "nen"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "nen",
-        "pose": "ref",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma_ref",
-        "local_path": "assets/chars/dharma/nen.png",
-        "drive_id": "",
-        "size_bytes": 1066326
       }
     },
     "ton": {
@@ -636,8 +600,8 @@
         "pose": "idle",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/ton.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/ton.png",
         "drive_id": "",
         "size_bytes": 165378
       },
@@ -655,8 +619,8 @@
         "pose": "angry",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/ton_angry.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/ton_angry.png",
         "drive_id": "",
         "size_bytes": 185177
       },
@@ -674,8 +638,8 @@
         "pose": "blink",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/ton_blink.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/ton_blink.png",
         "drive_id": "",
         "size_bytes": 149537
       },
@@ -693,8 +657,8 @@
         "pose": "laugh",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/ton_laugh.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/ton_laugh.png",
         "drive_id": "",
         "size_bytes": 190721
       },
@@ -712,8 +676,8 @@
         "pose": "shock",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/ton_shock.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/ton_shock.png",
         "drive_id": "",
         "size_bytes": 199331
       },
@@ -731,8 +695,8 @@
         "pose": "step",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/ton_step.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/ton_step.png",
         "drive_id": "",
         "size_bytes": 161516
       },
@@ -750,8 +714,8 @@
         "pose": "talk",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/ton_talk.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/ton_talk.png",
         "drive_id": "",
         "size_bytes": 152933
       },
@@ -769,28 +733,482 @@
         "pose": "think",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma",
-        "local_path": "assets/characters/ton_think.png",
+        "domain": "m07",
+        "local_path": "assets/sprites/m07/ton_think.png",
         "drive_id": "",
         "size_bytes": 178871
-      },
-      "ref": {
-        "name": "ton.png",
-        "stem": "ton",
+      }
+    },
+    "m12_kru_somchai": {
+      "idle": {
+        "name": "neutral.png",
+        "stem": "neutral",
         "category": "characters",
         "tags": [
-          "ton"
+          "neutral"
         ],
         "lighting": "neutral",
         "is_legacy_name": false,
-        "actor": "ton",
-        "pose": "ref",
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "kru_somchai",
+        "actor": "m12_kru_somchai",
+        "pose": "idle",
         "angle": "front",
         "source": "repo",
-        "domain": "dharma_ref",
-        "local_path": "assets/chars/dharma/ton.png",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/kru_somchai/neutral.png",
         "drive_id": "",
-        "size_bytes": 1000215
+        "size_bytes": 136924
+      },
+      "proud": {
+        "name": "proud.png",
+        "stem": "proud",
+        "category": "characters",
+        "tags": [
+          "proud"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "kru_somchai",
+        "actor": "m12_kru_somchai",
+        "pose": "proud",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/kru_somchai/proud.png",
+        "drive_id": "",
+        "size_bytes": 139564
+      },
+      "stern": {
+        "name": "stern.png",
+        "stem": "stern",
+        "category": "characters",
+        "tags": [
+          "stern"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "kru_somchai",
+        "actor": "m12_kru_somchai",
+        "pose": "stern",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/kru_somchai/stern.png",
+        "drive_id": "",
+        "size_bytes": 146861
+      }
+    },
+    "m12_may": {
+      "happy": {
+        "name": "happy.png",
+        "stem": "happy",
+        "category": "characters",
+        "tags": [
+          "happy"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "may",
+        "actor": "m12_may",
+        "pose": "happy",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/may/happy.png",
+        "drive_id": "",
+        "size_bytes": 135522
+      },
+      "idle": {
+        "name": "neutral.png",
+        "stem": "neutral",
+        "category": "characters",
+        "tags": [
+          "neutral"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "may",
+        "actor": "m12_may",
+        "pose": "idle",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/may/neutral.png",
+        "drive_id": "",
+        "size_bytes": 132085
+      },
+      "serious": {
+        "name": "serious.png",
+        "stem": "serious",
+        "category": "characters",
+        "tags": [
+          "serious"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "may",
+        "actor": "m12_may",
+        "pose": "serious",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/may/serious.png",
+        "drive_id": "",
+        "size_bytes": 137372
+      },
+      "shock": {
+        "name": "shock.png",
+        "stem": "shock",
+        "category": "characters",
+        "tags": [
+          "shock"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "may",
+        "actor": "m12_may",
+        "pose": "shock",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/may/shock.png",
+        "drive_id": "",
+        "size_bytes": 127828
+      },
+      "smirk": {
+        "name": "smirk.png",
+        "stem": "smirk",
+        "category": "characters",
+        "tags": [
+          "smirk"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "may",
+        "actor": "m12_may",
+        "pose": "smirk",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/may/smirk.png",
+        "drive_id": "",
+        "size_bytes": 136800
+      }
+    },
+    "m12_mom": {
+      "happy": {
+        "name": "happy.png",
+        "stem": "happy",
+        "category": "characters",
+        "tags": [
+          "happy"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "mom",
+        "actor": "m12_mom",
+        "pose": "happy",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/mom/happy.png",
+        "drive_id": "",
+        "size_bytes": 121143
+      },
+      "idle": {
+        "name": "neutral.png",
+        "stem": "neutral",
+        "category": "characters",
+        "tags": [
+          "neutral"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "mom",
+        "actor": "m12_mom",
+        "pose": "idle",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/mom/neutral.png",
+        "drive_id": "",
+        "size_bytes": 121927
+      },
+      "worried": {
+        "name": "worried.png",
+        "stem": "worried",
+        "category": "characters",
+        "tags": [
+          "worried"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "mom",
+        "actor": "m12_mom",
+        "pose": "worried",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/mom/worried.png",
+        "drive_id": "",
+        "size_bytes": 124249
+      }
+    },
+    "m12_pete": {
+      "back": {
+        "name": "back.png",
+        "stem": "back",
+        "category": "characters",
+        "tags": [
+          "back"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "pete",
+        "actor": "m12_pete",
+        "pose": "back",
+        "angle": "back",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/pete/back.png",
+        "drive_id": "",
+        "size_bytes": 87232
+      },
+      "determined": {
+        "name": "determined.png",
+        "stem": "determined",
+        "category": "characters",
+        "tags": [
+          "determined"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "pete",
+        "actor": "m12_pete",
+        "pose": "determined",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/pete/determined.png",
+        "drive_id": "",
+        "size_bytes": 116019
+      },
+      "happy": {
+        "name": "happy.png",
+        "stem": "happy",
+        "category": "characters",
+        "tags": [
+          "happy"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "pete",
+        "actor": "m12_pete",
+        "pose": "happy",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/pete/happy.png",
+        "drive_id": "",
+        "size_bytes": 123668
+      },
+      "idle": {
+        "name": "neutral.png",
+        "stem": "neutral",
+        "category": "characters",
+        "tags": [
+          "neutral"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "pete",
+        "actor": "m12_pete",
+        "pose": "idle",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/pete/neutral.png",
+        "drive_id": "",
+        "size_bytes": 109889
+      },
+      "shock": {
+        "name": "shock.png",
+        "stem": "shock",
+        "category": "characters",
+        "tags": [
+          "shock"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "pete",
+        "actor": "m12_pete",
+        "pose": "shock",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/pete/shock.png",
+        "drive_id": "",
+        "size_bytes": 122543
+      },
+      "smirk": {
+        "name": "smirk.png",
+        "stem": "smirk",
+        "category": "characters",
+        "tags": [
+          "smirk"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "pete",
+        "actor": "m12_pete",
+        "pose": "smirk",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/pete/smirk.png",
+        "drive_id": "",
+        "size_bytes": 109585
+      },
+      "tired": {
+        "name": "tired.png",
+        "stem": "tired",
+        "category": "characters",
+        "tags": [
+          "tired"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "pete",
+        "actor": "m12_pete",
+        "pose": "tired",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/pete/tired.png",
+        "drive_id": "",
+        "size_bytes": 114317
+      }
+    },
+    "m12_ton": {
+      "laugh": {
+        "name": "laugh.png",
+        "stem": "laugh",
+        "category": "characters",
+        "tags": [
+          "laugh"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "ton",
+        "actor": "m12_ton",
+        "pose": "laugh",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/ton/laugh.png",
+        "drive_id": "",
+        "size_bytes": 124194
+      },
+      "idle": {
+        "name": "neutral.png",
+        "stem": "neutral",
+        "category": "characters",
+        "tags": [
+          "neutral"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "ton",
+        "actor": "m12_ton",
+        "pose": "idle",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/ton/neutral.png",
+        "drive_id": "",
+        "size_bytes": 115355
+      },
+      "shock": {
+        "name": "shock.png",
+        "stem": "shock",
+        "category": "characters",
+        "tags": [
+          "shock"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "ton",
+        "actor": "m12_ton",
+        "pose": "shock",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/ton/shock.png",
+        "drive_id": "",
+        "size_bytes": 120050
+      },
+      "tired": {
+        "name": "tired.png",
+        "stem": "tired",
+        "category": "characters",
+        "tags": [
+          "tired"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m12",
+        "mode_code": "12",
+        "char_id": "ton",
+        "actor": "m12_ton",
+        "pose": "tired",
+        "angle": "front",
+        "source": "repo",
+        "domain": "m12",
+        "local_path": "assets/sprites/m12/ton/tired.png",
+        "drive_id": "",
+        "size_bytes": 116252
       }
     },
     "dragon_fish": {
@@ -896,27 +1314,6 @@
         "drive_id": "",
         "size_bytes": 998826
       }
-    },
-    "dharma_bro": {
-      "ref": {
-        "name": "dharma_bro.png",
-        "stem": "dharma_bro",
-        "category": "characters",
-        "tags": [
-          "dharma",
-          "bro"
-        ],
-        "lighting": "neutral",
-        "is_legacy_name": false,
-        "actor": "dharma_bro",
-        "pose": "ref",
-        "angle": "front",
-        "source": "repo",
-        "domain": "dharma_ref",
-        "local_path": "assets/chars/dharma/dharma_bro.png",
-        "drive_id": "",
-        "size_bytes": 1060326
-      }
     }
   },
   "backgrounds": [
@@ -935,9 +1332,262 @@
       "local_path": "assets/backgrounds/bg_temple_morning.jpg",
       "drive_id": "",
       "size_bytes": 542368
+    },
+    {
+      "name": "bedroom_desk_night.png",
+      "stem": "bedroom_desk_night",
+      "category": "backgrounds",
+      "tags": [
+        "bedroom",
+        "desk",
+        "night"
+      ],
+      "lighting": "night",
+      "is_legacy_name": false,
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/backgrounds/bedroom_desk_night.png",
+      "drive_id": "",
+      "size_bytes": 3296292
+    },
+    {
+      "name": "classroom_day.png",
+      "stem": "classroom_day",
+      "category": "backgrounds",
+      "tags": [
+        "classroom",
+        "day"
+      ],
+      "lighting": "day",
+      "is_legacy_name": false,
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/backgrounds/classroom_day.png",
+      "drive_id": "",
+      "size_bytes": 3255658
+    },
+    {
+      "name": "exam_hall.png",
+      "stem": "exam_hall",
+      "category": "backgrounds",
+      "tags": [
+        "exam",
+        "hall"
+      ],
+      "lighting": "neutral",
+      "is_legacy_name": false,
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/backgrounds/exam_hall.png",
+      "drive_id": "",
+      "size_bytes": 3248571
+    },
+    {
+      "name": "home_dining.png",
+      "stem": "home_dining",
+      "category": "backgrounds",
+      "tags": [
+        "home",
+        "dining"
+      ],
+      "lighting": "neutral",
+      "is_legacy_name": false,
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/backgrounds/home_dining.png",
+      "drive_id": "",
+      "size_bytes": 3405070
+    },
+    {
+      "name": "library_tutor.png",
+      "stem": "library_tutor",
+      "category": "backgrounds",
+      "tags": [
+        "library",
+        "tutor"
+      ],
+      "lighting": "neutral",
+      "is_legacy_name": false,
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/backgrounds/library_tutor.png",
+      "drive_id": "",
+      "size_bytes": 3529008
+    },
+    {
+      "name": "school_corridor_sunset.png",
+      "stem": "school_corridor_sunset",
+      "category": "backgrounds",
+      "tags": [
+        "school",
+        "corridor",
+        "sunset"
+      ],
+      "lighting": "sunset",
+      "is_legacy_name": false,
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/backgrounds/school_corridor_sunset.png",
+      "drive_id": "",
+      "size_bytes": 3513246
+    },
+    {
+      "name": "street_day.png",
+      "stem": "street_day",
+      "category": "backgrounds",
+      "tags": [
+        "street",
+        "day"
+      ],
+      "lighting": "day",
+      "is_legacy_name": false,
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/backgrounds/street_day.png",
+      "drive_id": "",
+      "size_bytes": 3746137
     }
   ],
-  "props": [],
+  "props": [
+    {
+      "name": "alarm_clock.png",
+      "stem": "alarm_clock",
+      "category": "props",
+      "tags": [
+        "alarm",
+        "clock"
+      ],
+      "lighting": "neutral",
+      "is_legacy_name": false,
+      "layer": "foreground",
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/props/alarm_clock.png",
+      "drive_id": "",
+      "size_bytes": 116367
+    },
+    {
+      "name": "coffee_cup.png",
+      "stem": "coffee_cup",
+      "category": "props",
+      "tags": [
+        "coffee",
+        "cup"
+      ],
+      "lighting": "neutral",
+      "is_legacy_name": false,
+      "layer": "foreground",
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/props/coffee_cup.png",
+      "drive_id": "",
+      "size_bytes": 135683
+    },
+    {
+      "name": "countdown_calendar.png",
+      "stem": "countdown_calendar",
+      "category": "props",
+      "tags": [
+        "countdown",
+        "calendar"
+      ],
+      "lighting": "neutral",
+      "is_legacy_name": false,
+      "layer": "foreground",
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/props/countdown_calendar.png",
+      "drive_id": "",
+      "size_bytes": 96526
+    },
+    {
+      "name": "exam_score_sheet.png",
+      "stem": "exam_score_sheet",
+      "category": "props",
+      "tags": [
+        "exam",
+        "score",
+        "sheet"
+      ],
+      "lighting": "neutral",
+      "is_legacy_name": false,
+      "layer": "foreground",
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/props/exam_score_sheet.png",
+      "drive_id": "",
+      "size_bytes": 176976
+    },
+    {
+      "name": "hanging_id_tag.png",
+      "stem": "hanging_id_tag",
+      "category": "props",
+      "tags": [
+        "hanging",
+        "id",
+        "tag"
+      ],
+      "lighting": "neutral",
+      "is_legacy_name": false,
+      "layer": "foreground",
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/props/hanging_id_tag.png",
+      "drive_id": "",
+      "size_bytes": 83287
+    },
+    {
+      "name": "pencil_highlighter.png",
+      "stem": "pencil_highlighter",
+      "category": "props",
+      "tags": [
+        "pencil",
+        "highlighter"
+      ],
+      "lighting": "neutral",
+      "is_legacy_name": false,
+      "layer": "foreground",
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/props/pencil_highlighter.png",
+      "drive_id": "",
+      "size_bytes": 84426
+    },
+    {
+      "name": "smartphone_tcas.png",
+      "stem": "smartphone_tcas",
+      "category": "props",
+      "tags": [
+        "smartphone",
+        "tcas"
+      ],
+      "lighting": "neutral",
+      "is_legacy_name": false,
+      "layer": "foreground",
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/props/smartphone_tcas.png",
+      "drive_id": "",
+      "size_bytes": 166920
+    },
+    {
+      "name": "stack_books.png",
+      "stem": "stack_books",
+      "category": "props",
+      "tags": [
+        "stack",
+        "books"
+      ],
+      "lighting": "neutral",
+      "is_legacy_name": false,
+      "layer": "foreground",
+      "source": "repo",
+      "domain": "m12",
+      "local_path": "assets/cutout_drama/props/stack_books.png",
+      "drive_id": "",
+      "size_bytes": 89193
+    }
+  ],
   "comic_fx": [
     {
       "name": "anger.svg",

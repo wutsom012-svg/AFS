@@ -1472,7 +1472,7 @@ def _clean_rig_edges(rgba: Image.Image) -> Image.Image:
 
 def _resolve_custom_rig_file(speaker_key: str, mouth_state: int):
     global _RIG_CACHE_MAP
-    rig_dir = Path("assets/dharma_rigs")
+    rig_dir = Path("assets/sprites/m07")
     if _RIG_CACHE_MAP is None:
         _RIG_CACHE_MAP = {}
         found_files = []
@@ -1480,7 +1480,7 @@ def _resolve_custom_rig_file(speaker_key: str, mouth_state: int):
             for p in sorted(rig_dir.iterdir()):
                 if p.is_file() and p.suffix.lower() in (".png", ".webp", ".jpg", ".jpeg"):
                     found_files.append(p)
-        print(f"🎭 ตรวจสอบ assets/dharma_rigs/: พบ {len(found_files)} ไฟล์ -> {[p.name for p in found_files]}", flush=True)
+        print(f"🎭 ตรวจสอบ assets/sprites/m07/: พบ {len(found_files)} ไฟล์ -> {[p.name for p in found_files]}", flush=True)
         for spk in ("friend", "ton", "narrator"):
             _RIG_CACHE_MAP[spk] = {}
             for ms in (0, 1, 2):

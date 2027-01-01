@@ -293,14 +293,15 @@ class TestMode07VisualAndSubtitleFixes(unittest.TestCase):
         src = (SCRIPTS_DIR / "asset_scene_director.py").read_text(encoding="utf-8")
 
         expected_rules = {
-            r"\.actor-sprite\s*\{\{([^}]+)\}\}": ["bottom:0", "opacity:1"],
-            r"\.slot-center_mid\s*\{\{([^}]+)\}\}": ["left:50%", "height:47%", "max-width:74%"],
-            r"\.slot-left_mid\s*\{\{([^}]+)\}\}": ["left:2%", "height:44%", "max-width:48%"],
-            r"\.slot-right_mid\s*\{\{([^}]+)\}\}": ["right:2%", "height:44%", "max-width:48%"],
-            r"\.slot-left_fg\s*\{\{([^}]+)\}\}": ["left:1%", "bottom:0", "height:48%", "max-width:49%"],
-            r"\.slot-right_fg\s*\{\{([^}]+)\}\}": ["right:1%", "bottom:0", "height:48%", "max-width:49%"],
-            r"\.slot-closeup_center\s*\{\{([^}]+)\}\}": ["bottom:0", "height:52%", "max-width:78%"],
-            r"\.speaker-pill\s*\{\{([^}]+)\}\}": ["left:64px", "bottom:24.5%"],
+            r"\.actor-sprite\s*\{\{([^}]+)\}\}": ["bottom:260px", "opacity:1"],
+            r"\.slot-center_mid\s*\{\{([^}]+)\}\}": ["left:50%", "height:42%", "max-width:74%"],
+            r"\.slot-left_mid\s*\{\{([^}]+)\}\}": ["left:3%", "height:40%", "max-width:46%"],
+            r"\.slot-right_mid\s*\{\{([^}]+)\}\}": ["right:3%", "height:40%", "max-width:46%"],
+            r"\.slot-left_fg\s*\{\{([^}]+)\}\}": ["left:2%", "bottom:260px", "height:42%", "max-width:47%"],
+            r"\.slot-right_fg\s*\{\{([^}]+)\}\}": ["right:2%", "bottom:260px", "height:42%", "max-width:47%"],
+            r"\.slot-closeup_center\s*\{\{([^}]+)\}\}": ["bottom:260px", "height:45%", "max-width:76%"],
+            r"\.subtitle-dock\s*\{\{([^}]+)\}\}": ["bottom:118px", "width:88%"],
+            r"\.speaker-pill\s*\{\{([^}]+)\}\}": ["align-self:flex-start", "margin-left:14px"],
         }
         for pattern, tokens in expected_rules.items():
             m = re.search(pattern, src)
@@ -400,13 +401,15 @@ class TestMode07VisualAndSubtitleFixes(unittest.TestCase):
             # Both ton and friend sprites rendered on stage in scene 1
             self.assertIn('data-actor="ton"', html)
             self.assertIn('data-actor="friend"', html)
-            # Clean plain subtitle bar present with steady white styling
+            # Clean plain subtitle bar present with steady white styling inside non-overlapping #subtitle-dock
+            self.assertIn('id="subtitle-dock"', html)
+            self.assertIn('id="active-speaker-pill"', html)
             self.assertIn('id="plain-subtitle-bar"', html)
             self.assertIn(".plain-subtitle-bar", html)
             self.assertIn("color:#ffffff;", html)
-            self.assertIn("font-size:38px;", html)
-            self.assertIn("background:rgba(12, 16, 28, 0.86);", html)
-            self.assertIn("bottom:15%;", html)
+            self.assertIn("font-size:32px;", html)
+            self.assertIn("background:rgba(12, 16, 28, 0.88);", html)
+            self.assertIn("bottom:118px;", html)
             self.assertIn("z-index:60;", html)
             # ZERO karaoke sweep / yellow highlight overlay artifacts
             self.assertFalse((out_dir / "karaoke_map.json").exists())

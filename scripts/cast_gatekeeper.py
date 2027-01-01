@@ -3,12 +3,17 @@ import os
 from pathlib import Path
 import requests
 
-CHAR_DIR = Path("assets/characters")
+CHAR_DIR = Path("assets/sprites/m07")
+SPRITE_DIRS = (
+    Path("assets/sprites/m06"),
+    Path("assets/sprites/m07"),
+    Path("assets/sprites/m12"),
+)
 GH_RIG_DIR = Path("assets/characters_github/active_rig")
 
 
 def _has_char_png(clean_cid: str) -> bool:
-    dirs = [CHAR_DIR]
+    dirs = list(SPRITE_DIRS)
     if os.environ.get("USE_GITHUB_CHARACTERS", "false").strip().lower() in ("true", "1", "yes", "on"):
         dirs.insert(0, GH_RIG_DIR)
     for d in dirs:

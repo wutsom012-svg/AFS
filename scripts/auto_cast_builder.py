@@ -240,9 +240,14 @@ def _default_cf_flux_bytes(prompt: str, width: int = 768, height: int = 1024) ->
 
 def _local_sprite_path(mode_pfx: str, char_id: str, expr: str, asset_root: Optional[Path] = None) -> Path:
     if mode_pfx == "m12":
-        root = Path(asset_root) if asset_root else (_REPO_ROOT / "assets" / "cutout_drama")
-        return root / "characters" / char_id / f"{expr}.png"
-    base_dir = Path(asset_root) if asset_root else (_REPO_ROOT / "assets" / "characters")
+        if asset_root is not None:
+            root = Path(asset_root)
+            if root.name == "cutout_drama":
+                return root.parent / "sprites" / "m12" / char_id / f"{expr}.png"
+            return root / "sprites" / "m12" / char_id / f"{expr}.png"
+        return _REPO_ROOT / "assets" / "sprites" / "m12" / char_id / f"{expr}.png"
+    sub = "m06" if mode_pfx == "m06" else "m07"
+    base_dir = Path(asset_root) if asset_root else (_REPO_ROOT / "assets" / "sprites" / sub)
     bank_name = dab.format_mode_cutout_filename(mode_pfx, char_id, expr)
     return base_dir / bank_name
 
@@ -407,12 +412,13 @@ def ensure_script_cast_assets(
         # Update Mode 12 manifest in-place so scene_renderer finds every new emotion sprite
         if manifest is not None and isinstance(manifest.get("characters"), list):
             root_base = Path(asset_root) if asset_root else (_REPO_ROOT / "assets" / "cutout_drama")
-            rel_emotions: Dict[str, str] = {}
+            rel_emotions: Dict[str, Any] = {}
             for emo, abs_p in res["emotions"].items():
                 try:
-                    rel_emotions[emo] = Path(abs_p).relative_to(root_base).as_posix()
+                    rel_str = os.path.relpath(Path(abs_p).resolve(), root_base.resolve()).replace("\\", "/")
                 except Exception:
-                    rel_emotions[emo] = str(abs_p)
+                    rel_str = str(abs_p)
+                rel_emotions[emo] = {"path": rel_str}
             existing = next((c for c in manifest["characters"] if c.get("id") == res["id"]), None)
             if existing is not None:
                 existing.setdefault("emotions", {}).update(rel_emotions)
@@ -423,7 +429,7 @@ def ensure_script_cast_assets(
                         "name_th": res["name"],
                         "role": "custom_cast",
                         "gender": res["gender"],
-                        "emotions": rel_emotions or {"neutral": f"characters/{res['id']}/neutral.png"},
+                        "emotions": rel_emotions or {"neutral": {"path": f"../sprites/m12/{res['id']}/neutral.png"}},
                     }
                 )
     return results

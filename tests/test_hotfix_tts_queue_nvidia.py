@@ -177,8 +177,11 @@ class TestMode07GenderParityAndBorderlessSprites(unittest.TestCase):
     def test_all_2d_character_sprites_pass_alpha_qc_with_no_chunky_white_halo(self) -> None:
         from PIL import Image
 
-        char_pngs = sorted((ROOT / "assets" / "characters").glob("*.png"))
-        self.assertGreaterEqual(len(char_pngs), 28)
+        char_pngs = sorted(
+            list((ROOT / "assets" / "sprites" / "m06").glob("*.png"))
+            + list((ROOT / "assets" / "sprites" / "m07").glob("*.png"))
+        )
+        self.assertGreaterEqual(len(char_pngs), 30)
         for p in char_pngs:
             errs = qc_2d_bundle.check_character_png(p)
             self.assertEqual(errs, [], f"{p.name} failed alpha QC: {errs}")
@@ -359,8 +362,8 @@ class TestMissingAssetsQueue(unittest.TestCase):
             qpath = Path(td) / "missing_assets_queue.json"
             # Existing Mode 07 sprites in repo MUST be skipped (no queue write, no Telegram alert)
             for name, rel in (
-                ("friend_idle", "assets/characters/friend.png"),
-                ("ton_idle", "assets/characters/ton.png"),
+                ("friend_idle", "assets/sprites/m07/friend.png"),
+                ("ton_idle", "assets/sprites/m07/ton.png"),
             ):
                 item, is_new = maq.enqueue_missing_asset(
                     mode="07",
@@ -385,14 +388,14 @@ class TestMissingAssetsQueue(unittest.TestCase):
                             "mode": "07",
                             "asset_type": "sprite",
                             "name": "friend_idle",
-                            "target_path": "assets/characters/friend.png",
+                            "target_path": "assets/sprites/m07/friend.png",
                             "style_prompt": "2D sprite",
                         },
                         {
                             "mode": "07",
                             "asset_type": "sprite",
                             "name": "ton_idle",
-                            "target_path": "assets/characters/ton.png",
+                            "target_path": "assets/sprites/m07/ton.png",
                             "style_prompt": "2D sprite",
                         },
                     ],

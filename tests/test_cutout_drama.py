@@ -78,7 +78,7 @@ class TestCutoutDramaMode12(unittest.TestCase):
                 total_sprites += 1
         self.assertEqual(total_sprites, 22)
 
-        # 2. Verify all 6 1920x1080 backgrounds
+        # 2. Verify all 7 1920x1080 backgrounds (including street_day)
         expected_bgs = {
             "classroom_day",
             "bedroom_desk_night",
@@ -86,6 +86,7 @@ class TestCutoutDramaMode12(unittest.TestCase):
             "school_corridor_sunset",
             "library_tutor",
             "home_dining",
+            "street_day",
         }
         actual_bgs = {b["id"]: b for b in manifest["backgrounds"]}
         self.assertEqual(set(actual_bgs.keys()), expected_bgs)
@@ -594,11 +595,11 @@ class TestCutoutDramaMode12(unittest.TestCase):
         self.assertEqual(timed_shot["subtitles"][0]["active_speaker"], "narrator")
         self.assertEqual(timed_shot["subtitles"][-1]["active_speaker"], "may")
 
-        # Verify scene_renderer preloads mid-shot emotion sprite (`may/serious.png`)
+        # Verify scene_renderer preloads mid-shot emotion sprite (`sprites/m12/may/serious.png`)
         stage_payload = prepare_stage_chapter_payload(tl)
         urls = _collect_chapter_asset_urls(stage_payload, manifest, "file:///assets")
-        self.assertTrue(any(u.endswith("characters/may/serious.png") for u in urls))
-        self.assertTrue(any(u.endswith("characters/may/shock.png") for u in urls))
+        self.assertTrue(any(u.endswith("sprites/m12/may/serious.png") for u in urls))
+        self.assertTrue(any(u.endswith("sprites/m12/may/shock.png") for u in urls))
 
     def test_drive_gas_v76_upload_payload_and_delivery(self) -> None:
         import base64

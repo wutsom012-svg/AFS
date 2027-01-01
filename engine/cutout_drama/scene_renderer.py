@@ -106,11 +106,23 @@ def concat_chapters_lossless(chapter_mp4s: List[Path], final_mp4: Path, work_dir
     return final_mp4
 
 
+def _emotion_rel_path(info: Any) -> str:
+    if isinstance(info, str):
+        return info.strip()
+    if isinstance(info, dict):
+        return str(info.get("path") or "").strip()
+    return ""
+
+
 def _collect_chapter_asset_urls(chapter: Dict[str, Any], manifest: Dict[str, Any], asset_base_uri: str) -> List[str]:
     bg_map = {b["id"]: f"{asset_base_uri}/{b['path']}" for b in manifest.get("backgrounds", [])}
     prop_map = {p["id"]: f"{asset_base_uri}/{p['path']}" for p in manifest.get("props", [])}
     char_map = {
-        c["id"]: {emo: f"{asset_base_uri}/{info['path']}" for emo, info in c.get("emotions", {}).items()}
+        c["id"]: {
+            emo: f"{asset_base_uri}/{_emotion_rel_path(info)}"
+            for emo, info in (c.get("emotions") or {}).items()
+            if _emotion_rel_path(info)
+        }
         for c in manifest.get("characters", [])
     }
 
@@ -127,7 +139,7 @@ def _collect_chapter_asset_urls(chapter: Dict[str, Any], manifest: Dict[str, Any
                         "mode": "12",
                         "asset_type": "bg",
                         "name": bg_id,
-                        "target_path": f"assets/cutout_drama/backgrounds/{bg_id}.jpg",
+                        "target_path": f"assets/cutout_drama/backgrounds/{bg_id}.png",
                         "style_prompt": f"16:9 warm Korean webtoon / @lhoplay painterly background '{bg_id}', atmospheric cinema lighting, no people, no text",
                     }
                 )
@@ -145,7 +157,7 @@ def _collect_chapter_asset_urls(chapter: Dict[str, Any], manifest: Dict[str, Any
                         "mode": "12",
                         "asset_type": "sprite",
                         "name": f"{cid}_{emo}",
-                        "target_path": f"assets/cutout_drama/characters/{cid}/{emo}.png",
+                        "target_path": f"assets/sprites/m12/{cid}/{emo}.png",
                         "style_prompt": f"Korean webtoon paper-cutout Thai drama character '{cid}' expression '{emo}', clean transparent PNG with thin 3px paper rim",
                     }
                 )
@@ -286,21 +298,29 @@ def prepare_stage_chapter_payload(chapter_timeline: Dict[str, Any]) -> Dict[str,
     return out
 
 
-def _preload_urls_on_page(page, urls: List[str]) -> None:
-    page.evaluate(
+def _preload_urls_on_page(page, urls: List[str], *, strict: bool = True) -> List[str]:
+    results = page.evaluate(
         """async (urls) => {
-            await Promise.all(urls.map(u => new Promise((resolve) => {
+            const out = await Promise.all(urls.map(u => new Promise((resolve) => {
                 const img = new Image();
-                img.onload = () => resolve(true);
-                img.onerror = () => resolve(false);
+                img.onload = () => resolve({ url: u, ok: img.naturalWidth > 0 && img.naturalHeight > 0, w: img.naturalWidth, h: img.naturalHeight });
+                img.onerror = () => resolve({ url: u, ok: false, w: 0, h: 0 });
                 img.src = u;
             })));
             if (document.fonts && document.fonts.ready) {
                 await document.fonts.ready;
             }
+            return out;
         }""",
         urls,
     )
+    failed = [str(r.get("url") or "") for r in (results or []) if not r.get("ok")]
+    if strict and failed:
+        raise RuntimeError(
+            f"❌ [Mode 12 Anti-Blank Guard] Failed to load {len(failed)} image asset(s) (naturalWidth===0): "
+            + ", ".join(failed[:6])
+        )
+    return failed
 
 
 def render_chapter_mp4(
@@ -475,10 +495,17 @@ def render_thumbnail_jpg(
     eff_kicker = str(subtitle or "").strip() or auto_kicker
     eff_badge = str(badge or "").strip() or "EP.1"
 
+    bg_rel = next((b["path"] for b in manifest.get("backgrounds", []) if b.get("id") == bg), f"backgrounds/{bg}.png")
+    char_lookup = {
+        c["id"]: {emo: _emotion_rel_path(info) for emo, info in (c.get("emotions") or {}).items()}
+        for c in manifest.get("characters", [])
+    }
+    pete_rel = (char_lookup.get("pete") or {}).get("determined") or "../sprites/m12/pete/determined.png"
+    may_rel = (char_lookup.get("may") or {}).get("happy") or "../sprites/m12/may/happy.png"
     preload = [
-        f"{asset_base_uri}/backgrounds/{bg}.png",
-        f"{asset_base_uri}/characters/pete/determined.png",
-        f"{asset_base_uri}/characters/may/happy.png",
+        f"{asset_base_uri}/{bg_rel}",
+        f"{asset_base_uri}/{pete_rel}",
+        f"{asset_base_uri}/{may_rel}",
     ]
     _preload_urls_on_page(page, preload)
     page.evaluate(

@@ -94,9 +94,9 @@ def _parse_json_obj(raw: str) -> Dict[str, Any]:
 
 def _load_ton_friend_b64() -> Dict[str, str]:
     use_gh = os.environ.get("USE_GITHUB_CHARACTERS", "false").strip().lower() in ("true", "1", "yes", "on")
-    cdir = REPO_ROOT / "assets" / "characters_github" / "active_rig" if (use_gh and (REPO_ROOT / "assets/characters_github/active_rig/ton.png").exists()) else (REPO_ROOT / "assets" / "characters")
+    cdir = REPO_ROOT / "assets" / "characters_github" / "active_rig" if (use_gh and (REPO_ROOT / "assets/characters_github/active_rig/ton.png").exists()) else (REPO_ROOT / "assets" / "sprites" / "m07")
     if not cdir.exists():
-        cdir = REPO_ROOT / "assets" / "characters"
+        cdir = REPO_ROOT / "assets" / "sprites" / "m07"
     out: Dict[str, str] = {}
     if cdir.exists():
         for p in sorted(cdir.glob("*.png")):
@@ -110,7 +110,7 @@ def _load_ton_friend_b64() -> Dict[str, str]:
                     "mode": "05",
                     "asset_type": "sprite",
                     "name": req_stem,
-                    "target_path": f"assets/characters/{req_stem}.png",
+                    "target_path": f"assets/sprites/m07/{req_stem}.png",
                     "style_prompt": f"2D chibi Thai character sprite '{req_stem}' clean transparent PNG cutout, dark brown lineart, no white sticker border",
                 }
             )

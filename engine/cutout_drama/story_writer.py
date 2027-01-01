@@ -1567,9 +1567,77 @@ def story_bible_to_markdown(bible: Dict[str, Any]) -> str:
 
 _MD_LINE_RE = re.compile(r"^\[([a-zA-Z0-9_]+)\|(narration|dialogue)(?:\|([a-zA-Z0-9_]+))?\]\s*(.+)$")
 
+_EMOTION_ALIAS_FALLBACKS: Dict[str, Tuple[str, ...]] = {
+    "worried": ("tired", "shock", "serious", "neutral"),
+    "serious": ("determined", "stern", "neutral"),
+    "determined": ("serious", "stern", "happy", "neutral"),
+    "smirk": ("laugh", "happy", "neutral"),
+    "angry": ("stern", "shock", "serious", "neutral"),
+    "sad": ("worried", "tired", "neutral"),
+    "happy": ("laugh", "proud", "neutral"),
+    "laugh": ("happy", "smirk", "neutral"),
+    "proud": ("happy", "neutral"),
+    "stern": ("serious", "neutral"),
+}
+
+
+def normalize_hanging_tag(raw: Any) -> Dict[str, str]:
+    """Dual-schema normalizer for `> TAG:`: supports both `{label, sub}` and `{badge, title, subtitle, footer}`."""
+    if isinstance(raw, str):
+        return {"badge": "PROFILE", "title": raw.strip(), "subtitle": "", "footer": ""}
+    if not isinstance(raw, dict):
+        return {"badge": "PROFILE", "title": "", "subtitle": "", "footer": ""}
+    title = str(raw.get("title") or raw.get("label") or "").strip()
+    subtitle = str(raw.get("subtitle") or raw.get("sub") or "").strip()
+    badge = str(raw.get("badge") or ("PROFILE" if raw.get("label") else "DAY 30")).strip()
+    footer = str(raw.get("footer") or "").strip()
+    return {
+        "badge": badge,
+        "title": title,
+        "subtitle": subtitle,
+        "footer": footer,
+    }
+
+
+def normalize_slam_papers(raw: Any) -> List[Dict[str, str]]:
+    """Dual-schema normalizer for `> SLAM:`: supports both plain string lists and `{label, score}` dict lists."""
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, str]] = []
+    for item in raw:
+        if isinstance(item, dict):
+            label = str(item.get("label") or item.get("title") or "").strip()
+            score = str(item.get("score") or item.get("value") or item.get("text") or "").strip()
+            if label or score:
+                out.append({"label": label, "score": score})
+        elif isinstance(item, str):
+            s = item.strip()
+            if not s:
+                continue
+            if ":" in s and len(s.split(":", 1)[0].strip()) <= 20:
+                lhs, rhs = s.split(":", 1)
+                out.append({"label": lhs.strip(), "score": rhs.strip()})
+            else:
+                out.append({"label": "", "score": s})
+    return out
+
+
+def _resolve_valid_char_emotion(cid: str, emo: str, valid_chars: Dict[str, set]) -> str:
+    allowed = valid_chars.get(cid)
+    if not allowed:
+        return emo or "neutral"
+    emo_l = str(emo or "neutral").strip().lower() or "neutral"
+    if emo_l in allowed:
+        return emo_l
+    for cand in _EMOTION_ALIAS_FALLBACKS.get(emo_l, ("neutral",)):
+        if cand in allowed:
+            return cand
+    return "neutral" if "neutral" in allowed else next(iter(sorted(allowed)))
+
 
 def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Parse an edited script.md back into a validated story_bible dictionary (supports `> CAST:` blocks)."""
+    """Parse an edited script.md back into a validated story_bible dictionary (supports `> CAST:`, dual `> TAG:` / `> SLAM:`)."""
+    md_text = str(md_text or "").lstrip("\ufeff")
     manifest = manifest or load_manifest()
     title = DEFAULT_TOPIC
     target_minutes = 25
@@ -1599,10 +1667,16 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
                         "id": c_spec["id"],
                         "name_th": c_spec["name"],
                         "gender": c_spec["gender"],
-                        "emotions": {e: f"characters/{c_spec['id']}/{e}.png" for e in c_spec["emotions"]},
+                        "emotions": {e: {"path": f"../sprites/m12/{c_spec['id']}/{e}.png"} for e in c_spec["emotions"]},
                     }
                 )
         effective_manifest["characters"] = eff_chars
+
+    valid_chars_map = {
+        c["id"]: set((c.get("emotions") or {}).keys())
+        for c in effective_manifest.get("characters", [])
+        if isinstance(c, dict) and c.get("id")
+    }
 
     chapters: List[Dict[str, Any]] = []
     cur_ch: Optional[Dict[str, Any]] = None
@@ -1675,7 +1749,9 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
                     cid, emo = item.split(":", 1)
                 else:
                     cid, emo = item, "neutral"
-                chars.append({"id": cid.strip(), "emotion": emo.strip(), "slot": slot.strip()})
+                cid_clean = cid.strip().lower()
+                emo_clean = _resolve_valid_char_emotion(cid_clean, emo.strip().lower(), valid_chars_map)
+                chars.append({"id": cid_clean, "emotion": emo_clean, "slot": slot.strip()})
             props = [p.strip() for p in kv.get("props", "").split(",") if p.strip()]
             cur_shot = {
                 "shot_id": kv.get("id") or f"ch{cur_ch['chapter_id']:02d}_s{len(cur_ch['shots']) + 1:02d}",
@@ -1692,19 +1768,21 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
 
         if cur_shot is not None:
             if line.startswith("> TAG:"):
-                cur_shot["hanging_tag"] = json.loads(line[len("> TAG:") :].strip())
+                cur_shot["hanging_tag"] = normalize_hanging_tag(json.loads(line[len("> TAG:") :].strip()))
             elif line.startswith("> SLAM:"):
-                cur_shot["slam_papers"] = json.loads(line[len("> SLAM:") :].strip())
+                cur_shot["slam_papers"] = normalize_slam_papers(json.loads(line[len("> SLAM:") :].strip()))
             elif line.startswith("> PROP_CAPTION:"):
                 cur_shot["prop_caption"] = json.loads(line[len("> PROP_CAPTION:") :].strip())
             elif not line.startswith("- "):
                 m_ln = _MD_LINE_RE.match(line)
                 if m_ln:
+                    ln_spk = m_ln.group(1).strip().lower()
+                    ln_emo = _resolve_valid_char_emotion(ln_spk, (m_ln.group(3) or "neutral").strip().lower(), valid_chars_map)
                     parsed_lines.append(
                         {
-                            "speaker": m_ln.group(1).strip().lower(),
+                            "speaker": ln_spk,
                             "type": m_ln.group(2).strip().lower(),
-                            "emotion": (m_ln.group(3) or "neutral").strip().lower(),
+                            "emotion": ln_emo,
                             "text": m_ln.group(4).strip(),
                         }
                     )

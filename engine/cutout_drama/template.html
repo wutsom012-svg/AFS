@@ -72,6 +72,7 @@
     width: 2280px;
     height: 1280px;
     object-fit: cover;
+    object-position: center center;
     transform-origin: 50% 46%;
     will-change: transform, filter;
   }
@@ -1586,11 +1587,17 @@
       ];
       positions.forEach((pos, idx) => {
         const card = dom.slamCards[idx];
-        const info = papers[idx % papers.length];
+        const rawInfo = papers[idx % papers.length];
+        const info = typeof rawInfo === 'string'
+          ? { label: '', score: rawInfo }
+          : (rawInfo || { label: '', score: '' });
         const sheetImg = card.querySelector('.sheet-img');
         setImgSrc(sheetImg, sheetSrc);
-        card.querySelector('.slam-badge').textContent = info.label || '';
-        card.querySelector('.slam-score').textContent = info.score || '';
+        const badgeEl = card.querySelector('.slam-badge');
+        const labelTxt = String(info.label || info.title || '').trim();
+        badgeEl.textContent = labelTxt;
+        badgeEl.style.display = labelTxt ? 'inline-block' : 'none';
+        card.querySelector('.slam-score').textContent = String(info.score || info.value || info.text || '').trim();
         const tLocal = (localT - pos.delay) / 0.36;
         if (tLocal <= 0) {
           card.style.opacity = '0';
@@ -1641,17 +1648,17 @@
 
       applyForegroundDesk(bgId, hasDeskBg, camX, 200);
 
-      const tag = shot.hanging_tag || {
+      const rawTag = shot.hanging_tag || {
         badge: 'DAY 30',
         title: 'พีท ม.6/2',
         subtitle: 'เป้าหมาย TGAT/TPAT',
         footer: 'นับถอยหลังวันสอบ',
       };
       setImgSrc(dom.tagImg, STATE.propMap.hanging_id_tag || Object.values(STATE.propMap)[0]);
-      dom.tagBadge.textContent = tag.badge || 'DAY 30';
-      dom.tagTitle.textContent = tag.title || '';
-      dom.tagSubtitle.textContent = tag.subtitle || '';
-      dom.tagFooter.textContent = tag.footer || '';
+      dom.tagBadge.textContent = rawTag.badge || (rawTag.label ? 'PROFILE' : 'DAY 30');
+      dom.tagTitle.textContent = rawTag.title || rawTag.label || '';
+      dom.tagSubtitle.textContent = rawTag.subtitle || rawTag.sub || '';
+      dom.tagFooter.textContent = rawTag.footer || '';
 
       const dropT = clamp01(localT / 0.65);
       const dropY = lerp(-540, 0, easeOutBack(dropT, 1.15));
@@ -1885,7 +1892,10 @@
       for (const c of config.manifest.characters || []) {
         STATE.charMap[c.id] = {};
         for (const [emo, info] of Object.entries(c.emotions || {})) {
-          STATE.charMap[c.id][emo] = `${STATE.assetBase}/${info.path}`;
+          const relPath = typeof info === 'string' ? info : (info && info.path ? info.path : '');
+          if (relPath) {
+            STATE.charMap[c.id][emo] = `${STATE.assetBase}/${relPath}`;
+          }
         }
       }
 

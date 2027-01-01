@@ -44,6 +44,12 @@ function doPost(e) {
     if (action === 'get_video') {
       return _jsonOut(handleGetVideo_(data));
     }
+    if (action === 'mode12_story_queue_pop') {
+      return _jsonOut(handleMode12QueuePop_(data));
+    }
+    if (action === 'mode12_story_queue_update') {
+      return _jsonOut(handleMode12QueueUpdate_(data));
+    }
     return _jsonOut({ ok: false, error: 'unknown_action: ' + action });
   } catch (err) {
     return _jsonOut({ ok: false, error: String(err) });
@@ -446,6 +452,69 @@ function organizeExistingVideosInDrive() {
   Logger.log('Moved MP4s: ' + movedCount + ' | Skipped non-MP4s: ' + skippedCount);
   Logger.log('Breakdown: ' + JSON.stringify(summary));
   return { ok: true, moved: movedCount, skipped: skippedCount, breakdown: summary };
+}
+
+function handleMode12QueuePop_(data) {
+  var sheetId = String(data.spreadsheet_id || '').trim();
+  if (!sheetId) return { ok: false, error: 'missing_spreadsheet_id' };
+  var tabName = String(data.sheet_name || 'Story_Queue').trim();
+  var ss = SpreadsheetApp.openById(sheetId);
+  var sheet = ss.getSheetByName(tabName) || ss.getSheets()[0];
+  var values = sheet.getDataRange().getValues();
+  if (!values || values.length < 2) return { ok: false, error: 'empty_queue' };
+  var headers = values[0].map(function(h) { return String(h || '').trim(); });
+  var statusIdx = headers.indexOf('Status');
+  var linkIdx = headers.indexOf('Script_Link');
+  if (statusIdx < 0) return { ok: false, error: 'missing_status_column' };
+  for (var r = 1; r < values.length; r++) {
+    var st = String(values[r][statusIdx] || '').trim().toUpperCase();
+    if (st !== 'SCRIPT_READY') continue;
+    var rowObj = { row_index: r + 1 };
+    for (var c = 0; c < headers.length; c++) {
+      if (headers[c]) rowObj[headers[c]] = values[r][c];
+    }
+    var link = linkIdx >= 0 ? String(values[r][linkIdx] || '').trim() : '';
+    var m = link.match(/\/d\/([a-zA-Z0-9_-]{15,})/);
+    var docId = m ? m[1] : '';
+    var scriptMd = '';
+    if (docId) {
+      try {
+        scriptMd = DocumentApp.openById(docId).getBody().getText();
+      } catch (docErr) {
+        scriptMd = DriveApp.getFileById(docId).getBlob().getDataAsString('UTF-8');
+      }
+    }
+    return { ok: true, row: rowObj, script_md: scriptMd };
+  }
+  return { ok: false, error: 'no_script_ready_rows' };
+}
+
+function handleMode12QueueUpdate_(data) {
+  var sheetId = String(data.spreadsheet_id || '').trim();
+  if (!sheetId) return { ok: false, error: 'missing_spreadsheet_id' };
+  var tabName = String(data.sheet_name || 'Story_Queue').trim();
+  var targetEp = String(data.ep_id || '').trim();
+  var newStatus = String(data.status || 'RENDERED').trim();
+  var ss = SpreadsheetApp.openById(sheetId);
+  var sheet = ss.getSheetByName(tabName) || ss.getSheets()[0];
+  var values = sheet.getDataRange().getValues();
+  if (!values || values.length < 2) return { ok: false, error: 'empty_queue' };
+  var headers = values[0].map(function(h) { return String(h || '').trim(); });
+  var epIdx = headers.indexOf('EP_ID');
+  var statusIdx = headers.indexOf('Status');
+  if (statusIdx < 0) return { ok: false, error: 'missing_status_column' };
+  var rowNum = Number(data.row_index || 0);
+  if (epIdx >= 0 && targetEp) {
+    for (var r = 1; r < values.length; r++) {
+      if (String(values[r][epIdx] || '').trim() === targetEp) {
+        rowNum = r + 1;
+        break;
+      }
+    }
+  }
+  if (rowNum < 2 || rowNum > values.length) return { ok: false, error: 'row_not_found' };
+  sheet.getRange(rowNum, statusIdx + 1).setValue(newStatus);
+  return { ok: true, ep_id: targetEp, row_index: rowNum, status: newStatus };
 }
 
 function _jsonOut(obj) {

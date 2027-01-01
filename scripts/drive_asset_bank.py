@@ -31,14 +31,17 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
 LEGACY_BG_RE = re.compile(r"^(?:bg|scene|shot|img)[_-]?\d+(?:[_-]s?\d+)*$", re.IGNORECASE)
 
 REPO_SCAN_MAP = [
-    ("characters", "dharma", REPO_ROOT / "assets" / "characters"),
+    ("characters", "m06", REPO_ROOT / "assets" / "sprites" / "m06"),
+    ("characters", "m07", REPO_ROOT / "assets" / "sprites" / "m07"),
+    ("characters", "m12", REPO_ROOT / "assets" / "sprites" / "m12"),
     ("characters", "github", REPO_ROOT / "assets" / "characters_github" / "active_rig"),
     ("characters", "anime_ref", REPO_ROOT / "assets" / "chars" / "anime"),
-    ("characters", "dharma_ref", REPO_ROOT / "assets" / "chars" / "dharma"),
     ("characters", "custom", REPO_ROOT / "assets" / "asset_bank" / "characters"),
     ("backgrounds", "shared", REPO_ROOT / "assets" / "backgrounds"),
+    ("backgrounds", "m12", REPO_ROOT / "assets" / "cutout_drama" / "backgrounds"),
     ("backgrounds", "shared", REPO_ROOT / "assets" / "asset_bank" / "backgrounds"),
     ("props", "shared", REPO_ROOT / "assets" / "props"),
+    ("props", "m12", REPO_ROOT / "assets" / "cutout_drama" / "props"),
     ("props", "shared", REPO_ROOT / "assets" / "asset_bank" / "props"),
     ("comic_fx", "comic", REPO_ROOT / "assets" / "comic_fx"),
 ]
@@ -117,10 +120,16 @@ def parse_semantic_metadata(file_name: str, category: str, parent_hint: str = ""
             meta["mode_prefix"] = mode_parsed["mode_prefix"]
             meta["mode_code"] = mode_parsed["mode_code"]
             meta["char_id"] = mode_parsed["char_id"]
+        elif domain == "m12" and parent_hint and parent_hint.lower() not in ("m12", "sprites", "characters"):
+            actor = f"m12_{parent_hint.lower()}"
+            pose = "idle" if low_stem == "neutral" else low_stem
+            meta["mode_prefix"] = "m12"
+            meta["mode_code"] = "12"
+            meta["char_id"] = parent_hint.lower()
         elif domain in ("anime_ref", "dharma_ref"):
             actor = low_stem
             pose = "ref"
-        elif parent_hint and parent_hint.lower() not in ("characters", "active_rig", "anime", "dharma", "raw"):
+        elif parent_hint and parent_hint.lower() not in ("characters", "active_rig", "anime", "dharma", "raw", "sprites", "m06", "m07", "m12"):
             actor = parent_hint.lower()
             pose = low_stem
         elif any(low_stem.endswith(suf) for suf in pose_suffixes):
@@ -517,8 +526,10 @@ def format_catalog_for_prompt(catalog: Dict[str, Any], domain: str = "comic", ma
     dom = str(domain or "comic").strip().lower()
     if dom == "anime":
         allowed_char_domains = {"anime_ref", "custom", "drive"}
+    elif dom == "dharma":
+        allowed_char_domains = {"m06", "dharma", "custom", "drive"}
     else:
-        allowed_char_domains = {"dharma", "github", "custom", "drive"}
+        allowed_char_domains = {"m07", "dharma", "github", "custom", "drive"}
 
     lines = [f"=== AVAILABLE ASSET BANK (domain={dom} | ตัวละครใช้ซ้ำ 100% | ฉากหลังใช้ซ้ำ ~70% + เจนใหม่ ~30%) ==="]
     chars = catalog.get("characters") or {}

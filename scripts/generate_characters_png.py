@@ -10,7 +10,7 @@ import numpy as np
 import requests
 from PIL import Image, ImageFilter
 
-OUT_DIR = Path("assets/characters")
+OUT_DIR = Path("assets/sprites/m07")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 FORCE_REGEN = str(os.environ.get("FORCE_REGEN_CHARS", "")).strip().lower() in ("1", "true", "yes")
 
