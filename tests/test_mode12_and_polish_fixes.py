@@ -1331,5 +1331,83 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
             self.assertTrue(any("key=KEY_PAID_2" in u for u in called_urls))
 
 
+
+    def test_tts_migrated_off_deprecated_25_preview_and_free_first_paid_last_fallback(self):
+        import os
+        import base64
+        import numpy as np
+        import scripts.gemini_client as gc
+        import scripts.shared_media_core as smc
+        import scripts.auto_thumbnail_engine as ate
+        import engine.cutout_drama.audio_mixer as am12
+
+        # 1) Mode 12 + Core TTS use gemini-3.8-flash-lite-tts (off deprecated 2.5-flash-preview-tts)
+        self.assertEqual(am12.GEMINI_TTS_MODEL, "gemini-3.8-flash-lite-tts")
+        self.assertNotIn("gemini-2.5-flash-preview-tts", am12.GEMINI_TTS_FALLBACK_MODELS)
+
+        # 2) Paid image stays strictly locked when USE_PAID_IMAGE='false' even with GEMINI_IMAGE_PAID_KEY set
+        env_strict = {
+            "GEMINI_API_KEYS": "FREE_KEY_1,FREE_KEY_2",
+            "GEMINI_IMAGE_PAID_KEY": "PAID_KEY_NOXA",
+            "USE_PAID_IMAGE": "false",
+        }
+        self.assertEqual(ate.resolve_paid_image_api_keys(env=env_strict), [])
+
+        # 3) LLM Free-First -> Paid-Last: if Free keys all 429, Paid fallback runs ONLY after Free
+        llm_calls = []
+
+        class _Resp:
+            def __init__(self, code, payload=None):
+                self.status_code = code
+                self._payload = payload or {}
+                self.text = "err" if code != 200 else "ok"
+
+            def json(self):
+                return self._payload
+
+        def _fake_llm_post(url, **kwargs):
+            llm_calls.append(url)
+            if "key=FREE_KEY_" in url:
+                return _Resp(429)
+            return _Resp(200, {"candidates": [{"content": {"parts": [{"text": "{\"ok\": true}"}]}}]})
+
+        with mock.patch.dict(os.environ, env_strict, clear=False),              mock.patch.object(gc.requests, "post", side_effect=_fake_llm_post),              mock.patch.object(gc.time, "sleep", return_value=None):
+            txt, meta = gc.generate_content_with_rotation("hello", models=("gemini-4-helium",))
+
+        self.assertTrue(meta["ok"])
+        self.assertEqual(meta["key"], "PAID_KEY_NOXA")
+        # Both Free keys were attempted BEFORE Paid key
+        self.assertTrue("FREE_KEY_" in llm_calls[0] and "FREE_KEY_" in llm_calls[1])
+        self.assertIn("PAID_KEY_NOXA", llm_calls[-1])
+
+        # 4) Mode 12 TTS Free-First -> Paid-Last
+        pcm = (np.sin(np.linspace(0, 200, 24000)) * 12000).astype(np.int16).tobytes()
+        b64_pcm = base64.b64encode(pcm).decode("ascii")
+        tts_calls = []
+
+        def _fake_tts_post(url, **kwargs):
+            tts_calls.append(url)
+            if "key=FREE_KEY_" in url:
+                return _Resp(429)
+            return _Resp(200, {
+                "candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "audio/L16;rate=24000", "data": b64_pcm}}]}}]
+            })
+
+        am12._KEY_COOLDOWN_UNTIL.clear()
+        with mock.patch.dict(os.environ, env_strict, clear=False),              mock.patch.object(am12.requests, "post", side_effect=_fake_tts_post),              mock.patch.object(am12.time, "sleep", return_value=None),              mock.patch.object(am12, "_should_pace_gemini_calls", return_value=False):
+            res = am12._synthesize_gemini_tts_shot(
+                "ทดสอบระบบคีย์ฟรีนำแล้วค่อยสำรองคีย์จ่าย",
+                speaker="narrator",
+                max_rounds=1,
+                backoff_base_sec=0.0,
+            )
+
+        self.assertIsNotNone(res)
+        self.assertEqual(res[1], "gemini_tts:gemini-3.8-flash-lite-tts")
+        self.assertTrue("FREE_KEY_" in tts_calls[0] and "FREE_KEY_" in tts_calls[1])
+        self.assertIn("PAID_KEY_NOXA", tts_calls[-1])
+        self.assertIn("gemini-3.8-flash-lite-tts", tts_calls[-1])
+
+
 if __name__ == "__main__":
     unittest.main()

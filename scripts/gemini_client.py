@@ -24,6 +24,11 @@ PAID_KEY_ENV_VARS: Tuple[str, ...] = (
     "GEMINI_PAID_KEY",
     "GEMINI_IMAGE_PAID_KEY",
 )
+PAID_FALLBACK_ENV_VARS: Tuple[str, ...] = (
+    "GEMINI_PAID_FALLBACK_KEY",
+    "GEMINI_PAID_KEY",
+    "GEMINI_IMAGE_PAID_KEY",
+)
 FREE_KEY_ENV_VARS: Tuple[str, ...] = (
     "GEMINI_API_KEYS",
     "GEMINI_FREE_KEYS",
@@ -71,6 +76,22 @@ def get_free_gemini_keys(shuffle: bool = True, exclude_paid_env: bool = True) ->
     if shuffle and len(safe) > 1:
         random.shuffle(safe)
     return safe
+
+
+def is_paid_text_tts_fallback_enabled(env: Optional[Dict[str, str]] = None) -> bool:
+    """Allow Paid key as last-resort fallback ONLY for Script (LLM) and Voice (TTS), never Image/Video."""
+    src = os.environ if env is None else env
+    raw = str(src.get("ALLOW_PAID_TEXT_TTS_FALLBACK", "true") or "true").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def get_paid_fallback_gemini_keys(env: Optional[Dict[str, str]] = None) -> List[str]:
+    """Return deduplicated Paid fallback keys (comma-separated supported) for LLM/TTS last-resort fallback ONLY."""
+    if not is_paid_text_tts_fallback_enabled(env):
+        return []
+    src = os.environ if env is None else env
+    combined = ",".join(str(src.get(name) or "") for name in PAID_FALLBACK_ENV_VARS)
+    return _split_raw_keys(combined)
 
 
 def load_api_keys() -> List[str]:
@@ -204,10 +225,44 @@ def generate_content_with_rotation(
     deprioritize_threshold: int = 2,
     validator: Optional[Callable[[str], Tuple[bool, Any, str]]] = None,
     on_attempt: Optional[Callable[[str, int, int], None]] = None,
+    allow_paid_fallback: bool = True,
 ) -> Tuple[str, Dict[str, Any]]:
     """Call Gemini `generateContent` with model/key rotation, thought-part skipping, and thread-safe state."""
     pool = list(keys) if keys is not None else get_free_gemini_keys(shuffle=True)
     if not pool:
+        if keys is None and allow_paid_fallback:
+            paid_pool = get_paid_fallback_gemini_keys()
+            if paid_pool:
+                print(
+                    f"  💳 [Gemini LLM Paid Fallback] No free keys -> trying {len(paid_pool)} paid fallback key(s) (script/text only)",
+                    flush=True,
+                )
+                return generate_content_with_rotation(
+                    prompt=prompt,
+                    parts=parts,
+                    models=models,
+                    keys=paid_pool,
+                    temperature=temperature,
+                    max_output_tokens=max_output_tokens,
+                    response_mime_type=response_mime_type,
+                    system_instruction=system_instruction,
+                    timeout=timeout,
+                    api_base=api_base,
+                    key_offset=0,
+                    max_keys_per_model=None,
+                    max_transient_per_model=max_transient_per_model,
+                    quota_sleep_sec=quota_sleep_sec,
+                    transient_sleep_sec=transient_sleep_sec,
+                    reject_max_tokens=reject_max_tokens,
+                    timeout_breaks_model=timeout_breaks_model,
+                    dead_pairs=dead_pairs,
+                    state_lock=state_lock,
+                    model_fail_counts=model_fail_counts,
+                    deprioritize_threshold=deprioritize_threshold,
+                    validator=validator,
+                    on_attempt=on_attempt,
+                    allow_paid_fallback=False,
+                )
         return "", {
             "ok": False,
             "model": "",
@@ -383,6 +438,40 @@ def generate_content_with_rotation(
         if transient_fails > 0 and transient_fails < eff_transient_cap:
             # Model exhausted all available keys with transient errors
             _bump_model_fail(mdl)
+
+    if keys is None and allow_paid_fallback:
+        paid_pool = [k for k in get_paid_fallback_gemini_keys() if k not in pool]
+        if paid_pool:
+            print(
+                f"  💳 [Gemini LLM Paid Fallback] All {len(pool)} free keys exhausted ({last_err}) -> trying {len(paid_pool)} paid fallback key(s) (script/text only)",
+                flush=True,
+            )
+            return generate_content_with_rotation(
+                prompt=prompt,
+                parts=parts,
+                models=models,
+                keys=paid_pool,
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
+                response_mime_type=response_mime_type,
+                system_instruction=system_instruction,
+                timeout=timeout,
+                api_base=api_base,
+                key_offset=0,
+                max_keys_per_model=None,
+                max_transient_per_model=max_transient_per_model,
+                quota_sleep_sec=quota_sleep_sec,
+                transient_sleep_sec=transient_sleep_sec,
+                reject_max_tokens=reject_max_tokens,
+                timeout_breaks_model=timeout_breaks_model,
+                dead_pairs=dead_pairs,
+                state_lock=state_lock,
+                model_fail_counts=model_fail_counts,
+                deprioritize_threshold=deprioritize_threshold,
+                validator=validator,
+                on_attempt=on_attempt,
+                allow_paid_fallback=False,
+            )
 
     return "", {
         "ok": False,

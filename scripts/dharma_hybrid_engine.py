@@ -939,7 +939,7 @@ def _tts_gemini_single_chunk(text: str, preset_key: str, out_wav: Path, keys: li
     if not ordered:
         return False
 
-    for mdl in ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"):
+    for mdl in ("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"):
         for round_try in range(2):
             now = time.time()
             tried_any = False

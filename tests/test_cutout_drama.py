@@ -295,7 +295,7 @@ class TestCutoutDramaMode12(unittest.TestCase):
         from engine.cutout_drama import audio_mixer as am12
 
         self.assertEqual(am12.SAMPLE_RATE, 48000)
-        self.assertEqual(am12.GEMINI_TTS_MODEL, "gemini-2.5-flash-preview-tts")
+        self.assertEqual(am12.GEMINI_TTS_MODEL, "gemini-3.8-flash-lite-tts")
         # Distinct voices for male lead/friend/teacher vs female lead/mom
         self.assertNotEqual(am12.GEMINI_VOICE_CAST["pete"]["voice"], am12.GEMINI_VOICE_CAST["may"]["voice"])
         self.assertNotEqual(am12.GEMINI_VOICE_CAST["pete"]["voice"], am12.GEMINI_VOICE_CAST["ton"]["voice"])
@@ -364,7 +364,7 @@ class TestCutoutDramaMode12(unittest.TestCase):
                 mood="warm_nostalgic",
                 emotion="determined",
             )
-            self.assertEqual(eng, "gemini_tts:gemini-2.5-flash-preview-tts")
+            self.assertEqual(eng, "gemini_tts:gemini-3.8-flash-lite-tts")
             self.assertGreater(dur, 0.8)
             self.assertTrue(out_wav.is_file())
             self.assertGreaterEqual(len(calls), 2)

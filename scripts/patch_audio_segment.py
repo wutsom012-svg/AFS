@@ -38,8 +38,8 @@ if str(SCRIPTS_DIR) not in sys.path:
 DEFAULT_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 TTS_MODEL_CHAIN: Tuple[str, ...] = (
     "gemini-3.8-flash-lite-tts",
+    "gemini-3.8-flash-lite-tts",
     "gemini-3.8-flash-tts",
-    "gemini-2.5-flash-preview-tts",
 )
 SAMPLE_RATE = 48000
 

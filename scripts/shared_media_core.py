@@ -34,6 +34,7 @@ from gemini_client import (  # noqa: E402
     extract_gemini_text,
     generate_content_with_rotation,
     get_free_gemini_keys,
+    get_paid_fallback_gemini_keys,
     redact_key_error,
 )
 
@@ -193,14 +194,34 @@ def gemini_tts_with_cooldown(
     voice_name: str,
     out_wav: Path,
     keys: Optional[List[str]] = None,
-    models: Tuple[str, ...] = ("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"),
+    models: Tuple[str, ...] = ("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"),
     temperature: float = 0.2,
     timeout: int = 32,
     min_bytes: int = 4000,
     max_keys: int = 8,
+    allow_paid_fallback: bool = True,
 ) -> bool:
     pool = list(keys) if keys else get_free_gemini_keys(shuffle=True)
     if not pool:
+        if keys is None and allow_paid_fallback:
+            paid_pool = get_paid_fallback_gemini_keys()
+            if paid_pool:
+                print(
+                    f"  💳 [Core TTS Paid Fallback] No free keys -> trying {len(paid_pool)} paid fallback key(s) (voice only)",
+                    flush=True,
+                )
+                return gemini_tts_with_cooldown(
+                    text_th=text_th,
+                    voice_name=voice_name,
+                    out_wav=out_wav,
+                    keys=paid_pool,
+                    models=models,
+                    temperature=temperature,
+                    timeout=timeout,
+                    min_bytes=min_bytes,
+                    max_keys=len(paid_pool),
+                    allow_paid_fallback=False,
+                )
         return False
     now_t = time.time()
     with _TTS_COOLDOWN_LOCK:
@@ -247,6 +268,25 @@ def gemini_tts_with_cooldown(
                 if k_i <= 2:
                     print(f"  ⚠️ [Core TTS {mdl} {k_tag}] {redact_key_error(ex, 65)}", flush=True)
                 continue
+    if keys is None and allow_paid_fallback:
+        paid_pool = [k for k in get_paid_fallback_gemini_keys() if k not in pool]
+        if paid_pool:
+            print(
+                f"  💳 [Core TTS Paid Fallback] All {len(pool)} free keys exhausted -> trying {len(paid_pool)} paid fallback key(s) (voice only)",
+                flush=True,
+            )
+            return gemini_tts_with_cooldown(
+                text_th=text_th,
+                voice_name=voice_name,
+                out_wav=out_wav,
+                keys=paid_pool,
+                models=models,
+                temperature=temperature,
+                timeout=timeout,
+                min_bytes=min_bytes,
+                max_keys=len(paid_pool),
+                allow_paid_fallback=False,
+            )
     return False
 
 

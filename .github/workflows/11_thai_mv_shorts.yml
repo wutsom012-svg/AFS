@@ -79,7 +79,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      USE_PAID_IMAGE: 'false'
+      USE_PAID_IMAGE: 'false' # LOCKED: never generate paid images/videos; paid key is LLM/TTS last-resort fallback ONLY
+      GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
       KEY_PRIORITY: FREE_ONLY
       ENABLE_PRODUCTION_SUITE: 'true'
       STRICT_QC_GATE: 'false'

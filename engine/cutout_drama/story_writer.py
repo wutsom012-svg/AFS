@@ -1612,6 +1612,15 @@ def _try_gemini_generate_chapters(
     """
     keys_raw = os.getenv("GEMINI_API_KEYS", "") or os.getenv("GEMINI_API_KEY", "")
     keys = [k.strip() for k in re.split(r"[,;\n]+", keys_raw) if k.strip()]
+    allow_fb = str(os.getenv("ALLOW_PAID_TEXT_TTS_FALLBACK", "true") or "true").strip().lower() not in ("0", "false", "no", "off")
+    if allow_fb:
+        paid_raw = ",".join(
+            os.getenv(vn, "") for vn in ("GEMINI_PAID_FALLBACK_KEY", "GEMINI_PAID_KEY", "GEMINI_IMAGE_PAID_KEY")
+        )
+        for pk in re.split(r"[,;\n]+", paid_raw):
+            pk_c = pk.strip()
+            if pk_c and pk_c not in keys:
+                keys.append(pk_c)
     if not keys or target_minutes <= 1:
         return None
 

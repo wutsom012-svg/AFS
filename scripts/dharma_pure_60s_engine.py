@@ -228,7 +228,7 @@ def _try_gemini_tts_chunk(text_th: str, voice_name: str, keys: List[str], out_wa
     try:
         from google import genai
         from google.genai import types
-        for mdl in ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"):
+        for mdl in ("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"):
             for k_i, key in enumerate(ordered_keys[:4], start=1):
                 try:
                     client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})

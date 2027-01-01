@@ -50,7 +50,11 @@ from .story_writer import (
 )
 
 SAMPLE_RATE = 48000
-GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
+GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
+GEMINI_TTS_FALLBACK_MODELS: Tuple[str, ...] = (
+    "gemini-3.8-flash-lite-tts",
+    "gemini-3.8-flash-tts",
+)
 GEMINI_TTS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 
 # Crisp natural turn-taking gaps (strictly 0.15s–0.22s) inside multi-line shots
@@ -404,6 +408,28 @@ def get_gemini_api_keys(env: Optional[Dict[str, str]] = None) -> List[str]:
     return keys
 
 
+def get_paid_fallback_tts_keys(env: Optional[Dict[str, str]] = None) -> List[str]:
+    """Return Paid fallback keys ONLY for Voice (TTS) after all Free keys are exhausted (never Image/Video)."""
+    src = os.environ if env is None else env
+    allow_raw = str(src.get("ALLOW_PAID_TEXT_TTS_FALLBACK", "true") or "true").strip().lower()
+    if allow_raw in ("0", "false", "no", "off"):
+        return []
+    raw_chunks = [
+        str(src.get("GEMINI_PAID_FALLBACK_KEY") or ""),
+        str(src.get("GEMINI_PAID_KEY") or ""),
+        str(src.get("GEMINI_IMAGE_PAID_KEY") or ""),
+    ]
+    seen = set()
+    keys: List[str] = []
+    for chunk in raw_chunks:
+        for tok in re.split(r"[\s,;]+", chunk.strip()):
+            k = tok.strip()
+            if k and k not in seen:
+                seen.add(k)
+                keys.append(k)
+    return keys
+
+
 def build_gemini_tts_prompt(
     clean_text: str,
     speaker: str = "narrator",
@@ -663,6 +689,8 @@ def _synthesize_gemini_tts_shot(
     max_rounds: int = GEMINI_TTS_MAX_ROUNDS,
     backoff_base_sec: float = GEMINI_TTS_BACKOFF_BASE_SEC,
     _split_depth: int = 0,
+    allow_paid_fallback: bool = True,
+    model_name: Optional[str] = None,
 ) -> Optional[Tuple[np.ndarray, str]]:
     """
     Call Gemini TTS (`gemini-2.5-flash-preview-tts`) with full key-pool rotation,
@@ -678,8 +706,37 @@ def _synthesize_gemini_tts_shot(
     global _KEY_RR_INDEX, _LAST_GEMINI_CALL_AT
     if requests is None:
         return None
+    active_model = str(model_name or GEMINI_TTS_MODEL).strip() or GEMINI_TTS_MODEL
     pool = list(keys) if keys is not None else get_gemini_api_keys()
     if not pool:
+        if keys is None and allow_paid_fallback:
+            paid_pool = get_paid_fallback_tts_keys()
+            for fb_mdl in GEMINI_TTS_FALLBACK_MODELS:
+                if not paid_pool:
+                    break
+                print(
+                    f"  💳 [Mode 12 Gemini TTS Paid Fallback] No free keys -> trying {len(paid_pool)} paid key(s) with {fb_mdl} (voice only)",
+                    flush=True,
+                )
+                fb_res = _synthesize_gemini_tts_shot(
+                    clean_text,
+                    speaker=speaker,
+                    mood=mood,
+                    emotion=emotion,
+                    template=template,
+                    line_type=line_type,
+                    keys=paid_pool,
+                    timeout=timeout,
+                    force_pure_thai=force_pure_thai,
+                    voice_override=voice_override,
+                    max_rounds=1,
+                    backoff_base_sec=0.0,
+                    _split_depth=_split_depth,
+                    allow_paid_fallback=False,
+                    model_name=fb_mdl,
+                )
+                if fb_res is not None:
+                    return fb_res
         return None
 
     raw_input_text = str(clean_text or "").strip()
@@ -749,7 +806,7 @@ def _synthesize_gemini_tts_shot(
                 if pace_wait > 0.05:
                     time.sleep(min(pace_wait, 25.0))
 
-            url = f"{GEMINI_TTS_ENDPOINT}/{GEMINI_TTS_MODEL}:generateContent?key={key}"
+            url = f"{GEMINI_TTS_ENDPOINT}/{active_model}:generateContent?key={key}"
             payload = {
                 "contents": [{"parts": [{"text": active_prompt}]}],
                 "generationConfig": {
@@ -820,7 +877,7 @@ def _synthesize_gemini_tts_shot(
                             f"  🎙️ [Mode 12 Gemini TTS] {eff_speaker}[{line_type}] ({voice_name} | {k_tag}) -> {dur:.2f}s @ {SAMPLE_RATE}Hz",
                             flush=True,
                         )
-                        return trimmed, f"gemini_tts:{GEMINI_TTS_MODEL}"
+                        return trimmed, f"gemini_tts:{active_model}"
                 if tripped_dur_guard:
                     break
             except Exception as ex:
@@ -908,6 +965,35 @@ def _synthesize_gemini_tts_shot(
                 flush=True,
             )
             time.sleep(backoff_sec)
+
+    if keys is None and allow_paid_fallback:
+        paid_pool = [k for k in get_paid_fallback_tts_keys() if k not in pool]
+        for fb_mdl in GEMINI_TTS_FALLBACK_MODELS:
+            if not paid_pool:
+                break
+            print(
+                f"  💳 [Mode 12 Gemini TTS Paid Fallback] All {n_pool} free keys exhausted -> trying {len(paid_pool)} paid key(s) with {fb_mdl} (voice only)",
+                flush=True,
+            )
+            fb_res = _synthesize_gemini_tts_shot(
+                clean_text,
+                speaker=speaker,
+                mood=mood,
+                emotion=emotion,
+                template=template,
+                line_type=line_type,
+                keys=paid_pool,
+                timeout=timeout,
+                force_pure_thai=force_pure_thai,
+                voice_override=voice_override,
+                max_rounds=1,
+                backoff_base_sec=0.0,
+                _split_depth=_split_depth,
+                allow_paid_fallback=False,
+                model_name=fb_mdl,
+            )
+            if fb_res is not None:
+                return fb_res
 
     return None
 
