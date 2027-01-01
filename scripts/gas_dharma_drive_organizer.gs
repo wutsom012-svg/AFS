@@ -16,6 +16,10 @@
 var ROOT_FINISHED_FOLDER = 'Dharma_Finished_Videos';
 var DEFAULT_CHANNEL_SUBFOLDER = '10_Dharma_Studio_รันมือ';
 
+function doGet(e) {
+  return _jsonOut({ ok: true, service: 'Mode 12 Standalone GAS', timestamp: new Date().toISOString() });
+}
+
 /**
  * Router ตัวอย่างสำหรับ Web App (ใช้ร่วมกับ doPost(e) เดิมได้เลย)
  */
