@@ -94,6 +94,7 @@ class TestMode12AudioConsistencyAndPronunciation(unittest.TestCase):
 
     def test_gemini_tts_multi_round_backoff_and_key_rotation(self) -> None:
         # Simulate 429 on first full round across 2 keys, then 200 OK PCM on round 2
+        import os
         import base64
         import requests
 
@@ -1229,6 +1230,105 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
 
         # 3) Unbreakable single-clause text with no sentence boundary returns None (never cuts mid-sentence)
         self.assertIsNone(am12.split_text_at_sentence_boundary("ก" * 200))
+
+
+
+    def test_mode12_429_round_exhausted_backoff_is_65s(self):
+        import engine.cutout_drama.audio_mixer as am12
+
+        sleeps = []
+
+        class _Resp429:
+            status_code = 429
+            text = "RESOURCE_EXHAUSTED"
+
+        am12._KEY_COOLDOWN_UNTIL.clear()
+        with mock.patch.object(am12.requests, "post", return_value=_Resp429()),              mock.patch.object(am12.time, "sleep", side_effect=lambda s: sleeps.append(float(s))),              mock.patch.object(am12, "_should_pace_gemini_calls", return_value=False):
+            res = am12._synthesize_gemini_tts_shot(
+                "ทดสอบระบบรอหกสิบห้าวินาที",
+                speaker="narrator",
+                mood="calm",
+                emotion="neutral",
+                line_type="narration",
+                keys=["KEY_A", "KEY_B"],
+                max_rounds=2,
+                backoff_base_sec=8.0,
+            )
+
+        self.assertIsNone(res)
+        self.assertTrue(
+            any(s >= 65.0 for s in sleeps),
+            f"Expected >=65s backoff on 429 round exhaustion, got sleeps={sleeps}",
+        )
+
+    def test_mode12_workflow_has_tts_cache_and_no_edge_dropdown(self):
+        wf_text = (ROOT / ".github" / "workflows" / "12_cutout_longform_drama.yml").read_text(encoding="utf-8")
+        self.assertIn("actions/cache/restore@v4", wf_text)
+        self.assertIn("actions/cache/save@v4", wf_text)
+        self.assertIn("output/mode12_run/_audio_work/_line_tts_cache", wf_text)
+        self.assertIn("if: always()", wf_text)
+        self.assertNotIn("EDGE_FULL_EPISODE", wf_text)
+
+    def test_paid_image_multikey_resolution_and_rotation(self):
+        import os
+        import base64
+        import io
+        from PIL import Image
+        import scripts.auto_thumbnail_engine as ate
+        import scripts.production_delivery as pd
+        import scripts.nano_banana_hybrid as nbh
+
+        env_on = {
+            "USE_PAID_IMAGE": "true",
+            "GEMINI_IMAGE_PAID_KEY": "KEY_PAID_1, KEY_PAID_2 ; KEY_PAID_3\nKEY_PAID_1",
+        }
+        env_off = {
+            "USE_PAID_IMAGE": "false",
+            "GEMINI_IMAGE_PAID_KEY": "KEY_PAID_1,KEY_PAID_2",
+        }
+
+        self.assertEqual(ate.resolve_paid_image_api_keys(env=env_on), ["KEY_PAID_1", "KEY_PAID_2", "KEY_PAID_3"])
+        self.assertEqual(ate.resolve_paid_image_api_key(env=env_on), "KEY_PAID_1")
+        self.assertEqual(ate.resolve_paid_image_api_keys(env=env_off), [])
+
+        self.assertEqual(pd.resolve_paid_image_api_keys(env=env_on), ["KEY_PAID_1", "KEY_PAID_2", "KEY_PAID_3"])
+        self.assertEqual(pd.resolve_paid_image_api_key(env=env_on), "KEY_PAID_1")
+        self.assertEqual(pd.resolve_paid_image_api_keys(env=env_off), [])
+
+        self.assertEqual(nbh.get_paid_image_keys(env=env_on), ["KEY_PAID_1", "KEY_PAID_2", "KEY_PAID_3"])
+        self.assertEqual(nbh.get_paid_image_keys(env=env_off), [])
+
+        # Verify generate_paid_cover_image rotates from KEY_PAID_1 (429) -> KEY_PAID_2 (200)
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 36), (20, 40, 80)).save(buf, format="PNG")
+        b64_png = base64.b64encode(buf.getvalue()).decode("ascii")
+        called_urls = []
+
+        class _FakeResp:
+            def __init__(self, code, payload=None):
+                self.status_code = code
+                self._payload = payload or {}
+                self.text = "err" if code != 200 else "ok"
+
+            def json(self):
+                return self._payload
+
+        def _fake_post(url, **kwargs):
+            called_urls.append(url)
+            if "key=KEY_PAID_1" in url:
+                return _FakeResp(429)
+            return _FakeResp(200, {
+                "candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": b64_png}}]}}]
+            })
+
+        with tempfile.TemporaryDirectory() as td:
+            out_img = Path(td) / "cover.jpg"
+            with mock.patch.dict(os.environ, env_on, clear=False),                  mock.patch.object(ate.requests, "post", side_effect=_fake_post),                  mock.patch.object(ate.time, "sleep", return_value=None):
+                ok = ate.generate_paid_cover_image("test cover", out_img)
+            self.assertTrue(ok)
+            self.assertTrue(out_img.is_file())
+            self.assertTrue(any("key=KEY_PAID_1" in u for u in called_urls))
+            self.assertTrue(any("key=KEY_PAID_2" in u for u in called_urls))
 
 
 if __name__ == "__main__":

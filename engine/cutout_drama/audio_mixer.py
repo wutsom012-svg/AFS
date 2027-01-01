@@ -700,7 +700,7 @@ def _synthesize_gemini_tts_shot(
     max_expected_dur = max(4.2, clean_char_len / 5.2 + 2.8)
     pace_enabled = _should_pace_gemini_calls(pool)
     total_rounds = max(1, int(max_rounds))
-    base_backoff = max(1.0, float(backoff_base_sec))
+    base_backoff = max(0.0, float(backoff_base_sec))
 
     # Start with styled prompt (unless pure Thai forced); switch to pure Thai ONLY on duration guard trip
     active_prompt = tts_text if force_pure_thai else styled_prompt
@@ -724,7 +724,7 @@ def _synthesize_gemini_tts_shot(
         if not ready and cooling:
             soonest = _KEY_COOLDOWN_UNTIL.get(cooling[0], now_t)
             rem = max(0.0, soonest - now_t)
-            round_cap = min(45.0, base_backoff * (2 ** (round_idx - 1)))
+            round_cap = min(65.0, max(65.0 if base_backoff >= 1.0 else 0.0, base_backoff * (2 ** (round_idx - 1))))
             wait_sec = max(min(base_backoff, 6.0), min(rem, round_cap))
             print(
                 f"  ⏳ [Mode 12 Gemini TTS] All {n_pool} keys cooling -> round {round_idx}/{total_rounds} wait {wait_sec:.1f}s",
@@ -737,6 +737,7 @@ def _synthesize_gemini_tts_shot(
 
         ordered = ready + cooling
         saw_retryable_error = False
+        saw_429_in_round = False
 
         for k_idx, key in enumerate(ordered, start=1):
             k_tag = f"...{key[-4:]}" if len(key) >= 4 else f"#{k_idx}"
@@ -767,6 +768,7 @@ def _synthesize_gemini_tts_shot(
                 resp = requests.post(url, json=payload, timeout=timeout)
                 consecutive_read_timeouts = 0
                 if resp.status_code == 429:
+                    saw_429_in_round = True
                     saw_retryable_error = True
                     _KEY_COOLDOWN_UNTIL[key] = time.time() + 60.0
                     print(
@@ -900,7 +902,7 @@ def _synthesize_gemini_tts_shot(
         if not saw_retryable_error:
             break
         if round_idx < total_rounds:
-            backoff_sec = min(45.0, base_backoff * (2 ** (round_idx - 1)))
+            backoff_sec = 65.0 if (saw_429_in_round and base_backoff >= 1.0) else min(65.0, base_backoff * (2 ** (round_idx - 1)))
             print(
                 f"  ⏳ [Mode 12 Gemini TTS] Round {round_idx}/{total_rounds} exhausted ({n_pool} keys) -> backoff {backoff_sec:.1f}s before retry",
                 flush=True,
