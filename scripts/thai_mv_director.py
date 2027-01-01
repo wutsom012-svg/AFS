@@ -268,6 +268,14 @@ def wrap_thai_lyric_lines(
     if cur_line:
         lines.append(cur_line.strip())
 
+    try:
+        from thai_tts_normalizer import rebalance_thai_subtitle_orphans
+
+        if len(lines) >= 2:
+            lines = rebalance_thai_subtitle_orphans(lines, max_chars=cap) or lines
+    except Exception:
+        pass
+
     # Group into chunks of at most `max_lines` lines each (returning list of formatted cue texts)
     cues: List[str] = []
     step = max(1, int(max_lines))

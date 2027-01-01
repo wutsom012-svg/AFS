@@ -1243,7 +1243,15 @@ def _split_sub_cues(text: str, max_cue_chars: int, pure_engine: Any) -> List[str
             out.append(p)
         else:
             out.extend(_thai_word_split_long(p, max_cue_chars))
-    return out or [clean]
+    out = out or [clean]
+    try:
+        from thai_tts_normalizer import rebalance_thai_subtitle_orphans
+
+        if len(out) >= 2:
+            out = rebalance_thai_subtitle_orphans(out, max_chars=max_cue_chars) or out
+    except Exception:
+        pass
+    return out
 
 
 def _format_sub_two_lines(text: str, is_landscape: bool, pure_engine: Any) -> str:
@@ -1257,6 +1265,16 @@ def _format_sub_two_lines(text: str, is_landscape: bool, pure_engine: Any) -> st
     l1 = s[:cut].strip()
     l2 = s[cut:].strip()
     if l1 and l2:
+        try:
+            from thai_tts_normalizer import rebalance_thai_subtitle_orphans
+
+            reb = rebalance_thai_subtitle_orphans([l1, l2], max_chars=one_line_lim + 8)
+            if len(reb) == 2:
+                l1, l2 = reb[0], reb[1]
+            elif len(reb) == 1:
+                return f'<span class="ln">{html_lib.escape(reb[0])}</span>'
+        except Exception:
+            pass
         return f'<span class="ln">{html_lib.escape(l1)}</span><span class="ln">{html_lib.escape(l2)}</span>'
     return f'<span class="ln">{html_lib.escape(s)}</span>'
 

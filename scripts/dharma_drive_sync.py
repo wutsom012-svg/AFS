@@ -258,39 +258,19 @@ def upload_mp4_to_drive(episode_code: str, mp4_path: str | Path, story_mode: str
 
     send_p = p
     size_mb = p.stat().st_size / (1024 * 1024)
-    if size_mb > 25.0:
-        _is_land = False
+    if size_mb > 35.0:
         try:
-            _pr = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(p)], capture_output=True, text=True, timeout=15)
-            _pts = _pr.stdout.strip().split("x")
-            if len(_pts) == 2 and int(_pts[0]) > int(_pts[1]):
-                _is_land = True
-        except Exception:
-            pass
-        _vf_scale = "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,setdar=16/9" if _is_land else "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,setdar=9/16"
-        print(f"🗜️ คลิปขนาด {size_mb:.1f} MB (เกิน 25 MB สำหรับ GAS Drive) -> บีบเบาๆ {'16:9' if _is_land else '9:16'} ก่อนอัปขึ้น Drive...", flush=True)
-        _dur_s = 60.0
-        try:
-            _pd = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(p)], capture_output=True, text=True, timeout=15)
-            if _pd.stdout.strip():
-                _dur_s = max(10.0, float(_pd.stdout.strip()))
-        except Exception:
-            pass
-        _aud_kbps = 64 if _dur_s > 720 else 96
-        _vid_kbps = max(80, min(1600, int((20.0 * 8192.0) / _dur_s) - _aud_kbps))
-        shrunk = p.with_name("drive_upload_comp.mp4")
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", str(p),
-                "-vf", _vf_scale,
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast",
-                "-b:v", f"{_vid_kbps}k", "-maxrate", f"{int(_vid_kbps * 1.15)}k", "-bufsize", f"{_vid_kbps * 2}k",
-                "-c:a", "aac", "-b:a", f"{_aud_kbps}k", "-movflags", "+faststart", str(shrunk),
-            ],
-            check=True,
-        )
-        send_p = shrunk
-        size_mb = send_p.stat().st_size / (1024 * 1024)
+            import shared_media_core as _smc
+
+            send_p = _smc.ensure_deliverable_mp4_size(
+                p,
+                max_mb=35.0,
+                allow_720p_fallback=True,
+                out_path=p.with_name("drive_upload_comp.mp4"),
+            )
+            size_mb = send_p.stat().st_size / (1024 * 1024)
+        except Exception as _cmp_ex:
+            print(f"⚠️ [Drive Comp] fallback to original ({size_mb:.1f} MB): {str(_cmp_ex)[:100]}", flush=True)
 
     sub_folder = resolve_drive_subfolder(story_mode, episode_code)
     print(f"☁️ กำลังอัปโหลดคลิป MP4 ({size_mb:.2f} MB) ขึ้น Google Drive (Dharma_Finished_Videos/{sub_folder}/{episode_code}.mp4)...", flush=True)

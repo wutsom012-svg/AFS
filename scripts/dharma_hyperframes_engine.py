@@ -87,6 +87,56 @@ def _load_character_png_map_json(mode_key: str = "") -> str:
     return json.dumps(cmap)
 
 
+_MODE06_BG_ALLOW_TOKENS = (
+    "temple",
+    "wat",
+    "monastery",
+    "bodhi",
+    "courtyard",
+    "garden",
+    "lotus",
+    "sala",
+    "park",
+    "street_day",
+    "morning",
+)
+
+_MODE06_BG_DENY_TOKENS = (
+    "bedroom",
+    "convenience",
+    "7eleven",
+    "seven_eleven",
+    "office",
+    "living_room",
+    "livingroom",
+    "classroom",
+    "school",
+    "cafe",
+    "coffee",
+    "desk",
+    "night",
+    "bar",
+    "club",
+    "mall",
+    "subway",
+    "bus",
+    "hospital",
+    "kitchen",
+    "apartment",
+    "condo",
+)
+
+
+def is_mode06_temple_bg_name(name: str) -> bool:
+    """Return True only if a Visual Bank / local background filename represents a calm temple/nature/outdoor scene for Mode 06."""
+    low = str(name or "").strip().lower()
+    if not low:
+        return False
+    if any(bad in low for bad in _MODE06_BG_DENY_TOKENS):
+        return False
+    return any(ok in low for ok in _MODE06_BG_ALLOW_TOKENS)
+
+
 def _resolve_mode06_people_free_temple_bg(
     scene_prompt: str,
     out_path: Path,
@@ -94,7 +144,9 @@ def _resolve_mode06_people_free_temple_bg(
     used_names: Optional[set] = None,
     shot_index: int = 0,
 ) -> Optional[Path]:
-    """Pull a people-free temple background from `AFS_Visual_Bank/02_backgrounds` or local `assets/backgrounds/`."""
+    """Pull a strictly temple/nature/calm outdoor people-free background from `AFS_Visual_Bank/02_backgrounds` or local `assets/backgrounds/`.
+    Returns `None` when unused temple/nature files are exhausted so the caller generates fresh temple scenes via the free image path
+    (NEVER falling back to bedroom, convenience store, office, classroom, or night backgrounds)."""
     repo_root = Path(__file__).resolve().parent.parent
     used = used_names if used_names is not None else set()
     try:
@@ -104,14 +156,9 @@ def _resolve_mode06_people_free_temple_bg(
         temple_hits = [
             it
             for it in vb_items
-            if any(
-                k in str(it.get("name") or "").lower()
-                for k in ("temple", "wat", "monastery", "bodhi", "courtyard", "garden", "morning", "lotus", "sala", "dharma")
-            )
+            if is_mode06_temple_bg_name(str(it.get("name") or ""))
             and str(it.get("name") or "").lower() not in used
         ]
-        if not temple_hits:
-            temple_hits = [it for it in vb_items if str(it.get("name") or "").lower() not in used]
         if temple_hits:
             chosen = temple_hits[shot_index % len(temple_hits)]
             cat = {"backgrounds": [chosen]}
@@ -135,7 +182,7 @@ def _resolve_mode06_people_free_temple_bg(
             for p in sorted(bg_dir.iterdir())
             if p.is_file()
             and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
-            and any(k in p.stem.lower() for k in ("temple", "wat", "monastery", "bodhi", "morning"))
+            and is_mode06_temple_bg_name(p.stem)
             and p.name.lower() not in used
         ]
         if cands:
@@ -897,7 +944,14 @@ __FONT_FACES__
     tl.to(["#opening-title .ot-eyebrow", "#opening-title .ot-line", "#opening-title .ot-main"], {
       y: -12, autoAlpha: 0, filter: "blur(5px)", duration: 0.55, ease: "power2.in", stagger: 0.03
     }, 3.05);
-    tl.fromTo("#brand-watermark", { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.55, ease: "power2.out" }, 3.55);
+    // Prevent double watermarking: Mode 06 / walk-mode uses central broadcast PNG (06.png @suttadailyth)
+    const _modePreview = String(DATA.mode || "").toUpperCase();
+    const _isWalkBrandSkip = _modePreview.includes("WALK") || _modePreview.includes("NEN") || _modePreview.includes("DHARMA_FRIENDS");
+    if (!_isWalkBrandSkip) {
+      tl.fromTo("#brand-watermark", { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.55, ease: "power2.out" }, 3.55);
+    } else {
+      tl.set("#brand-watermark", { autoAlpha: 0, display: "none" }, 0);
+    }
 
     const MOOD_BG = {
       sad: "radial-gradient(circle at 50% 35%, rgba(64, 112, 185, 0.28), rgba(10, 16, 32, 0.65))",

@@ -163,7 +163,7 @@ class TestAll12ModesWiringAndRegressionFixes(unittest.TestCase):
         self.assertEqual(set(pd.DEFAULT_ENABLED_MODES), set(ALL_12_MODES))
 
         wm_cfg = json.loads((ROOT / "assets" / "watermarks" / "config.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(wm_cfg.keys()), set(ALL_12_MODES))
+        self.assertEqual(set(wm_cfg.keys()), set(ALL_12_MODES) | {"12"})
 
         for m in LONGFORM_5_MODES:
             prof = pd.get_mode_delivery_profile(m)

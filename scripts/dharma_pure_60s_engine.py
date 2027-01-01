@@ -478,6 +478,13 @@ def _split_text_for_shots(text: str, n_shots: int) -> List[str]:
         rem = tail
     if rem.strip():
         parts.append(rem.strip())
+    try:
+        from thai_tts_normalizer import rebalance_thai_subtitle_orphans
+
+        if len(parts) >= 2:
+            parts = rebalance_thai_subtitle_orphans(parts, max_chars=48) or parts
+    except Exception:
+        pass
     return parts
 
 

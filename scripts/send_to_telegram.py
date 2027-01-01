@@ -133,32 +133,43 @@ def make_tg_thumbnail(mp4_path: Path, w: int, h: int):
     return None
 
 
-def compress_if_over_limit(mp4_path: Path, max_mb: float = 48.5) -> Path:
-    size_mb = mp4_path.stat().st_size / (1024 * 1024)
-    if size_mb <= max_mb:
+def compress_if_over_limit(mp4_path: Path, max_mb: float = 46.0) -> Path:
+    try:
+        import sys as _sys
+
+        _sc_dir = str(Path(__file__).resolve().parent)
+        if _sc_dir not in _sys.path:
+            _sys.path.insert(0, _sc_dir)
+        import shared_media_core as _smc
+
+        return _smc.ensure_deliverable_mp4_size(
+            mp4_path,
+            max_mb=max_mb,
+            allow_720p_fallback=True,
+            out_path=mp4_path.with_name(mp4_path.stem + "_tgcomp.mp4"),
+        )
+    except Exception:
+        size_mb = mp4_path.stat().st_size / (1024 * 1024)
+        if size_mb <= max_mb:
+            return mp4_path
+        dur = ffprobe_duration(mp4_path)
+        aud_kbps = 96 if dur > 600 else 128
+        video_kbps = max(120, int((max_mb * 0.90 * 8192.0) / dur) - aud_kbps)
+        comp_path = mp4_path.with_name(mp4_path.stem + "_tgcomp.mp4")
+        cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-i", str(mp4_path),
+            "-c:v", "libx264", "-preset", "medium",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1", "-pix_fmt", "yuv420p",
+            "-b:v", f"{video_kbps}k", "-maxrate", f"{int(video_kbps * 1.12)}k", "-bufsize", f"{video_kbps * 2}k",
+            "-c:a", "aac", "-b:a", f"{aud_kbps}k",
+            "-movflags", "+faststart",
+            str(comp_path),
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+        if r.returncode == 0 and comp_path.exists() and comp_path.stat().st_size > 40_000:
+            return comp_path
         return mp4_path
-    print(f"📦 ไฟล์ใหญ่ {size_mb:.1f} MB (เกินลิมิต Telegram 50 MB) -> บีบอัดอัตโนมัติ...", flush=True)
-    dur = ffprobe_duration(mp4_path)
-    target_total_kbps = int((44.0 * 8192.0) / dur)
-    audio_kbps = 128
-    video_kbps = max(450, target_total_kbps - audio_kbps)
-    comp_path = mp4_path.with_name(mp4_path.stem + "_tgcomp.mp4")
-    cmd = [
-        "ffmpeg", "-y", "-v", "error",
-        "-i", str(mp4_path),
-        "-c:v", "libx264", "-preset", "fast",
-        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1", "-pix_fmt", "yuv420p",
-        "-b:v", f"{video_kbps}k", "-maxrate", f"{int(video_kbps * 1.15)}k", "-bufsize", f"{video_kbps * 2}k",
-        "-c:a", "aac", "-b:a", f"{audio_kbps}k",
-        "-movflags", "+faststart",
-        str(comp_path),
-    ]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
-    if r.returncode == 0 and comp_path.exists() and comp_path.stat().st_size > 40_000:
-        new_mb = comp_path.stat().st_size / (1024 * 1024)
-        print(f"✅ บีบอัดสำเร็จ: {size_mb:.1f} MB -> {new_mb:.1f} MB", flush=True)
-        return comp_path
-    return mp4_path
 
 
 def detect_is_dharma() -> bool:
@@ -300,6 +311,18 @@ def main():
         short_tone = VOICE_TONE.split("(")[0].strip() if VOICE_TONE else "DEFAULT"
         ep_show = EP_NUMBER or mp4_path.stem
         caption = f"🎬 เรนเดอร์ {ep_show} ({ASPECT_RATIO} | {short_tone}) เสร็จแล้ว!\n📂 กลุ่ม: {group_label}"
+
+    if "drive.google.com" not in caption and os.environ.get("DHARMA_GAS_URL", "").strip():
+        try:
+            import dharma_drive_sync as _dds
+
+            _mc_drv = _infer_mode_code(mp4_path=mp4_path, bundle=bundle)
+            _ep_drv = EP_NUMBER or mp4_path.stem
+            _drv_url = _dds.upload_mp4_to_drive(_ep_drv, mp4_path, story_mode=_mc_drv)
+            if _drv_url:
+                caption = f"{caption}\n☁️ Drive MP4: {_drv_url}"[:1000]
+        except Exception as _du_ex:
+            print(f"ℹ️ [Drive Sync] skip optional Drive link in send_to_telegram: {str(_du_ex)[:90]}", flush=True)
 
     tg_host = ".".join(["api", "telegram", "org"])
     url = "https" + "://" + tg_host + f"/bot{bot_token}/sendVideo"

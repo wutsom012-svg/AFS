@@ -437,32 +437,204 @@ class TestMode06LayoutSpeakerAndSubtitles(unittest.TestCase):
 
 
 class TestWatermarkVisibility(unittest.TestCase):
-    def test_watermark_opacity_075_and_dark_pill_for_modes_05_06_07_12(self) -> None:
+    def test_broadcast_watermarks_borderless_no_dark_pill_across_active_modes(self) -> None:
         cfg = json.loads((ROOT / "assets" / "watermarks" / "config.json").read_text(encoding="utf-8"))
-        for mode_code in ("05", "06", "07", "09", "10"):
-            self.assertAlmostEqual(cfg[mode_code]["opacity"], 0.75, places=2)
-            self.assertEqual(cfg[mode_code]["pill_bg"], "rgba(0,0,0,0.38)")
-        # Zero-cost / untouched locks on Modes 01 & 04
-        self.assertAlmostEqual(cfg["01"]["opacity"], 0.20, places=2)
+        for mode_code in ("01", "02", "03", "12", "92"):
+            self.assertAlmostEqual(cfg[mode_code]["opacity"], 0.72, places=2)
+            self.assertEqual(cfg[mode_code]["scale_width"], 260)
+            self.assertFalse(cfg[mode_code].get("pill_bg"))
+        for mode_code in ("05", "06", "07", "09", "10", "11"):
+            self.assertAlmostEqual(cfg[mode_code]["opacity"], 0.72, places=2)
+            self.assertEqual(cfg[mode_code]["scale_width"], 240)
+            self.assertFalse(cfg[mode_code].get("pill_bg"))
+        # Mode 04 untouched
         self.assertAlmostEqual(cfg["04"]["opacity"], 0.22, places=2)
 
+        # Mode 12 template.html uses borderless transparent broadcast styling (NO dark pill box)
         tpl = (ROOT / "engine" / "cutout_drama" / "template.html").read_text(encoding="utf-8")
-        self.assertIn("rgba(255, 252, 245, 0.75)", tpl)
-        self.assertIn("rgba(0, 0, 0, 0.38)", tpl)
+        self.assertIn("background: transparent;", tpl)
+        self.assertIn("wm-logo-img", tpl)
+        self.assertIn("right: 48px;", tpl)
+        self.assertIn("top: 40px;", tpl)
+        self.assertNotIn("background: rgba(0, 0, 0, 0.38);", tpl)
+
+        # Mode 12 payload loads 12.png broadcast PNG data URI
+        wm12 = sr12._load_mode12_watermark_payload()
+        self.assertTrue(wm12["has_logo"])
+        self.assertTrue(wm12["logo_data_uri"].startswith("data:image/png;base64,"))
+        self.assertEqual(wm12["scale_width"], 260)
+
+
+class TestGoldStandardAllModesAndGlobalDelivery(unittest.TestCase):
+    def test_mode06_temple_bg_filter_blocks_bedroom_convenience_office_classroom_night(self) -> None:
+        for bad in (
+            "bg_bedroom_night.jpg",
+            "bg_convenience_store_night.jpg",
+            "bg_office_day.jpg",
+            "bg_living_room_night.jpg",
+            "bg_classroom_day.jpg",
+            "bg_cafe_night.png",
+        ):
+            self.assertFalse(dhe.is_mode06_temple_bg_name(bad), f"Mode 06 must reject non-temple bg {bad}")
+
+        for good in (
+            "bg_temple_morning.jpg",
+            "wat_courtyard_gold.png",
+            "bodhi_garden_path.jpg",
+            "lotus_sala_park.png",
+            "calm_street_day.jpg",
+        ):
+            self.assertTrue(dhe.is_mode06_temple_bg_name(good), f"Mode 06 should allow temple/nature bg {good}")
+
+    def test_global_thai_orphan_word_guard_across_modes_01_05_09_10_11(self) -> None:
+        import dharma_pure_60s_engine as dp60
+        import thai_mv_director as tmd
+        import ton_freestyle_talk_engine as ton_eng
+        import tripitaka_audiobook_engine as ab
+
+        with mock.patch.dict(
+            sys.modules,
+            {"edge_tts": mock.MagicMock(), "gtts": mock.MagicMock(), "tts_pipeline": mock.MagicMock()},
+        ):
+            import render_from_sheet as rfs
+
+        sample = (
+            "วันนี้ลูกถามแม่ว่าทำไมใจคนเรากำลังจะ"
+            "เปลี่ยนไปเมื่อเจอคำพูดที่แรงเกินไปและไม่ยอมปล่อยวาง"
+        )
+        # Mode 01 / 02 / 03 (_split_sub_cues + _format_sub_two_lines)
+        cues_01 = ab._split_sub_cues(sample, 34, dp60)
+        self.assertGreaterEqual(len(cues_01), 2)
+        for non_final in cues_01[:-1]:
+            self.assertIsNone(ttn.ends_with_thai_orphan_word(non_final), f"Mode 01 orphan cue: {cues_01}")
+
+        two_ln_html = ab._format_sub_two_lines("ใจที่สงบกำลังจะเปลี่ยนชีวิตของเราให้ดีขึ้นมาก", True, dp60)
+        ln_matches = re.findall(r'<span class="ln">(.*?)</span>', two_ln_html)
+        if len(ln_matches) >= 2:
+            self.assertIsNone(ttn.ends_with_thai_orphan_word(ln_matches[0]), f"Mode 01 2-line orphan: {ln_matches}")
+
+        # Mode 05
+        cues_05 = ton_eng._split_sub_cues(sample, 0.0, 6.0)
+        self.assertGreaterEqual(len(cues_05), 1)
+        all_lines_05 = [ln for c in cues_05 for ln in c["html"].split("<br/>") if ln.strip()]
+        for non_final in all_lines_05[:-1]:
+            self.assertIsNone(ttn.ends_with_thai_orphan_word(non_final), f"Mode 05 orphan line: {all_lines_05}")
+
+        # Mode 09 (<wbr> must not immediately follow standalone orphan connectors like กำลังจะ / และ / ที่)
+        html_09 = rfs.format_subtitle_html("เขากำลังจะเดินไปที่หน้าต่างและมองฟ้า", "", {"karaoke_style": "none"})
+        for bad_break in ("กำลังจะ<wbr>", "และ<wbr>", "ที่<wbr>"):
+            self.assertNotIn(bad_break, html_09, f"Mode 09 inserted <wbr> after orphan in {html_09!r}")
+
+        # Mode 10
+        parts_10 = dp60._split_text_for_shots(sample, 3)
+        for non_final in parts_10[:-1]:
+            self.assertIsNone(ttn.ends_with_thai_orphan_word(non_final), f"Mode 10 orphan shot: {parts_10}")
+
+        # Mode 11
+        lyric_cues_11 = tmd.wrap_thai_lyric_lines(sample, max_chars=20, max_lines=2)
+        lyric_lines_11 = [ln for c in lyric_cues_11 for ln in c.split("\n") if ln.strip()]
+        for non_final in lyric_lines_11[:-1]:
+            self.assertIsNone(ttn.ends_with_thai_orphan_word(non_final), f"Mode 11 orphan line: {lyric_lines_11}")
+
+    def test_global_ensure_deliverable_mp4_size_and_telegram_413_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            # 1) Small file under limit -> returns untouched with zero ffmpeg calls
+            small = td_p / "small.mp4"
+            small.write_bytes(b"\x00" * 1024)
+            with mock.patch.object(smc.subprocess, "run") as m_run:
+                res_small = smc.ensure_deliverable_mp4_size(small, max_mb=35.0)
+            self.assertEqual(res_small, small)
+            self.assertEqual(m_run.call_count, 0)
+
+            # 2) Simulated oversized 15-min video (> 46 MB) -> duration-aware 720p bitrate cap <= 46 MB
+            big = td_p / "big_15min.mp4"
+            big.write_bytes(b"\x00" * (48 * 1024 * 1024))
+            captured_cmds = []
+
+            def _fake_ffmpeg(cmd, **kwargs):
+                captured_cmds.append(cmd)
+                out_file = Path(cmd[-1])
+                out_file.write_bytes(b"\x00" * (30 * 1024 * 1024))
+                return mock.MagicMock(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(smc, "ffprobe_video_meta", return_value=(1920, 1080, 900)), \
+                 mock.patch.object(smc.subprocess, "run", side_effect=_fake_ffmpeg):
+                comp = smc.ensure_deliverable_mp4_size(big, max_mb=46.0, allow_720p_fallback=True)
+            self.assertNotEqual(comp, big)
+            self.assertLessEqual(comp.stat().st_size, 46 * 1024 * 1024)
+            self.assertEqual(len(captured_cmds), 1)
+            joined = " ".join(captured_cmds[0])
+            self.assertIn("1280:720", joined)
+            self.assertIn("-movflags +faststart", joined)
+            self.assertIn("-pix_fmt yuv420p", joined)
+
+            # 3) send_telegram_video handles HTTP 413 by auto-compacting and succeeding on retry
+            resp_413 = mock.MagicMock(status_code=413, text="Request Entity Too Large")
+            resp_200 = mock.MagicMock(status_code=200, text='{"ok": true}')
+            resp_200.json.return_value = {"ok": True, "result": {"video": {"width": 1280, "height": 720, "duration": 900}}}
+            post_calls = []
+
+            def _fake_tg_post(url, data=None, files=None, timeout=None):
+                post_calls.append({"url": url, "caption": (data or {}).get("caption", "")})
+                return resp_413 if len(post_calls) == 1 else resp_200
+
+            cap_with_drive = "ตอนที่ 1\n☁️ Drive MP4: https://drive.google.com/file/d/ABC123/view"
+            with mock.patch.object(smc, "ffprobe_video_meta", return_value=(1920, 1080, 900)), \
+                 mock.patch.object(smc, "compress_for_telegram", return_value=small), \
+                 mock.patch.object(smc, "ensure_deliverable_mp4_size", return_value=small) as m_ens, \
+                 mock.patch.object(smc, "make_tg_thumbnail", return_value=None), \
+                 mock.patch.object(smc.requests, "post", side_effect=_fake_tg_post):
+                ok = smc.send_telegram_video(small, cap_with_drive, "123:tok", "-1001")
+            self.assertTrue(ok)
+            self.assertEqual(len(post_calls), 2)
+            self.assertIn("https://drive.google.com/file/d/ABC123/view", post_calls[-1]["caption"])
+            m_ens.assert_called_once()
+
+    def test_mode12_s01_day02_queue_and_jet_borderless_autocast_ready(self) -> None:
+        import auto_cast_builder as acb
+        from engine.cutout_drama import story_queue as sq
+
+        rows = [
+            {"EP_ID": "S01_DAY01", "Status": "RENDERED", "Topic": "Day 1/30"},
+            {"EP_ID": "S01_DAY02", "Status": "SCRIPT_READY", "Topic": "Day 2/30"},
+        ]
+        found = sq.find_story_row(rows, episode_id="S01_DAY02")
+        self.assertIsNotNone(found)
+        self.assertEqual(found["EP_ID"], "S01_DAY02")
+
+        # Auto-cast builds borderless cutout for new character `jet` under free image flow (no white sticker border)
+        jet_spec = {
+            "id": "jet",
+            "name": "เจต",
+            "gender": "male",
+            "visual_prompt": "sharp Thai male high school rival wearing navy blazer",
+            "emotions": ["neutral"],
+        }
+        import io as _io
+
+        syn = Image.new("RGBA", (240, 320), (255, 255, 255, 255))
+        ImageDraw.Draw(syn).rounded_rectangle((50, 40, 190, 290), radius=24, fill=(40, 60, 110, 255), outline=(18, 20, 28, 255), width=6)
+        buf = _io.BytesIO()
+        syn.save(buf, format="PNG")
+        raw_bytes = buf.getvalue()
 
         with tempfile.TemporaryDirectory() as td:
-            logo = Path(td) / "logo.png"
-            im = Image.new("RGBA", (180, 60), (0, 0, 0, 0))
-            ImageDraw.Draw(im).rectangle((20, 15, 160, 45), fill=(255, 255, 255, 255))
-            im.save(logo, format="PNG")
-            out_png = smc.prepare_trimmed_watermark_png(
-                logo, target_width=120, opacity=0.75, shadow=True, pill_bg="rgba(0,0,0,0.38)", out_path=Path(td) / "out.png"
+            res = acb.auto_generate_and_cutout_character(
+                jet_spec,
+                mode="12",
+                asset_root=Path(td),
+                bank_files=[],
+                upload_to_bank=False,
+                flux_generator=lambda prompt, w, h: raw_bytes,
             )
-            with Image.open(out_png) as res_im:
-                arr = np.asarray(res_im.convert("RGBA"))
-            # Pill backdrop pixels have dark RGB (0,0,0) with alpha ~ 97 (0.38 * 255)
-            pill_px = (arr[:, :, 0] == 0) & (arr[:, :, 1] == 0) & (arr[:, :, 2] == 0) & (arr[:, :, 3] >= 85) & (arr[:, :, 3] <= 115)
-            self.assertGreater(int(pill_px.sum()), 200)
+            self.assertEqual(res["id"], "jet")
+            self.assertEqual(res["voice"]["gender"], "male")
+            self.assertIn("neutral", res["emotions"])
+            out_png = Path(res["emotions"]["neutral"])
+            self.assertTrue(out_png.is_file())
+            with Image.open(out_png) as im_out:
+                self.assertEqual(im_out.getpixel((0, 0))[3], 0)
 
 
 if __name__ == "__main__":

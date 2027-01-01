@@ -304,8 +304,21 @@ def format_subtitle_html(narration: str, highlight: str, bp: dict) -> str:
     raw = str(narration or "").strip()
     try:
         from pythainlp.tokenize import word_tokenize as _th_tok
+        from thai_tts_normalizer import THAI_SUBTITLE_ORPHAN_ENDINGS
+
+        orphan_set = set(THAI_SUBTITLE_ORPHAN_ENDINGS) | {"กำลัง"}
         tokens = _th_tok(raw, engine="newmm", keep_whitespace=True)
-        safe_text = "<wbr>".join(html.escape(tok) for tok in tokens)
+        # Never insert a line-break opportunity (<wbr>) right after a hanging Thai connector/auxiliary
+        grouped: list = []
+        i = 0
+        while i < len(tokens):
+            cur = tokens[i]
+            while i + 1 < len(tokens) and cur.strip() in orphan_set:
+                i += 1
+                cur += tokens[i]
+            grouped.append(cur)
+            i += 1
+        safe_text = "<wbr>".join(html.escape(tok) for tok in grouped)
     except Exception:
         safe_text = html.escape(raw)
     if bp.get("karaoke_style") == "none":

@@ -629,6 +629,13 @@ def _split_sub_cues(text: str, start_s: float, dur_s: float) -> List[Dict[str, A
         lines[-2] = lines[-2] + lines[-1]
         lines.pop()
 
+    try:
+        from thai_tts_normalizer import rebalance_thai_subtitle_orphans
+
+        lines = rebalance_thai_subtitle_orphans(lines, max_chars=24) or lines
+    except Exception:
+        pass
+
     pairs = ["<br/>".join(lines[i : i + 2]) for i in range(0, len(lines), 2)] or [clean]
     weights = [max(4, len(re.sub(r"<[^>]+>|\s+", "", p))) for p in pairs]
     tot = float(sum(weights))
@@ -741,8 +748,8 @@ def build_freestyle_walk_html(
       padding: 0 88px 0 22px;
     }
     #walk-fg-bar {
-      position: absolute; left: 0; right: 0; bottom: 356px; height: 14px;
-      z-index: 26; pointer-events: none; display: __BG_DISP__;
+      position: absolute; left: 32px; right: 104px; bottom: 356px; height: 14px;
+      z-index: 26; pointer-events: none; display: __BG_DISP__; border-radius: 6px;
       background: linear-gradient(180deg, rgba(226, 186, 120, 0.92) 0%, rgba(120, 78, 36, 0.96) 55%, rgba(56, 34, 16, 0.98) 100%);
       border-top: 2px solid rgba(255, 236, 194, 0.72);
       box-shadow: 0 -6px 18px rgba(8, 10, 16, 0.45), 0 4px 12px rgba(0, 0, 0, 0.55);

@@ -257,10 +257,10 @@ class TestMode11ThaiMV(unittest.TestCase):
             wm_dir = Path(td) / "wm"
             wm_dir.mkdir()
             shutil.copy2(ROOT / "assets" / "watermarks" / "config.json", wm_dir / "config.json")
-            # Create a custom 09.png logo (shared by Mode 11 @mititamnan) to verify engine loads PNG watermark at x=42, y=130
+            # Create a custom 11.png logo (Mode 11 @wureqphysics) to verify engine loads PNG watermark at x=44, y=215
             im_wm = Image.new("RGBA", (240, 120), (0, 0, 0, 0))
             ImageDraw.Draw(im_wm).rounded_rectangle((40, 20, 200, 100), radius=16, fill=(255, 255, 255, 255))
-            im_wm.save(wm_dir / "09.png", format="PNG")
+            im_wm.save(wm_dir / "11.png", format="PNG")
             wm_payload = tmr.load_mode11_watermark_payload(watermarks_dir=wm_dir)
             self.assertTrue(wm_payload["has_logo"])
 
@@ -290,8 +290,8 @@ class TestMode11ThaiMV(unittest.TestCase):
                     st = page.evaluate("(t) => window.seekTime(t)", t_probe)
                     self.assertEqual(st["sceneType"], sc_type)
                     self.assertEqual(st["mood"], moods[idx % len(moods)])
-                    self.assertEqual(st["watermark"]["left"], 42)
-                    self.assertEqual(st["watermark"]["top"], 130)
+                    self.assertEqual(st["watermark"]["left"], 44)
+                    self.assertEqual(st["watermark"]["top"], 215)
                     self.assertTrue(st["watermark"]["hasImg"])
                     self.assertGreaterEqual(st["lyricBoxTop"], 1290)
                     self.assertLessEqual(st["lyricBoxBottom"], 1560)

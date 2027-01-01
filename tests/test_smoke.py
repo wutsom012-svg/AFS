@@ -213,13 +213,15 @@ class TestBitrateCeiling(unittest.TestCase):
     DUR_16_MIN = 16 * 60
 
     def test_drive_upload_bitrate(self):
+        import json as _json
+
         calls = []
 
         def fake_run(cmd, *a, **kw):
             calls.append(list(cmd))
             res = mock.Mock(returncode=0, stdout="", stderr="")
             if cmd[0] == "ffprobe":
-                res.stdout = "1280x720" if "stream=width,height" in cmd else str(self.DUR_16_MIN)
+                res.stdout = _json.dumps({"streams": [{"width": 1280, "height": 720, "duration": str(self.DUR_16_MIN)}], "format": {"duration": str(self.DUR_16_MIN)}})
             elif cmd[0] == "ffmpeg":
                 Path(cmd[-1]).write_bytes(b"\0" * 50_000)
             return res
@@ -229,9 +231,9 @@ class TestBitrateCeiling(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             mp4 = Path(td) / "clip.mp4"
             with open(mp4, "wb") as f:
-                f.truncate(30 * 1024 * 1024)  # sparse 30 MB > 25 MB trigger
+                f.truncate(40 * 1024 * 1024)  # sparse 40 MB > 35 MB GAS trigger
             with mock.patch.dict(os.environ, {"DHARMA_GAS_URL": "http://gas.invalid/exec"}), \
-                    mock.patch.object(dds.subprocess, "run", side_effect=fake_run), \
+                    mock.patch.object(smc.subprocess, "run", side_effect=fake_run), \
                     mock.patch.object(dds.requests, "post", return_value=resp):
                 url = dds.upload_mp4_to_drive("BOOK-TEST-P1", mp4)
         self.assertTrue(url)
@@ -242,33 +244,41 @@ class TestBitrateCeiling(unittest.TestCase):
         maxr = int(_flag(ff[0], "-maxrate").rstrip("k"))
         self.assertLessEqual(vid, 1600)
         self.assertGreaterEqual(vid, 80)
-        self.assertLessEqual(maxr, int(vid * 1.15))
+        self.assertLessEqual(maxr, int(vid * 1.15) + 24)
         est_mb = (vid + aud) * self.DUR_16_MIN / 8192.0
-        self.assertLessEqual(est_mb, 21.0)  # ~20 MB target, under the 25 MB GAS ceiling
+        self.assertLessEqual(est_mb, 35.0)  # under the 35 MB GAS Drive ceiling
 
     def test_telegram_bitrate(self):
+        import json as _json
+
         calls = []
 
         def fake_run(cmd, *a, **kw):
             calls.append(list(cmd))
-            Path(cmd[-1]).write_bytes(b"\0" * 100_000)
-            return mock.Mock(returncode=0, stdout="", stderr="")
+            res = mock.Mock(returncode=0, stdout="", stderr="")
+            if cmd[0] == "ffprobe":
+                res.stdout = _json.dumps({"streams": [{"width": 1280, "height": 720, "duration": str(self.DUR_16_MIN)}], "format": {"duration": str(self.DUR_16_MIN)}})
+            elif cmd[0] == "ffmpeg":
+                Path(cmd[-1]).write_bytes(b"\0" * 100_000)
+            return res
 
         with tempfile.TemporaryDirectory() as td:
             mp4 = Path(td) / "clip.mp4"
             with open(mp4, "wb") as f:
-                f.truncate(60 * 1024 * 1024)  # sparse 60 MB > 48.5 MB trigger
+                f.truncate(60 * 1024 * 1024)  # sparse 60 MB > 46 MB trigger
             with mock.patch.object(smc.subprocess, "run", side_effect=fake_run):
                 out = smc.compress_for_telegram(mp4, self.DUR_16_MIN)
             self.assertTrue(out.name.endswith("_tgcomp.mp4"))
-        cmd = calls[0]
+        ff_cmds = [c for c in calls if c[0] == "ffmpeg"]
+        self.assertEqual(len(ff_cmds), 1)
+        cmd = ff_cmds[0]
         vid = int(_flag(cmd, "-b:v").rstrip("k"))
         aud = int(_flag(cmd, "-b:a").rstrip("k"))
         maxr = int(_flag(cmd, "-maxrate").rstrip("k"))
-        self.assertGreaterEqual(vid, 120)
-        self.assertLessEqual(maxr, int(vid * 1.15))
+        self.assertGreaterEqual(vid, 100)
+        self.assertLessEqual(maxr, int(vid * 1.15) + 24)
         est_mb = (vid + aud) * self.DUR_16_MIN / 8192.0
-        self.assertLessEqual(est_mb, 50.0)  # Telegram bot upload cap
+        self.assertLessEqual(est_mb, 46.0)  # Telegram bot upload cap
 
 
 class TestGeminiClientCore(unittest.TestCase):

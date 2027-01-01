@@ -64,31 +64,31 @@ body {
   z-index: 30;
 }
 
-/* Central watermark safe zone: 9:16 top_left x=42, y=130, opacity=0.22 */
+/* Central watermark safe zone: 9:16 top_left x=44, y=215, opacity=0.72, width=240 */
 #mv-watermark {
   position: absolute;
-  left: 42px;
-  top: 130px;
+  left: 44px;
+  top: 215px;
   z-index: 40;
   pointer-events: none;
-  opacity: 0.22;
+  opacity: 0.72;
   display: flex;
   align-items: center;
 }
 
 #mv-watermark img {
   display: block;
-  width: 130px;
+  width: 240px;
   height: auto;
   filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
 }
 
 #mv-watermark .wm-handle {
   color: #ffffff;
-  font-size: 30px;
+  font-size: 34px;
   font-weight: 700;
   letter-spacing: 0.4px;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.72);
 }
 
 /* Thai Karaoke Lyrics Safe Zone (y ~ 1300-1520, clear of TikTok/Shorts bottom UI) */

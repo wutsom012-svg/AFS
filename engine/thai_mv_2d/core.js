@@ -103,17 +103,17 @@
       el.style.display = "none";
       return;
     }
-    var opacity = clamp(Number(wm.opacity != null ? wm.opacity : 0.22), 0.05, 0.65);
+    var opacity = clamp(Number(wm.opacity != null ? wm.opacity : 0.72), 0.05, 0.90);
     el.style.opacity = String(opacity);
-    el.style.left = "42px";
-    el.style.top = "130px";
+    el.style.left = "44px";
+    el.style.top = "215px";
     el.style.display = "flex";
 
     var uri = wm.logo_data_uri || wm.logoDataUri || "";
     if (uri) {
       var img = document.createElement("img");
-      img.alt = wm.handle || "@mititamnan";
-      img.style.width = Math.max(48, Number(wm.scale_width || 130)) + "px";
+      img.alt = wm.handle || "@wureqphysics";
+      img.style.width = Math.max(48, Number(wm.scale_width || 240)) + "px";
       _wmReadyPromise = new Promise(function (resolve) {
         img.onload = function () { resolve(true); };
         img.onerror = function () { resolve(false); };

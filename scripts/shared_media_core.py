@@ -629,27 +629,104 @@ def make_tg_thumbnail(mp4_path: Path, w: int, h: int) -> Optional[Path]:
     return None
 
 
-def compress_for_telegram(mp4_path: Path, dur: int, max_mb: float = 48.5) -> Path:
-    size_mb = mp4_path.stat().st_size / (1024 * 1024)
-    if size_mb <= max_mb:
-        return mp4_path
-    print(f"📦 [Core TG] ไฟล์ใหญ่ {size_mb:.1f} MB -> บีบอัดอัตโนมัติให้ต่ำกว่า 50 MB...", flush=True)
-    aud_kbps = 96 if dur > 600 else 128
-    target_kbps = max(120, int((41.0 * 8192.0) / max(1, dur)) - aud_kbps)
-    comp = mp4_path.with_name(mp4_path.stem + "_tgcomp.mp4")
-    r = subprocess.run(
-        [
-            "ffmpeg", "-y", "-v", "error", "-i", str(mp4_path),
-            "-c:v", "libx264", "-preset", "fast",
-            "-b:v", f"{target_kbps}k", "-maxrate", f"{int(target_kbps * 1.15)}k", "-bufsize", f"{target_kbps * 2}k",
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", f"{aud_kbps}k", "-movflags", "+faststart", str(comp),
-        ],
-        capture_output=True, text=True, timeout=240,
+def ensure_deliverable_mp4_size(
+    mp4_path: Union[str, Path],
+    max_mb: float = 46.0,
+    *,
+    allow_720p_fallback: bool = True,
+    duration_sec: Optional[float] = None,
+    out_path: Optional[Union[str, Path]] = None,
+) -> Path:
+    """
+    Guarantee an MP4 fits cleanly under ``max_mb`` (e.g. ``35.0`` MB for GAS Drive upload,
+    ``46.0`` MB for Telegram Bot ``sendVideo``) using duration-aware H.264 bitrate capping
+    (``-pix_fmt yuv420p -movflags +faststart``) and automatic legible 720p scaling for long
+    videos (>10 min or low bitrate budgets). Returns the original path untouched if already
+    under ``max_mb``.
+    """
+    src = Path(mp4_path)
+    if not src.is_file():
+        return src
+    limit_mb = max(4.0, float(max_mb))
+    size_mb = src.stat().st_size / (1024.0 * 1024.0)
+    if size_mb <= limit_mb:
+        return src
+
+    vw, vh, probed_dur = ffprobe_video_meta(src)
+    dur = max(1.0, float(duration_sec if (duration_sec and duration_sec > 0) else probed_dur))
+    is_landscape = (vw >= vh) if (vw > 0 and vh > 0) else True
+    dest = Path(out_path) if out_path is not None else src.with_name(f"{src.stem}_deliv_{int(round(limit_mb))}mb.mp4")
+
+    # Up to 2 passes: Pass 1 targets 92% of limit (native or 720p if long/tight);
+    # Pass 2 (only if Pass 1 still exceeds limit) tightens to 80% at 720p/480p.
+    pass_specs = [
+        (limit_mb * 0.92, False),
+        (limit_mb * 0.80, True),
+    ]
+    best_out: Optional[Path] = None
+    for pass_idx, (target_mb, force_downscale) in enumerate(pass_specs, start=1):
+        total_kbps = int((target_mb * 8192.0) / dur)
+        if total_kbps >= 950:
+            aud_kbps = 128
+        elif total_kbps >= 450:
+            aud_kbps = 96
+        elif total_kbps >= 240:
+            aud_kbps = 64
+        else:
+            aud_kbps = 48
+        vid_kbps = max(100, min(2400, total_kbps - aud_kbps))
+        use_720p = bool(allow_720p_fallback and (force_downscale or dur >= 600.0 or vid_kbps < 720))
+        if use_720p:
+            if force_downscale and vid_kbps < 300:
+                vf = (
+                    "scale=854:480:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1"
+                    if is_landscape
+                    else "scale=480:854:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1"
+                )
+            else:
+                vf = (
+                    "scale=1280:720:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1"
+                    if is_landscape
+                    else "scale=720:1280:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1"
+                )
+        else:
+            vf = "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1"
+
+        res_tag = "720p" if use_720p else "native"
+        print(
+            f"📦 [Deliverable MP4] {src.name} ({size_mb:.1f} MB > {limit_mb:.0f} MB, {dur:.0f}s) -> "
+            f"pass {pass_idx} ({res_tag}, v={vid_kbps}k a={aud_kbps}k)...",
+            flush=True,
+        )
+        cmd = [
+            "ffmpeg", "-y", "-v", "error", "-i", str(src),
+            "-vf", vf,
+            "-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p",
+            "-b:v", f"{vid_kbps}k",
+            "-maxrate", f"{max(vid_kbps + 24, int(vid_kbps * 1.12))}k",
+            "-bufsize", f"{max(vid_kbps * 2, 300)}k",
+            "-c:a", "aac", "-b:a", f"{aud_kbps}k",
+            "-movflags", "+faststart",
+            str(dest),
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        if r.returncode == 0 and dest.is_file() and dest.stat().st_size > 40_000:
+            new_mb = dest.stat().st_size / (1024.0 * 1024.0)
+            best_out = dest
+            print(f"✅ [Deliverable MP4] {size_mb:.1f} MB -> {new_mb:.1f} MB (target <= {limit_mb:.0f} MB)", flush=True)
+            if new_mb <= limit_mb:
+                return dest
+    return best_out if (best_out is not None and best_out.is_file()) else src
+
+
+def compress_for_telegram(mp4_path: Path, dur: int, max_mb: float = 46.0) -> Path:
+    return ensure_deliverable_mp4_size(
+        mp4_path,
+        max_mb=max_mb,
+        allow_720p_fallback=True,
+        duration_sec=float(dur) if dur and dur > 0 else None,
+        out_path=mp4_path.with_name(mp4_path.stem + "_tgcomp.mp4"),
     )
-    if r.returncode == 0 and comp.exists() and comp.stat().st_size > 40_000:
-        return comp
-    return mp4_path
 
 
 def _normalize_telegram_mode_key(mode_code: Any) -> str:
@@ -840,6 +917,20 @@ def send_telegram_video(
                     finally:
                         if tf_handle:
                             tf_handle.close()
+                if r.status_code == 413 and attempt < max_attempts:
+                    print(f"⚠️ [{channel_label}] sendVideo HTTP 413 (file too large) -> re-encoding to <=40 MB 720p...", flush=True)
+                    send_mp4 = ensure_deliverable_mp4_size(
+                        mp4_path,
+                        max_mb=40.0,
+                        allow_720p_fallback=True,
+                        duration_sec=float(vdur) if vdur else None,
+                        out_path=mp4_path.with_name(mp4_path.stem + "_tg413.mp4"),
+                    )
+                    vw, vh, vdur = ffprobe_video_meta(send_mp4, {"width": vw, "height": vh, "total_duration": vdur})
+                    if vw > 0 and vh > 0:
+                        payload_data["width"] = str(int(vw))
+                        payload_data["height"] = str(int(vh))
+                    continue
                 if r.status_code in (429, 500, 502, 503, 504) and attempt <= len(retry_backoffs):
                     wait_s = retry_backoffs[attempt - 1]
                     print(f"⚠️ [{channel_label}] sendVideo HTTP {r.status_code} (รอบ {attempt}/{max_attempts}) -> รอ {wait_s} วิ...", flush=True)
@@ -975,15 +1066,15 @@ def send_telegram_document(
 # Central Channel Watermark System (assets/watermarks/)
 # =====================================================================
 WATERMARKS_DIR = _SCRIPTS_DIR.parent / "assets" / "watermarks"
-ENGINE_NATIVE_WATERMARK_MODES = frozenset({"08", "11"})
+ENGINE_NATIVE_WATERMARK_MODES = frozenset({"08", "11", "12"})
 
 _DEFAULT_WATERMARK_ENTRY: Dict[str, Any] = {
     "handle": "",
     "logo": "",
     "style": "top_left",
     "aspect": "9:16",
-    "opacity": 0.22,
-    "scale_width": 120,
+    "opacity": 0.72,
+    "scale_width": 240,
     "shadow": True,
 }
 
@@ -1242,22 +1333,22 @@ def resolve_watermark_safe_coords(
 
     if is_landscape:
         if st == "top_left":
-            return ("44", "36")
+            return ("48", "40")
         if st == "bottom_left":
-            return ("44", f"{H_var}-{h_var}-36")
+            return ("48", f"{H_var}-{h_var}-40")
         if st == "bottom_right":
-            return (f"{W_var}-{w_var}-44", f"{H_var}-{h_var}-36")
-        # Default 16:9 safe zone: top_right -> x=W-w-44, y=36
-        return (f"{W_var}-{w_var}-44", "36")
+            return (f"{W_var}-{w_var}-48", f"{H_var}-{h_var}-40")
+        # Default 16:9 safe zone: top_right -> x=W-w-48, y=40
+        return (f"{W_var}-{w_var}-48", "40")
 
-    # 9:16 vertical safe zones: y=130 avoids top status/Live bar; top_right avoids top-left topic pills (Mode 05/06/10)
+    # Universal 9:16 TikTok/Reels/Shorts top safe zone: y=215, x=W-w-44 (top_right) / x=44 (top_left)
     if st == "top_right":
-        return (f"{W_var}-{w_var}-42", "130")
+        return (f"{W_var}-{w_var}-44", "215")
     if st == "bottom_left":
-        return ("42", f"{H_var}-{h_var}-240")
+        return ("44", f"{H_var}-{h_var}-380")
     if st == "bottom_right":
-        return (f"{W_var}-{w_var}-42", f"{H_var}-{h_var}-240")
-    return ("42", "130")
+        return (f"{W_var}-{w_var}-44", f"{H_var}-{h_var}-380")
+    return ("44", "215")
 
 
 def build_smooth_ken_burns_filter(
@@ -1365,7 +1456,7 @@ def apply_mode_watermark(
                 opacity=float(cfg["opacity"]),
                 shadow=bool(cfg["shadow"]),
                 out_path=tmp_dir / f"wm_{mc}.png",
-                pill_bg=str(cfg.get("pill_bg") or ""),
+                pill_bg="",
             )
             x_expr, y_expr = resolve_watermark_safe_coords(cfg["style"], eff_aspect, is_text=False)
             fc = f"[0:v][1:v]overlay={x_expr}:{y_expr}:format=auto[v]"
@@ -1394,19 +1485,18 @@ def apply_mode_watermark(
                 "x": x_expr,
                 "y": y_expr,
                 "opacity": cfg["opacity"],
-                "pill_bg": str(cfg.get("pill_bg") or ""),
                 "scale_width": cfg["scale_width"],
                 "shadow": cfg["shadow"],
                 "logo_path": logo_path_str,
                 "output_path": str(v_out),
             }
 
-        # Fallback: translucent white @handle text with soft dark shadow + optional dark pill at exact safe zone
+        # Fallback: crisp borderless white @handle text with soft drop shadow (NO opaque box)
         x_expr, y_expr = resolve_watermark_safe_coords(cfg["style"], eff_aspect, is_text=True)
         font_path = _find_watermark_font()
-        font_size = 24 if eff_aspect == "16:9" else 28
+        font_size = 32 if eff_aspect == "16:9" else 34
         op = float(cfg["opacity"])
-        sh_op = round(min(0.55, op * 1.65), 2)
+        sh_op = round(min(0.68, max(0.38, op * 0.85)), 2)
         dt_parts = [
             f"text='{_escape_drawtext_value(handle)}'",
             f"fontsize={font_size}",
@@ -1414,14 +1504,6 @@ def apply_mode_watermark(
             f"x={x_expr}",
             f"y={y_expr}",
         ]
-        pill_bg = str(cfg.get("pill_bg") or "").strip()
-        if pill_bg:
-            _pr, _pg, _pb, _pa = _parse_rgba_color(pill_bg, default=(0, 0, 0, 97))
-            dt_parts.extend([
-                "box=1",
-                f"boxcolor=0x{_pr:02X}{_pg:02X}{_pb:02X}@{_pa / 255.0:.2f}",
-                "boxborderw=10",
-            ])
         if cfg["shadow"]:
             dt_parts.extend([f"shadowcolor=black@{sh_op:.2f}", "shadowx=2", "shadowy=2"])
         if font_path:
@@ -1450,7 +1532,7 @@ def apply_mode_watermark(
             "x": x_expr,
             "y": y_expr,
             "opacity": op,
-            "pill_bg": pill_bg,
+            "fontsize": font_size,
             "shadow": cfg["shadow"],
             "output_path": str(v_out),
         }

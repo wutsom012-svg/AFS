@@ -494,6 +494,21 @@ def build_chapter_ffmpeg_cmd(
     ]
 
 
+def _load_mode12_watermark_payload() -> Dict[str, Any]:
+    """Load Mode 12 broadcast PNG wordmark (`assets/watermarks/12.png`) data URI via shared_media_core."""
+    try:
+        import sys as _sys
+
+        scripts_dir = str((Path(__file__).resolve().parent.parent.parent / "scripts").resolve())
+        if scripts_dir not in _sys.path:
+            _sys.path.insert(0, scripts_dir)
+        import shared_media_core as smc
+
+        return smc.build_engine_watermark_payload("12", include_opacity_in_png=False)
+    except Exception:
+        return {"handle": "@mititamnan", "has_logo": False, "logo_data_uri": "", "scale_width": 260, "opacity": 0.72}
+
+
 def render_chapter_mp4(
     page,
     chapter_timeline: Dict[str, Any],
@@ -511,6 +526,7 @@ def render_chapter_mp4(
     total_frames = max(1, int(math.ceil(duration_sec * fps)))
     audio_wav = Path(stage_chapter["audio_wav"])
 
+    wm_payload = _load_mode12_watermark_payload()
     page.goto(TEMPLATE_PATH.resolve().as_uri(), wait_until="load")
     urls = _collect_chapter_asset_urls(stage_chapter, manifest, asset_base_uri)
     _preload_urls_on_page(page, urls)
@@ -521,6 +537,7 @@ def render_chapter_mp4(
             "manifest": manifest,
             "chapter": stage_chapter,
             "watermark": watermark_handle,
+            "watermarkPayload": wm_payload,
         },
     )
 
@@ -648,6 +665,7 @@ def render_thumbnail_jpg(
         f"{asset_base_uri}/{may_rel}",
     ]
     _preload_urls_on_page(page, preload)
+    wm_payload = _load_mode12_watermark_payload()
     page.evaluate(
         "(cfg) => window.__CUTOUT_STAGE__.init(cfg)",
         {
@@ -655,6 +673,7 @@ def render_thumbnail_jpg(
             "manifest": manifest,
             "chapter": {"title": "", "shots": []},
             "watermark": watermark_handle,
+            "watermarkPayload": wm_payload,
         },
     )
     page.evaluate(
@@ -665,6 +684,7 @@ def render_thumbnail_jpg(
             "subtitle": eff_kicker,
             "bg": bg,
             "watermark": watermark_handle,
+            "watermarkPayload": wm_payload,
             "hero_primary": {"id": "pete", "emotion": "determined"},
             "hero_secondary": {"id": "may", "emotion": "happy"},
         },
