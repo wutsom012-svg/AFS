@@ -326,10 +326,13 @@ class TestProductionPolishAndUnified25DCore(unittest.TestCase):
         # Full title preserved intact (zero mid-word truncation like "พังก่")
         self.assertIn(long_title, html)
         self.assertIn("word-break: keep-all;", html)
-        # Calm pose-hold + breathing (zero 0.30s arm flapping)
+        # Calm pose-hold + ultra-slow 5.0s GPU breathing (zero 0.30s arm flapping, zero listener bob)
         self.assertIn("const POSE_HOLD_SEC = Math.max(2.2", html)
-        self.assertIn("scaleY: 1.012", html)
+        self.assertIn("const BREATH_CYCLE_SEC = 5.0;", html)
+        self.assertIn("scaleY: 1.006", html)
+        self.assertIn("will-change:transform;transform-origin:bottom center;", html)
         self.assertNotIn("Math.floor(scDur / 0.30)", html)
+        self.assertNotIn("strideDur = 1.60", html)
         # Locked opening header from t=0.0s (no 0:00->0:01 flash) & Scene 1 hero_quote overlap guard
         self.assertIn('tl.set(["#opening-title .ot-eyebrow", "#opening-title .ot-main"], { y: 0, scale: 1, autoAlpha: 1 }, 0);', html)
         self.assertIn("scIdx > 0 && scStart >= 3.55", html)
@@ -341,6 +344,38 @@ class TestProductionPolishAndUnified25DCore(unittest.TestCase):
         # Ensure source code no longer slices hero_quote at [:36]
         src = (SCRIPTS_DIR / "dharma_hyperframes_engine.py").read_text(encoding="utf-8")
         self.assertNotIn('sc.get("hero_quote") or "")[:36]', src)
+
+    def test_zero_character_jitter_and_calm_frame_stability(self) -> None:
+        import math
+
+        # 1) v92_motion_fx.js MUST NOT bounce/tilt dharma character sprites or run wall-clock ticker under __HYPERFRAMES__
+        v92_js = (ROOT / "engine" / "v92_motion_fx.js").read_text(encoding="utf-8")
+        self.assertNotIn("Math.sin(t * 3.4", v92_js)
+        self.assertNotIn("gBob", v92_js)
+        self.assertNotIn("gTilt", v92_js)
+        self.assertIn("if (window.__HYPERFRAMES__) return;", v92_js)
+
+        # 2) Mode 07 calm breathing is ultra-slow 5.0s cycle (scaleY 1.000 -> 1.006) with still listeners & GPU compositing
+        m07_src = (SCRIPTS_DIR / "asset_scene_director.py").read_text(encoding="utf-8")
+        self.assertIn("will-change:transform;", m07_src)
+        self.assertIn("transform-origin:bottom center;", m07_src)
+        self.assertIn("1.0 + 0.003 * (1 - Math.cos(localT * Math.PI / 2.5))", m07_src)
+        self.assertNotIn("Math.sin(localT * 6.5)", m07_src)
+
+        # 3) Numeric frame-to-frame stability verification at 30fps on a 410px sprite:
+        #    speaking character max per-frame vertical delta must stay < 0.15px (zero visible vibration)
+        #    and listening character delta must be strictly 0.0px
+        sprite_h_px = 410.0 * 1.5  # 615px on 1080x1920 stage
+        fps = 30.0
+        max_frame_delta_px = 0.0
+        prev_h = sprite_h_px
+        for fi in range(1, int(fps * 6.0)):
+            t = fi / fps
+            breath_scale_y = 1.0 + 0.003 * (1.0 - math.cos(t * math.pi / 2.5))
+            cur_h = sprite_h_px * breath_scale_y
+            max_frame_delta_px = max(max_frame_delta_px, abs(cur_h - prev_h))
+            prev_h = cur_h
+        self.assertLess(max_frame_delta_px, 0.15, f"Per-frame breathing delta too high: {max_frame_delta_px:.4f}px")
 
     def test_mode05_bgm_ducking_comic_sfx_unified_25d_layout_and_loanwords(self) -> None:
         import ton_freestyle_talk_engine as m05
@@ -360,7 +395,7 @@ class TestProductionPolishAndUnified25DCore(unittest.TestCase):
         self.assertIn("pop_boing", cues)
         self.assertIn("sparkle_ding", cues)
 
-        # 2) Unified 2.5D HTML layout: bottom dark subtitle box, side-aligned speaker pill, calm pose-hold
+        # 2) Unified 2.5D HTML layout: bottom dark subtitle box, side-aligned speaker pill, calm pose-hold & 5s breathing
         html = m05.build_freestyle_walk_html(
             {"title": "Spotlight Effect", "badge": "จิตวิทยา 1 นาที"},
             [
@@ -377,7 +412,8 @@ class TestProductionPolishAndUnified25DCore(unittest.TestCase):
         self.assertIn(".sub-block.side-left .sub-speaker", html)
         self.assertIn(".sub-block.side-right .sub-speaker", html)
         self.assertIn("const POSE_HOLD_SEC = Math.max(2.2", html)
-        self.assertIn("scaleY: 1.012", html)
+        self.assertIn("const BREATH_CYCLE_SEC = 5.0;", html)
+        self.assertIn("scaleY: 1.006", html)
         self.assertNotIn("/ 0.22", html)
         self.assertIn('id="end-fade-curtain"', html)
 

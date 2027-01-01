@@ -202,10 +202,10 @@
         el.style.rotate = tilt.toFixed(2) + "deg";
         el.style.scale = sqX.toFixed(3) + " " + sqY.toFixed(3);
       } else if (MODE === "dharma") {
-        var gBob = -Math.abs(Math.sin(t * 3.4 + i * 1.3)) * 7.0;
-        var gTilt = Math.sin(t * 1.8 + i * 1.7) * 1.6;
-        el.style.translate = "0px " + gBob.toFixed(1) + "px";
-        el.style.rotate = gTilt.toFixed(2) + "deg";
+        // Calm dharma dialogue: NEVER apply high-frequency bounce/tilt/shake to character sprites.
+        // Character stillness & ultra-slow 5s breathing are controlled deterministically by the stage timeline.
+        el.style.translate = "";
+        el.style.rotate = "";
       }
     }
 
@@ -256,6 +256,10 @@
 
   function getT() {
     if (typeof window.__HF_TIME__ === "number") return window.__HF_TIME__;
+    if (window.__timelines && window.__timelines["ep_stage"] && typeof window.__timelines["ep_stage"].time === "function") {
+      var et = window.__timelines["ep_stage"].time();
+      if (typeof et === "number" && et >= 0) return et;
+    }
     if (window.gsap && window.gsap.globalTimeline) {
       var gt = window.gsap.globalTimeline.time();
       if (typeof gt === "number" && gt >= 0) return gt;
@@ -266,6 +270,8 @@
   window.__V92_RENDER_AT__ = renderAt;
   function boot() {
     createOverlay(); renderAt(0);
+    // Under deterministic Playwright/HyperFrames frame capture, never drive animations from wall-clock rAF/ticker
+    if (window.__HYPERFRAMES__) return;
     if (window.gsap && window.gsap.ticker) window.gsap.ticker.add(function () { renderAt(getT()); });
     else (function loop() { renderAt(getT()); requestAnimationFrame(loop); })();
   }

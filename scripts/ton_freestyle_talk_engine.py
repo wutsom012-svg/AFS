@@ -847,7 +847,7 @@ def build_freestyle_walk_html(
       let imgs = '<img class="sprite-frame sp-base" src="' + baseSrc + '" style="opacity:1;" />';
       if (talkSrc) imgs += '<img class="sprite-frame sp-talk" src="' + talkSrc + '" style="opacity:0;" />';
       if (blinkSrc) imgs += '<img class="sprite-frame sp-blink" src="' + blinkSrc + '" style="opacity:0;z-index:5;" />';
-      return '<div class="actor-bob sprite-stack">' + imgs + '<div class="emote-pop">✨</div></div>';
+      return '<div class="actor-bob sprite-stack" style="will-change:transform;transform-origin:bottom center;">' + imgs + '<div class="emote-pop">✨</div></div>';
     }
 
     const leftActor = document.createElement("div");
@@ -955,14 +955,15 @@ def build_freestyle_walk_html(
         }
       }
       if (bobEl) {
-        const breathHalf = 1.15;
-        const breathCycles = Math.max(1, Math.floor(scDur / (breathHalf * 2)));
+        const BREATH_CYCLE_SEC = 5.0;
+        const breathHalf = BREATH_CYCLE_SEC / 2.0;
+        const breathCycles = Math.max(1, Math.floor(scDur / BREATH_CYCLE_SEC));
         for (let bc = 0; bc < breathCycles; bc++) {
-          const bt0 = scStart + bc * (breathHalf * 2);
-          if (bt0 + 0.35 >= scStart + scDur) break;
+          const bt0 = scStart + bc * BREATH_CYCLE_SEC;
+          if (bt0 + 0.6 >= scStart + scDur) break;
           const upDur = Math.min(breathHalf, (scStart + scDur - bt0) * 0.5);
-          tl.to(bobEl, { scaleY: 1.012, y: 0, duration: upDur, ease: "sine.inOut" }, bt0);
-          tl.to(bobEl, { scaleY: 1.0, y: 0, duration: upDur, ease: "sine.inOut" }, bt0 + upDur);
+          tl.to(bobEl, { scaleY: 1.006, y: 0, rotation: 0, duration: upDur, ease: "sine.inOut" }, bt0);
+          tl.to(bobEl, { scaleY: 1.0, y: 0, rotation: 0, duration: upDur, ease: "sine.inOut" }, bt0 + upDur);
         }
       }
       const isLastSceneTalk = (scIdx === DATA.scenes.length - 1);
@@ -971,7 +972,7 @@ def build_freestyle_walk_html(
         tl.set(spTalk, { opacity: 0 }, settleAt);
         if (spBase) tl.set(spBase, { opacity: 1 }, settleAt);
       }
-      if (bobEl) tl.to(bobEl, { scaleY: 1.0, y: 0, rotation: 0, duration: 0.20 }, settleAt);
+      if (bobEl) tl.to(bobEl, { scaleY: 1.0, y: 0, rotation: 0, duration: 0.25 }, settleAt);
 
       if (!DATA.is_green) {
         const shots = sc.shots || [];
@@ -1221,6 +1222,16 @@ def build_freestyle_bundle(script: Dict[str, Any], out_dir: Path, bg_mode: str =
                     "end_sec": round(st + max(0.05, du - 0.20), 3),
                 }
             )
+        # Align final SRT cue cleanly with actual audible audio end on master_wav (prevents BGM tail drift >200ms)
+        if cache_segs and master_wav.is_file():
+            try:
+                import qc_gate as _qcg
+
+                actual_end = _qcg.detect_actual_speech_end_sec(master_wav, total_duration=total_dur)
+                if actual_end and actual_end > cache_segs[-1]["start_sec"] + 0.15:
+                    cache_segs[-1]["end_sec"] = round(min(total_dur, float(actual_end)), 3)
+            except Exception:
+                pass
         srt_file = out_dir / f"{safe_ep}.srt"
         _sc.write_srt_from_manifest({"segments": cache_segs}, srt_file)
         srt_path_str = str(srt_file.resolve())

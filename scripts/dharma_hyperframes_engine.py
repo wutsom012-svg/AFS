@@ -781,7 +781,16 @@ __FONT_FACES__
     const subLayer = document.getElementById("sub-layer");
 
     window.__timelines = window.__timelines || {};
-    const tl = gsap.timeline({ paused: true });
+    const tl = gsap.timeline({
+      paused: true,
+      onUpdate: function () {
+        const curT = tl.time();
+        window.__HF_TIME__ = curT;
+        if (typeof window.__V92_RENDER_AT__ === "function") {
+          window.__V92_RENDER_AT__(curT);
+        }
+      }
+    });
 
     tl.fromTo("#top-progress-bar", { scaleX: 0 }, { scaleX: 1, duration: DATA.total_dur, ease: "none" }, 0);
     tl.fromTo("#light-leak", { x: -40, y: -20, scale: 0.92, autoAlpha: 0.35 }, { x: 260, y: 180, scale: 1.18, autoAlpha: 0.58, duration: DATA.total_dur, ease: "sine.inOut" }, 0);
@@ -861,7 +870,7 @@ __FONT_FACES__
       if (stepSrc) imgs += `<img class="sprite-frame sp-step" data-actor="${m06Key}" src="${stepSrc}" style="opacity:0;" />`;
       if (talkSrc) imgs += `<img class="sprite-frame sp-talk" data-actor="${m06Key}" src="${talkSrc}" style="opacity:0;" />`;
       if (blinkSrc) imgs += `<img class="sprite-frame sp-blink" data-actor="${m06Key}" src="${blinkSrc}" style="opacity:0;z-index:5;" />`;
-      return `<div class="actor-bob sprite-stack">${imgs}<div class="emote-pop">✨</div></div>`;
+      return `<div class="actor-bob sprite-stack" style="will-change:transform;transform-origin:bottom center;">${imgs}<div class="emote-pop">✨</div></div>`;
     }
 
     if (isWalkMode && walkStage) {
@@ -876,7 +885,7 @@ __FONT_FACES__
       walkStage.appendChild(leftActor);
       walkStage.appendChild(rightActor);
 
-      // Keep track of speaking windows so organic breathing does not fight talking frames
+      // Keep listening character completely still (0px movement, zero idle bobbing/jitter) — only allow rare natural blink
       const talkWindows = [[], []];
       (DATA.scenes || []).forEach((sc) => {
         const s0 = Number(sc.start || 0);
@@ -890,31 +899,12 @@ __FONT_FACES__
       const isTalkingAt = (ai, t) => talkWindows[ai].some(([a, b]) => t >= a && t <= b);
 
       [leftActor, rightActor].forEach((act, ai) => {
-        const bob = act.querySelector(".actor-bob");
-        const spBase = act.querySelector(".sp-base");
-        const spStep = act.querySelector(".sp-step");
-        const spTalk = act.querySelector(".sp-talk");
         const spBlink = act.querySelector(".sp-blink");
-        const phase = ai * 0.24;
-
-        if (spBase) {
-          const strideDur = 1.60;
-          const strideCount = Math.ceil(DATA.total_dur / strideDur);
-          for (let s = 0; s < strideCount; s++) {
-            const st = s * strideDur + phase;
-            if (st >= DATA.total_dur) break;
-            if (isTalkingAt(ai, st)) continue;
-            if (bob) {
-              tl.to(bob, { y: -3, duration: strideDur * 0.5, ease: "sine.inOut" }, st);
-              tl.to(bob, { y: 0, duration: strideDur * 0.5, ease: "sine.inOut" }, st + strideDur * 0.5);
-            }
-          }
-          if (spBlink) {
-            for (let bt = 1.8 + ai * 1.1; bt < DATA.total_dur - 0.3; bt += 3.6) {
-              if (isTalkingAt(ai, bt)) continue;
-              tl.set(spBlink, { opacity: 1 }, bt);
-              tl.set(spBlink, { opacity: 0 }, bt + 0.14);
-            }
+        if (spBlink) {
+          for (let bt = 2.2 + ai * 1.4; bt < DATA.total_dur - 0.3; bt += 4.6) {
+            if (isTalkingAt(ai, bt)) continue;
+            tl.set(spBlink, { opacity: 1 }, bt);
+            tl.set(spBlink, { opacity: 0 }, bt + 0.14);
           }
         }
       });
@@ -936,7 +926,7 @@ __FONT_FACES__
         const spkLow = String(sc.speaker || "").toLowerCase();
         const isLeftSpk = (spkLow === "friend" || spkLow === "nen" || spkLow === "m06_nen");
         const isRightSpk = (spkLow === "ton" || spkLow === "dharma" || spkLow === "monk" || spkLow === "m06_monk");
-        // Mode 12 parity: active speaker brightness(1.0) & gentle 1.03x scale; listener dimmed brightness(0.72), opacity stays 1.0
+        // Mode 12 parity: active speaker brightness(1.0) & gentle 1.03x scale; listener dimmed brightness(0.72), completely still (0px movement)
         tl.to(leftActor, {
           scale: isLeftSpk ? 1.03 : 0.985,
           opacity: 1.0,
@@ -969,7 +959,8 @@ __FONT_FACES__
             tl.to(emoteEl, { opacity: 0, y: -20, duration: 0.35, ease: "power2.in" }, scStart + Math.min(scDur - 0.15, 2.0));
           }
 
-          // Calm pose-hold cadence (2.2-3.0s hold, max 1-2 switches per shot) + subtle breathing (scaleY 1.00 -> 1.012)
+          // Calm pose-hold cadence (2.2-3.0s hold, max 1-2 switches per shot)
+          // + single ultra-slow GPU-composited sine breathing ONLY (scaleY 1.000 -> 1.006 over 5.0s cycle, zero vertical jitter)
           const POSE_HOLD_SEC = Math.max(2.2, Math.min(3.0, Number(DATA.pose_hold_sec || 2.5)));
           const maxSwitches = Math.min(2, Math.floor((scDur - 0.8) / POSE_HOLD_SEC));
           if (spTalk) {
@@ -986,14 +977,15 @@ __FONT_FACES__
             }
           }
           if (bobEl) {
-            const breathHalf = 1.15;
-            const breathCycles = Math.max(1, Math.floor(scDur / (breathHalf * 2)));
+            const BREATH_CYCLE_SEC = 5.0;
+            const breathHalf = BREATH_CYCLE_SEC / 2.0;
+            const breathCycles = Math.max(1, Math.floor(scDur / BREATH_CYCLE_SEC));
             for (let bc = 0; bc < breathCycles; bc++) {
-              const bt0 = scStart + bc * (breathHalf * 2);
-              if (bt0 + 0.35 >= scStart + scDur) break;
+              const bt0 = scStart + bc * BREATH_CYCLE_SEC;
+              if (bt0 + 0.6 >= scStart + scDur) break;
               const upDur = Math.min(breathHalf, (scStart + scDur - bt0) * 0.5);
-              tl.to(bobEl, { scaleY: 1.012, y: 0, duration: upDur, ease: "sine.inOut" }, bt0);
-              tl.to(bobEl, { scaleY: 1.0, y: 0, duration: upDur, ease: "sine.inOut" }, bt0 + upDur);
+              tl.to(bobEl, { scaleY: 1.006, y: 0, rotation: 0, duration: upDur, ease: "sine.inOut" }, bt0);
+              tl.to(bobEl, { scaleY: 1.0, y: 0, rotation: 0, duration: upDur, ease: "sine.inOut" }, bt0 + upDur);
             }
           }
           const isLastSceneTalk = (scIdx === DATA.scenes.length - 1);
@@ -1002,7 +994,7 @@ __FONT_FACES__
             tl.set(spTalk, { opacity: 0 }, settleAt);
             if (spBase) tl.set(spBase, { opacity: 1 }, settleAt);
           }
-          if (bobEl) tl.to(bobEl, { scaleY: 1.0, y: 0, rotation: 0, duration: 0.22 }, settleAt);
+          if (bobEl) tl.to(bobEl, { scaleY: 1.0, y: 0, rotation: 0, duration: 0.25 }, settleAt);
         }
       }
 

@@ -1496,7 +1496,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
   .fg-prop {{ position:absolute; left:50%; top:17%; bottom:auto; transform:translateX(-50%) scale(0.95); max-width:240px; max-height:200px; width:auto; height:auto; padding:12px; border-radius:22px; background:rgba(15,23,42,0.72); border:1.5px solid rgba(250,204,21,0.48); object-fit:contain; z-index:28; filter:drop-shadow(0 10px 20px rgba(0,0,0,0.42)); }}
   .fg-actors {{ position:absolute; inset:0; z-index:35; pointer-events:none; }}
   /* Characters strictly ABOVE the subtitle box (bottom:260px) so subtitles NEVER cut across character bodies */
-  .actor-sprite {{ position:absolute; bottom:260px; object-fit:contain; object-position:bottom center; transform-origin:center bottom; opacity:1; transition:filter 0.2s ease; }}
+  .actor-sprite {{ position:absolute; bottom:260px; object-fit:contain; object-position:bottom center; transform-origin:bottom center; will-change:transform; opacity:1; transition:filter 0.2s ease; }}
   .actor-sprite.is-speaking {{ z-index:32; opacity:1; filter:brightness(1.0) saturate(1.03) drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
   .actor-sprite.is-listening {{ z-index:18; opacity:1; filter:brightness(0.72) saturate(0.85) drop-shadow(0 8px 14px rgba(0,0,0,0.28)); }}
   .actor-sprite.is-neutral {{ z-index:24; opacity:1; filter:drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
@@ -1601,15 +1601,16 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             }}
             var spkSprites = sc.querySelectorAll(".actor-sprite.is-speaking");
             for (var k = 0; k < spkSprites.length; k++) {{
-              // Calm 2.5s breathing (scaleY 1.000 -> 1.012) — zero rapid flapping/bouncing
-              var breathY = 1.0 + 0.006 * (1 - Math.cos(localT * Math.PI / 1.25));
+              // Ultra-slow 5.0s GPU-composited sine breathing ONLY (scaleY 1.000 -> 1.006), zero vertical jitter
+              var breathY = 1.0 + 0.003 * (1 - Math.cos(localT * Math.PI / 2.5));
               var isCenter = spkSprites[k].className.indexOf("center") !== -1;
               spkSprites[k].style.transform = (isCenter ? "translateX(-50%) " : "") + "scaleX(1.03) scaleY(" + (1.03 * breathY).toFixed(4) + ")";
             }}
             var lstSprites = sc.querySelectorAll(".actor-sprite.is-listening");
             for (var m = 0; m < lstSprites.length; m++) {{
+              // Listening character stays completely still (0px movement)
               var isCenterL = lstSprites[m].className.indexOf("center") !== -1;
-              lstSprites[m].style.transform = (isCenterL ? "translateX(-50%) " : "") + "translateY(0px) scale(0.985)";
+              lstSprites[m].style.transform = (isCenterL ? "translateX(-50%) " : "") + "scale(0.985)";
             }}
             var propEl = sc.querySelector(".fg-prop");
             if (propEl) {{
