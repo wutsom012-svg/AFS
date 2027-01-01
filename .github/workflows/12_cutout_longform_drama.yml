@@ -163,6 +163,16 @@ jobs:
           pip install -q pillow numpy scipy edge-tts pyyaml requests pythainlp playwright
           playwright install chromium
 
+      - name: Restore Mode 12 TTS Audio Cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: output/mode12_run/_audio_work/_line_tts_cache
+          key: mode12-tts-cache-${{ inputs.series_slot || 'AUTO_NEXT' }}-${{ inputs.ep_no || 'AUTO_NEXT' }}-${{ github.run_id }}
+          restore-keys: |
+            mode12-tts-cache-${{ inputs.series_slot || 'AUTO_NEXT' }}-${{ inputs.ep_no || 'AUTO_NEXT' }}-
+            mode12-tts-cache-
+
       - name: Run Mode 12 Cutout Long-form Drama Engine
         env:
           INPUT_MODE: ${{ inputs.mode || 'auto_full' }}
@@ -194,6 +204,14 @@ jobs:
             --custom_episode_id "$CUSTOM_EP_CLEAN" \
             --output_dir output/mode12_run \
             $DELIVER_FLAG
+
+      - name: Save Mode 12 TTS Audio Cache
+        if: always()
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: output/mode12_run/_audio_work/_line_tts_cache
+          key: mode12-tts-cache-${{ inputs.series_slot || 'AUTO_NEXT' }}-${{ inputs.ep_no || 'AUTO_NEXT' }}-${{ github.run_id }}
 
       - name: Upload Mode 12 Output Pack Artifact (7d)
         if: always()

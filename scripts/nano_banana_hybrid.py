@@ -37,14 +37,30 @@ def is_paid_image_enabled(env=None) -> bool:
     return str(source.get(USE_PAID_IMAGE_ENV_VAR) or "").strip().lower() == "true"
 
 
-def get_paid_image_key() -> str:
-    if not is_paid_image_enabled():
-        return ""
-    return (
-        os.environ.get("GEMINI_IMAGE_PAID_KEY", "").strip()
-        or os.environ.get("PAID_IMAGE_API_KEY", "").strip()
-        or os.environ.get("NANO_BANANA_API_KEY", "").strip()
+def _split_paid_image_keys(raw: str) -> list:
+    out = []
+    for part in re.split(r"[,;\n]+", str(raw or "")):
+        tok = part.strip()
+        if tok and tok not in out:
+            out.append(tok)
+    return out
+
+
+def get_paid_image_keys(env=None) -> list:
+    if not is_paid_image_enabled(env):
+        return []
+    source = os.environ if env is None else env
+    raw = (
+        str(source.get("GEMINI_IMAGE_PAID_KEY") or "").strip()
+        or str(source.get("PAID_IMAGE_API_KEY") or "").strip()
+        or str(source.get("NANO_BANANA_API_KEY") or "").strip()
     )
+    return _split_paid_image_keys(raw)
+
+
+def get_paid_image_key() -> str:
+    keys = get_paid_image_keys()
+    return keys[0] if keys else ""
 
 
 def get_budget_cap(studio: str = "anime") -> int:
@@ -175,7 +191,9 @@ def try_generate_hybrid_image(
         _STATE["skipped_env"] += 1
         return False
 
-    api_key = get_paid_image_key()
+    api_keys = get_paid_image_keys()
+    if not api_keys:
+        return False
     pref_model = os.environ.get("NANO_BANANA_MODEL", "gemini-3.1-flash-lite-image").strip()
     models_queue = list(dict.fromkeys([
         pref_model,
@@ -212,52 +230,53 @@ def try_generate_hybrid_image(
     parts.append({"text": full_prompt})
     p_out = Path(str(out_path))
 
-    for mdl in models_queue:
-        for use_img_cfg in (True, False):
-            gen_cfg = {"responseModalities": ["IMAGE"]}
-            if use_img_cfg:
-                gen_cfg["imageConfig"] = {"aspectRatio": ar_tag}
-            try:
-                resp = requests.post(
-                    f"{API_BASE}/{mdl}:generateContent?key={api_key}",
-                    json={"contents": [{"parts": parts}], "generationConfig": gen_cfg},
-                    timeout=65,
-                )
-                if resp.status_code == 200:
-                    cands = resp.json().get("candidates") or []
-                    img_b64 = None
-                    for c in cands:
-                        for prt in (c.get("content") or {}).get("parts") or []:
-                            idata = prt.get("inlineData") or prt.get("inline_data") or {}
-                            if idata.get("data") and str(idata.get("mimeType") or idata.get("mime_type") or "").startswith("image/"):
-                                img_b64 = idata["data"]
+    for api_key in api_keys:
+        for mdl in models_queue:
+            for use_img_cfg in (True, False):
+                gen_cfg = {"responseModalities": ["IMAGE"]}
+                if use_img_cfg:
+                    gen_cfg["imageConfig"] = {"aspectRatio": ar_tag}
+                try:
+                    resp = requests.post(
+                        f"{API_BASE}/{mdl}:generateContent?key={api_key}",
+                        json={"contents": [{"parts": parts}], "generationConfig": gen_cfg},
+                        timeout=65,
+                    )
+                    if resp.status_code == 200:
+                        cands = resp.json().get("candidates") or []
+                        img_b64 = None
+                        for c in cands:
+                            for prt in (c.get("content") or {}).get("parts") or []:
+                                idata = prt.get("inlineData") or prt.get("inline_data") or {}
+                                if idata.get("data") and str(idata.get("mimeType") or idata.get("mime_type") or "").startswith("image/"):
+                                    img_b64 = idata["data"]
+                                    break
+                            if img_b64:
                                 break
                         if img_b64:
-                            break
-                    if img_b64:
-                        raw_bytes = base64.b64decode(img_b64)
-                        if _save_image_bytes(raw_bytes, p_out, aspect_ratio=ar_tag):
-                            _STATE["paid_count"] += 1
-                            est_thb = EST_THB_PER_IMAGE.get(mdl, 1.20)
-                            tot_thb = _STATE["paid_count"] * est_thb
-                            ref_names = ", ".join((e.get("id") or e.get("name") or "ref") for e, _ in refs)
-                            print(
-                                f"🍌 [V9.0 Nano Banana {_STATE['paid_count']}/{cap} | ~{tot_thb:.1f}฿] {mdl} "
-                                f"ล็อกหน้า [{ref_names or 'prompt-only'}] -> {p_out.name}",
-                                flush=True,
-                            )
-                            return True
+                            raw_bytes = base64.b64decode(img_b64)
+                            if _save_image_bytes(raw_bytes, p_out, aspect_ratio=ar_tag):
+                                _STATE["paid_count"] += 1
+                                est_thb = EST_THB_PER_IMAGE.get(mdl, 1.20)
+                                tot_thb = _STATE["paid_count"] * est_thb
+                                ref_names = ", ".join((e.get("id") or e.get("name") or "ref") for e, _ in refs)
+                                print(
+                                    f"🍌 [V9.0 Nano Banana {_STATE['paid_count']}/{cap} | ~{tot_thb:.1f}฿] {mdl} "
+                                    f"ล็อกหน้า [{ref_names or 'prompt-only'}] -> {p_out.name}",
+                                    flush=True,
+                                )
+                                return True
+                        break
+                    elif resp.status_code == 400 and use_img_cfg:
+                        continue
+                    else:
+                        msg = resp.text[:90].replace("\n", " ")
+                        print(f"⚠️ [Nano Banana] {mdl} HTTP {resp.status_code}: {msg}", flush=True)
+                        break
+                except Exception as ex:
+                    safe_ex = re.sub(r"key=[A-Za-z0-9._-]+", "key=***", str(ex))[:80]
+                    print(f"⚠️ [Nano Banana] {mdl} err: {safe_ex}", flush=True)
                     break
-                elif resp.status_code == 400 and use_img_cfg:
-                    continue
-                else:
-                    msg = resp.text[:90].replace("\n", " ")
-                    print(f"⚠️ [Nano Banana] {mdl} HTTP {resp.status_code}: {msg}", flush=True)
-                    break
-            except Exception as ex:
-                safe_ex = re.sub(r"key=[A-Za-z0-9._-]+", "key=***", str(ex))[:80]
-                print(f"⚠️ [Nano Banana] {mdl} err: {safe_ex}", flush=True)
-                break
 
     _STATE["fallback_flux"] += 1
     return False

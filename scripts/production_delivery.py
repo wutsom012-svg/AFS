@@ -230,20 +230,40 @@ def is_paid_image_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
     return str(source.get(USE_PAID_IMAGE_ENV_VAR) or "").strip().lower() == "true"
 
 
+def _split_paid_image_keys(raw: str) -> List[str]:
+    """Split comma/semicolon/newline-separated paid API keys into a deduplicated list."""
+    out: List[str] = []
+    for part in re.split(r"[,;\n]+", str(raw or "")):
+        tok = part.strip()
+        if tok and tok not in out:
+            out.append(tok)
+    return out
+
+
+def resolve_paid_image_api_keys(
+    explicit_key: Optional[str] = None,
+    env: Optional[Mapping[str, str]] = None,
+) -> List[str]:
+    """Resolve one or more paid image keys (comma-separated supported) ONLY when USE_PAID_IMAGE='true'."""
+    if not is_paid_image_enabled(env):
+        return []
+    if explicit_key is not None:
+        return _split_paid_image_keys(explicit_key)
+    source = os.environ if env is None else env
+    raw = (
+        str(source.get(PAID_IMAGE_ENV_VAR) or "").strip()
+        or str(source.get(PAID_IMAGE_FALLBACK_ENV_VAR) or "").strip()
+    )
+    return _split_paid_image_keys(raw)
+
+
 def resolve_paid_image_api_key(
     explicit_key: Optional[str] = None,
     env: Optional[Mapping[str, str]] = None,
 ) -> str:
-    """Resolve paid image key ONLY when USE_PAID_IMAGE='true': explicit -> GEMINI_IMAGE_PAID_KEY -> PAID_IMAGE_API_KEY."""
-    if not is_paid_image_enabled(env):
-        return ""
-    if explicit_key is not None:
-        return str(explicit_key).strip()
-    source = os.environ if env is None else env
-    return (
-        str(source.get(PAID_IMAGE_ENV_VAR) or "").strip()
-        or str(source.get(PAID_IMAGE_FALLBACK_ENV_VAR) or "").strip()
-    )
+    """Resolve primary paid image key ONLY when USE_PAID_IMAGE='true': explicit -> GEMINI_IMAGE_PAID_KEY -> PAID_IMAGE_API_KEY."""
+    keys = resolve_paid_image_api_keys(explicit_key=explicit_key, env=env)
+    return keys[0] if keys else ""
 
 
 def is_production_suite_enabled(mode_code: str) -> bool:

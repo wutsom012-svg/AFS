@@ -267,20 +267,40 @@ def is_paid_image_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
     return str(source.get(USE_PAID_IMAGE_ENV_VAR) or "").strip().lower() == "true"
 
 
+def _split_paid_image_keys(raw: str) -> List[str]:
+    """Split comma/semicolon/newline-separated paid API keys into a clean deduplicated list."""
+    out: List[str] = []
+    for part in re.split(r"[,;\n]+", str(raw or "")):
+        tok = part.strip()
+        if tok and tok not in out:
+            out.append(tok)
+    return out
+
+
+def resolve_paid_image_api_keys(
+    explicit_key: Optional[str] = None,
+    env: Optional[Mapping[str, str]] = None,
+) -> List[str]:
+    """Resolve one or more paid image API keys (comma-separated supported) ONLY when USE_PAID_IMAGE='true'."""
+    if not is_paid_image_enabled(env):
+        return []
+    if explicit_key is not None:
+        return _split_paid_image_keys(explicit_key)
+    source = os.environ if env is None else env
+    raw = (
+        str(source.get(PAID_IMAGE_ENV_VAR) or "").strip()
+        or str(source.get(PAID_IMAGE_FALLBACK_ENV_VAR) or "").strip()
+    )
+    return _split_paid_image_keys(raw)
+
+
 def resolve_paid_image_api_key(
     explicit_key: Optional[str] = None,
     env: Optional[Mapping[str, str]] = None,
 ) -> str:
-    """Resolve paid image API key ONLY when USE_PAID_IMAGE='true': explicit -> GEMINI_IMAGE_PAID_KEY -> PAID_IMAGE_API_KEY."""
-    if not is_paid_image_enabled(env):
-        return ""
-    if explicit_key is not None:
-        return str(explicit_key).strip()
-    source = os.environ if env is None else env
-    return (
-        str(source.get(PAID_IMAGE_ENV_VAR) or "").strip()
-        or str(source.get(PAID_IMAGE_FALLBACK_ENV_VAR) or "").strip()
-    )
+    """Resolve primary paid image API key ONLY when USE_PAID_IMAGE='true': explicit -> GEMINI_IMAGE_PAID_KEY -> PAID_IMAGE_API_KEY."""
+    keys = resolve_paid_image_api_keys(explicit_key=explicit_key, env=env)
+    return keys[0] if keys else ""
 
 
 def _resolve_paid_image_api_key(explicit_key: Optional[str] = None) -> str:
@@ -301,8 +321,8 @@ def generate_paid_cover_image(
     """Generate a 16:9 background cover using paid key ONLY when USE_PAID_IMAGE='true'."""
     if not is_paid_image_enabled():
         return False
-    eff_key = resolve_paid_image_api_key(api_key)
-    if not eff_key:
+    eff_keys = resolve_paid_image_api_keys(api_key)
+    if not eff_keys:
         return False
 
     pref_model = os.environ.get("PAID_IMAGE_MODEL", "").strip()
@@ -312,85 +332,86 @@ def generate_paid_cover_image(
     req_headers = {"User-Agent": "AnimeStudioFactory/14.1"}
     retry_delays = (1.0, 2.0)
 
-    for mdl in models_queue:
-        for use_img_cfg in (True, False):
-            gen_cfg: Dict[str, Any] = {"responseModalities": ["IMAGE"]}
-            if use_img_cfg:
-                gen_cfg["imageConfig"] = {"aspectRatio": ar_tag}
-            resp = None
-            req_failed = False
-            for attempt in range(len(retry_delays) + 1):
-                try:
-                    resp = requests.post(
-                        f"{API_BASE_GEMINI}/{mdl}:generateContent?key={eff_key}",
-                        headers=req_headers,
-                        json={
-                            "contents": [{"parts": [{"text": str(prompt or "").strip()}]}],
-                            "generationConfig": gen_cfg,
-                        },
-                        timeout=timeout,
-                    )
-                except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as ex:
-                    if attempt < len(retry_delays):
-                        time.sleep(retry_delays[attempt])
-                        continue
-                    print(
-                        f"⚠️ [AutoCover] {mdl} request error: {redact_key_error(ex)}",
-                        flush=True,
-                    )
-                    req_failed = True
-                    break
-                except Exception as ex:
-                    print(
-                        f"⚠️ [AutoCover] {mdl} request error: {redact_key_error(ex)}",
-                        flush=True,
-                    )
-                    req_failed = True
-                    break
-                if resp.status_code in _PAID_RETRYABLE_STATUSES and attempt < len(retry_delays):
-                    time.sleep(retry_delays[attempt])
-                    continue
-                break
-
-            if req_failed or resp is None:
-                break
-
-            if resp.status_code == 200:
-                try:
-                    payload = resp.json()
-                except Exception:
-                    break
-                img_b64: Optional[str] = None
-                for cand in payload.get("candidates") or []:
-                    for prt in ((cand or {}).get("content") or {}).get("parts") or []:
-                        if not isinstance(prt, dict) or prt.get("thought") is True:
-                            continue
-                        idata = prt.get("inlineData") or prt.get("inline_data") or {}
-                        data_val = idata.get("data")
-                        mime = str(idata.get("mimeType") or idata.get("mime_type") or "")
-                        if data_val and (not mime or mime.startswith("image/")):
-                            img_b64 = data_val
-                            break
-                    if img_b64:
-                        break
-                if img_b64:
+    for eff_key in eff_keys:
+        for mdl in models_queue:
+            for use_img_cfg in (True, False):
+                gen_cfg: Dict[str, Any] = {"responseModalities": ["IMAGE"]}
+                if use_img_cfg:
+                    gen_cfg["imageConfig"] = {"aspectRatio": ar_tag}
+                resp = None
+                req_failed = False
+                for attempt in range(len(retry_delays) + 1):
                     try:
-                        raw_bytes = base64.b64decode(img_b64)
-                        if _save_fitted_image(raw_bytes, p_out, size=size):
-                            return True
-                    except Exception as ex:
+                        resp = requests.post(
+                            f"{API_BASE_GEMINI}/{mdl}:generateContent?key={eff_key}",
+                            headers=req_headers,
+                            json={
+                                "contents": [{"parts": [{"text": str(prompt or "").strip()}]}],
+                                "generationConfig": gen_cfg,
+                            },
+                            timeout=timeout,
+                        )
+                    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as ex:
+                        if attempt < len(retry_delays):
+                            time.sleep(retry_delays[attempt])
+                            continue
                         print(
-                            f"⚠️ [AutoCover] failed saving image from {mdl}: {redact_key_error(ex)}",
+                            f"⚠️ [AutoCover] {mdl} request error: {redact_key_error(ex)}",
                             flush=True,
                         )
+                        req_failed = True
+                        break
+                    except Exception as ex:
+                        print(
+                            f"⚠️ [AutoCover] {mdl} request error: {redact_key_error(ex)}",
+                            flush=True,
+                        )
+                        req_failed = True
+                        break
+                    if resp.status_code in _PAID_RETRYABLE_STATUSES and attempt < len(retry_delays):
+                        time.sleep(retry_delays[attempt])
+                        continue
+                    break
+
+                if req_failed or resp is None:
+                    break
+
+                if resp.status_code == 200:
+                    try:
+                        payload = resp.json()
+                    except Exception:
+                        break
+                    img_b64: Optional[str] = None
+                    for cand in payload.get("candidates") or []:
+                        for prt in ((cand or {}).get("content") or {}).get("parts") or []:
+                            if not isinstance(prt, dict) or prt.get("thought") is True:
+                                continue
+                            idata = prt.get("inlineData") or prt.get("inline_data") or {}
+                            data_val = idata.get("data")
+                            mime = str(idata.get("mimeType") or idata.get("mime_type") or "")
+                            if data_val and (not mime or mime.startswith("image/")):
+                                img_b64 = data_val
+                                break
+                        if img_b64:
+                            break
+                    if img_b64:
+                        try:
+                            raw_bytes = base64.b64decode(img_b64)
+                            if _save_fitted_image(raw_bytes, p_out, size=size):
+                                return True
+                        except Exception as ex:
+                            print(
+                                f"⚠️ [AutoCover] failed saving image from {mdl}: {redact_key_error(ex)}",
+                                flush=True,
+                            )
+                    break
+                if resp.status_code == 400 and use_img_cfg:
+                    continue
+                print(
+                    f"⚠️ [AutoCover] {mdl} HTTP {resp.status_code}: {redact_key_error(resp.text)}",
+                    flush=True,
+                )
                 break
-            if resp.status_code == 400 and use_img_cfg:
-                continue
-            print(
-                f"⚠️ [AutoCover] {mdl} HTTP {resp.status_code}: {redact_key_error(resp.text)}",
-                flush=True,
-            )
-            break
     return False
 
 
@@ -706,7 +727,7 @@ def resolve_cover_image(
     if is_paid_image_enabled() and mode_code in LONGFORM_COVER_MODES and is_landscape and eff_key:
         prompt = build_paid_cover_prompt(mode_code, episode, title=title, scene_hint=scene_hint)
         paid_path = out_base / f"{safe_ep}_paid_bg.jpg"
-        if generate_paid_cover_image(prompt, paid_path, api_key=eff_key, size=size):
+        if generate_paid_cover_image(prompt, paid_path, api_key=paid_api_key, size=size):
             return paid_path, "paid_api"
 
     # (3) Clean raw scene image (pre-subtitle burn-in)
