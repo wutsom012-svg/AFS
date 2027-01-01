@@ -1174,13 +1174,13 @@
       const dimW = isListening ? activeDialogueWeight : 0;
 
       const brightness = isDialogueSpeaker
-        ? lerp(1.0, 1.05, focusW)
-        : (isListening ? lerp(1.0, 0.75, dimW) : 1.0);
+        ? 1.0
+        : (isListening ? lerp(1.0, 0.72, dimW) : 1.0);
       const saturate = isListening
         ? lerp(1.0, 0.86, dimW)
-        : (isDialogueSpeaker ? lerp(1.0, 1.04, focusW) : 1.0);
+        : (isDialogueSpeaker ? lerp(1.0, 1.03, focusW) : 1.0);
       const focusScale = isDialogueSpeaker
-        ? lerp(1.0, 1.04, focusW)
+        ? lerp(1.0, 1.03, focusW)
         : (isListening ? lerp(1.0, 0.985, dimW) : 1.0);
 
       return {
@@ -1659,32 +1659,33 @@
       dom.tagWrap.style.opacity = `${clamp01(localT / 0.2).toFixed(3)}`;
       dom.tagWrap.style.transform = `translate3d(0px, ${dropY.toFixed(2)}px, 0) rotate(${swayDeg.toFixed(2)}deg)`;
     } else if (tpl === 'two_shot_dialogue') {
-      // Dynamic shot framing cuts: crisp Close-up / Bust-up (1.24-1.30x) on active dialogue speaker,
-      // alternating smoothly with Two-shot (1.12-1.15x) & Medium establishing beats!
+      // Keep both dialogue characters anchored bottom-left and bottom-right throughout the entire exchange
+      // (never dropping the non-speaking character off-frame); active speaker brightness 1.0 / 1.03x, listener brightness 0.72.
       const leftChar = chars.find((c) => c.slot === 'left') || chars[0];
       const rightChar = chars.find((c) => c.slot === 'right') || chars[1];
+      const hasTwoChars = Boolean(leftChar && rightChar && chars.length >= 2);
       const slotBias = {};
       const anchorPct = {};
       if (leftChar) {
-        slotBias[leftChar.id] = chars.length === 1 ? 0 : -1;
-        anchorPct[leftChar.id] = chars.length === 1 ? 50 : 27;
+        slotBias[leftChar.id] = hasTwoChars ? -0.35 : 0;
+        anchorPct[leftChar.id] = hasTwoChars ? 42 : 50;
       }
       if (rightChar) {
-        slotBias[rightChar.id] = 1;
-        anchorPct[rightChar.id] = 72;
+        slotBias[rightChar.id] = 0.35;
+        anchorPct[rightChar.id] = 58;
       }
       const focusCam = computeSmoothFocusCamera(shot, tGlobal, slotBias, anchorPct);
 
-      const drift = lerp(-0.015, 0.025, easeInOutSine(prog));
-      const rigScale = focusCam.frameScale + drift;
-      const shiftX = -focusCam.biasX * (focusCam.pushZoom > 0.16 ? 115 : 42);
-      const shiftY = focusCam.pushZoom > 0.16 ? 26 : 6;
-      camX = lerp(-18, 18, easeInOutSine(prog)) + focusCam.biasX * 48;
+      const drift = lerp(-0.010, 0.018, easeInOutSine(prog));
+      const rigScale = hasTwoChars ? (1.035 + drift) : (focusCam.frameScale + drift);
+      const shiftX = hasTwoChars ? (-focusCam.biasX * 22) : (-focusCam.biasX * 42);
+      const shiftY = hasTwoChars ? 4 : 6;
+      camX = lerp(-14, 14, easeInOutSine(prog)) + focusCam.biasX * 24;
 
-      dom.camRig.style.transformOrigin = `${focusCam.originX.toFixed(1)}% ${focusCam.originY.toFixed(1)}%`;
+      dom.camRig.style.transformOrigin = hasTwoChars ? '50% 44%' : `${focusCam.originX.toFixed(1)}% ${focusCam.originY.toFixed(1)}%`;
       dom.camRig.style.transform = `translate3d(${shiftX.toFixed(2)}px, ${shiftY.toFixed(2)}px, 0) scale(${rigScale.toFixed(4)})`;
-      dom.bgImg.style.transform = `translate3d(${(-camX * 0.30).toFixed(2)}px, 0px, 0) scale(${lerp(1.03, 1.09, prog).toFixed(4)})`;
-      dom.bgImg.style.filter = focusCam.pushZoom > 0.16 ? 'blur(4.6px) brightness(0.86)' : 'blur(2.8px) brightness(0.92)';
+      dom.bgImg.style.transform = `translate3d(${(-camX * 0.28).toFixed(2)}px, 0px, 0) scale(${lerp(1.03, 1.08, prog).toFixed(4)})`;
+      dom.bgImg.style.filter = 'blur(2.8px) brightness(0.92)';
 
       if (leftChar) {
         const el = dom.heroChars[0];
@@ -1694,27 +1695,18 @@
         const scX = fL.focusScale * fL.popScale;
         const scY = scX * br.scaleY;
         setImgSrc(el, resolveChar(leftChar.id, fL.emotion));
-        el.style.left = chars.length === 1 ? '50%' : '310px';
+        el.style.left = hasTwoChars ? '240px' : '50%';
         el.style.bottom = '-125px';
         el.style.height = '940px';
         el.style.zIndex = fL.isDialogueSpeaker ? '32' : '30';
-        const leftW = estimateCharWidth(el, 940);
-        const leftX = chars.length === 1 ? (960 - leftW * 0.5 + w.dx) : (310 + w.dx + 10 * prog);
-        const edgeVisL = computeCloseupEdgeVisibility(
-          leftX,
-          leftW,
-          rigScale,
-          focusCam.originX,
-          shiftX,
-          chars.length === 1 || fL.isDialogueSpeaker || speakerState.activeType !== 'dialogue',
-        );
-        el.style.opacity = (w.op * edgeVisL).toFixed(3);
+        // Both two-shot characters stay anchored on-frame (never dropped/faded to 0)
+        el.style.opacity = Math.max(0.98, w.op).toFixed(3);
         el.style.filter = fL.isListening
           ? `brightness(${fL.brightness.toFixed(3)}) saturate(${fL.saturate.toFixed(3)}) drop-shadow(0 10px 14px rgba(20,12,6,0.24))`
           : `brightness(${fL.brightness.toFixed(3)}) saturate(${fL.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(20,12,6,0.34))`;
-        const baseX = chars.length === 1 ? `calc(-50% + ${w.dx.toFixed(2)}px)` : `${(w.dx + 10 * prog).toFixed(2)}px`;
+        const baseX = hasTwoChars ? `${(w.dx + 8 * prog).toFixed(2)}px` : `calc(-50% + ${w.dx.toFixed(2)}px)`;
         el.style.transform = `translate3d(${baseX}, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
-        charAnchors[leftChar.id] = { x: chars.length === 1 ? 1095 : 645, y: 235 };
+        charAnchors[leftChar.id] = { x: hasTwoChars ? 580 : 1095, y: 235 };
       }
 
       if (rightChar) {
@@ -1729,21 +1721,12 @@
         el.style.bottom = '-125px';
         el.style.height = '940px';
         el.style.zIndex = fR.isDialogueSpeaker ? '32' : '30';
-        const rightW = estimateCharWidth(el, 940);
-        const rightX = 1120 + w.dx - 10 * prog;
-        const edgeVisR = computeCloseupEdgeVisibility(
-          rightX,
-          rightW,
-          rigScale,
-          focusCam.originX,
-          shiftX,
-          fR.isDialogueSpeaker || speakerState.activeType !== 'dialogue',
-        );
-        el.style.opacity = (w.op * edgeVisR).toFixed(3);
+        // Both two-shot characters stay anchored on-frame (never dropped/faded to 0)
+        el.style.opacity = Math.max(0.98, w.op).toFixed(3);
         el.style.filter = fR.isListening
           ? `brightness(${fR.brightness.toFixed(3)}) saturate(${fR.saturate.toFixed(3)}) drop-shadow(0 10px 14px rgba(20,12,6,0.24))`
           : `brightness(${fR.brightness.toFixed(3)}) saturate(${fR.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(20,12,6,0.34))`;
-        el.style.transform = `translate3d(${(w.dx - 10 * prog).toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
+        el.style.transform = `translate3d(${(w.dx - 8 * prog).toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
         charAnchors[rightChar.id] = { x: 1475, y: 235 };
       }
 

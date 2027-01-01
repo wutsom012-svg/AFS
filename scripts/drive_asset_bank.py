@@ -46,6 +46,49 @@ REPO_SCAN_MAP = [
 TIME_TAGS = ("day", "night", "sunset", "evening", "morning", "dawn", "rain", "dark")
 
 
+MODE_CUTOUT_RE = re.compile(r"^(m\d{2})_([a-z0-9]+?)(?:_([a-z0-9]+))?$", re.IGNORECASE)
+
+
+def normalize_mode_cutout_prefix(mode: str) -> str:
+    """Normalize mode identifier (`6`, `'06'`, `'m06'`, `'mode06'`) to canonical `'m06'` prefix."""
+    raw = str(mode or "").strip().lower()
+    m = re.search(r"(\d{1,2})", raw)
+    if not m:
+        return ""
+    return f"m{int(m.group(1)):02d}"
+
+
+def format_mode_cutout_filename(mode: str, char_id: str, expr: str = "neutral", ext: str = ".png") -> str:
+    """Format standardized per-mode cutout PNG filename: `m06_<char>_<expr>.png`, `m07_<char>_<expr>.png`, `m12_<char>_<expr>.png`."""
+    prefix = normalize_mode_cutout_prefix(mode)
+    if not prefix:
+        raise ValueError(f"Invalid mode for cutout filename: {mode!r}")
+    c_clean = re.sub(r"[^a-z0-9]+", "", str(char_id or "").strip().lower())
+    if not c_clean:
+        raise ValueError(f"Invalid char_id for cutout filename: {char_id!r}")
+    e_clean = re.sub(r"[^a-z0-9]+", "", str(expr or "neutral").strip().lower()) or "neutral"
+    ext_clean = ext if str(ext).startswith(".") else f".{ext}"
+    return f"{prefix}_{c_clean}_{e_clean}{ext_clean.lower()}"
+
+
+def parse_mode_cutout_filename(file_name: str) -> Optional[Dict[str, str]]:
+    """Parse `mXX_<char>_<expr>.png` into `{mode_prefix, mode_code, char_id, actor, expr}` or None."""
+    stem = Path(str(file_name or "")).stem.strip().lower()
+    m = MODE_CUTOUT_RE.match(stem)
+    if not m:
+        return None
+    prefix = m.group(1).lower()
+    char_id = m.group(2).lower()
+    expr = (m.group(3) or "neutral").lower()
+    return {
+        "mode_prefix": prefix,
+        "mode_code": prefix[1:],
+        "char_id": char_id,
+        "actor": f"{prefix}_{char_id}",
+        "expr": expr,
+    }
+
+
 def parse_semantic_metadata(file_name: str, category: str, parent_hint: str = "", domain: str = "") -> Dict[str, Any]:
     p = Path(file_name)
     stem = p.stem
@@ -66,8 +109,15 @@ def parse_semantic_metadata(file_name: str, category: str, parent_hint: str = ""
     }
 
     if category == "characters":
-        pose_suffixes = ("_idle", "_step", "_talk", "_blink", "_walk", "_run", "_angry", "_shock", "_laugh", "_think", "_smirk", "_back", "_front", "_closeup", "_grab", "_ko")
-        if domain in ("anime_ref", "dharma_ref"):
+        pose_suffixes = ("_neutral", "_idle", "_step", "_talk", "_blink", "_walk", "_run", "_angry", "_shock", "_laugh", "_think", "_smirk", "_happy", "_smile", "_serious", "_tired", "_worried", "_back", "_front", "_closeup", "_grab", "_ko")
+        mode_parsed = parse_mode_cutout_filename(p.name)
+        if mode_parsed is not None:
+            actor = mode_parsed["actor"]
+            pose = "idle" if mode_parsed["expr"] == "neutral" else mode_parsed["expr"]
+            meta["mode_prefix"] = mode_parsed["mode_prefix"]
+            meta["mode_code"] = mode_parsed["mode_code"]
+            meta["char_id"] = mode_parsed["char_id"]
+        elif domain in ("anime_ref", "dharma_ref"):
             actor = low_stem
             pose = "ref"
         elif parent_hint and parent_hint.lower() not in ("characters", "active_rig", "anime", "dharma", "raw"):

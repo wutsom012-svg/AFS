@@ -84,16 +84,15 @@ on:
         type: boolean
         default: false
       game_mode:
-        description: '9. ธีมเกมฟิสิกส์ Canvas2D (random = สุ่ม 1 ใน 4 ธีมไวรัล)'
+        description: '9. ธีมเกมฟิสิกส์ Canvas2D (random = สุ่ม 1 ใน 3 ธีมไวรัล)'
         required: false
         type: choice
         default: 'random'
         options:
         - 'random'
-        - 'escaping_rings_timer'
-        - 'mega_rings_rainbow'
         - 'exp_wall_race'
-        - 'ramp_rank_drop'
+        - 'ring_escape'
+        - 'growing_ball_duel'
 permissions:
   contents: write
 

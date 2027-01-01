@@ -213,16 +213,31 @@ def pick_local_bgm(out_path, duration_sec: float = 60.0, category: str = "dharma
             pass
 
         if pick is None:
-            pool = []
-            for d in (bgm_root / cat, bgm_root):
-                if d.exists():
-                    pool.extend([
-                        p for p in d.iterdir()
-                        if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg") and p.stat().st_size > 15000
-                    ])
-            if not pool:
-                return False
-            pick = random.choice(pool)
+            kit_dir = Path(__file__).resolve().parent.parent / "assets" / "audio" / "bgm"
+            kit_pool = []
+            if kit_dir.exists():
+                preferred_names = (
+                    ("dharma_calm.mp3", "emotional_piano.mp3", "warm_nostalgic.mp3")
+                    if cat == "dharma"
+                    else ("mystery_history.mp3", "drama_tense.mp3", "boss_theme.mp3", "tense_clock.mp3")
+                )
+                for fn in preferred_names:
+                    cand = kit_dir / fn
+                    if cand.is_file() and cand.stat().st_size > 15000:
+                        kit_pool.append(cand)
+            if kit_pool:
+                pick = random.choice(kit_pool)
+            else:
+                pool = []
+                for d in (bgm_root / cat, bgm_root):
+                    if d.exists():
+                        pool.extend([
+                            p for p in d.iterdir()
+                            if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg") and p.stat().st_size > 15000
+                        ])
+                if not pool:
+                    return False
+                pick = random.choice(pool)
 
         dur = max(10.0, float(duration_sec or 60.0))
         p_out = Path(str(out_path))

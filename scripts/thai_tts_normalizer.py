@@ -171,5 +171,26 @@ def normalize_for_tts(
 
     s = _apply_mapping_single_pass(s, mapping)
 
+    # Normalize Thai exclamation spacing before TTS (e.g., เห้ยพีท -> เฮ้ย พีท)
+    s = normalize_thai_exclamations_for_tts(s)
+
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    return s
+
+
+_THAI_EXCLAMATION_SPACER_RULES = (
+    (re.compile(r"(?:เห้ย|เฮ้ย)(?=[\u0E00-\u0E7F])"), "เฮ้ย "),
+    (re.compile(r"(?<![ก-ฮ])(เฮ้|อ้าว|โอ๊ย|ว้าย|โห|เดี๋ยวนะ)(?=พีท|เมย์|ต้น|เณร|พี่|ครู|แม่|น้อง|นาย|เธอ)"), r"\1 "),
+)
+
+
+def normalize_thai_exclamations_for_tts(text: str) -> str:
+    """Normalize Thai exclamation pronunciation and spacing before TTS without altering subtitles."""
+    s = str(text or "")
+    if not s:
+        return ""
+    s = re.sub(r"เห้ย(?=\s|$)", "เฮ้ย", s)
+    for pat, repl in _THAI_EXCLAMATION_SPACER_RULES:
+        s = pat.sub(repl, s)
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s

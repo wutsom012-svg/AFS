@@ -118,31 +118,42 @@ def _parse_json_obj(raw: str) -> Dict[str, Any]:
     return parse_json_object(raw, "JSON สคริปต์ DHARMA_60S_PURE")
 
 
-def _generate_script_with_prompt1(topic: str) -> Dict[str, Any]:
-    from gemini_client import generate_content_with_rotation
+MODE10_CURATED_SUTTAS: Tuple[Tuple[str, str], ...] = (
+    ("กาลามสูตร", "AN 3.65 — หลักคิดอย่างมีสติก่อนเชื่อข้อมูลข่าวสารในยุคโซเชียล"),
+    ("กรณียเมตตสูตร", "Snp 1.8 — เมตตาภาวนาและใจที่อ่อนโยนไม่เบียดเบียนในวันที่โลกเร่งรีบ"),
+    ("มงคลสูตร", "Snp 2.4 — ชีวิตที่เป็นมงคลจากการคบคนดีและการวางใจให้ถูกทิศ"),
+    ("อัมพลัฏฐิกราหุโลวาทสูตร", "MN 61 — กระจกส่องใจตรวจสอบกาย วาจา ใจ ก่อนทำ ขณะทำ หลังทำ"),
+    ("ปัพพโตปมสูตร", "SN 3.25 — ความไม่ประมาทเมื่อเวลากำลังเคลื่อนผ่านเหมือนภูเขาหิน"),
+    ("อักโกสสูตร", "SN 7.2 — ศิลปะการไม่รับคำด่า เมื่อไม่รับของขวัญนั้นก็กลับคืนเจ้าของ"),
+    ("สัลลสูตร", "SN 36.6 — ลูกศรสองดอก แยกความเจ็บทางกายออกจากความทุกข์ที่ใจปรุงแต่ง"),
+)
 
-    keys = _get_gemini_keys()
-    if not keys:
-        raise RuntimeError("ไม่พบ GEMINI_API_KEYS สำหรับคิดสคริปต์ DHARMA_60S_PURE")
 
+def build_sutta_explainer_prompt(topic: str) -> str:
+    """Build the Mode 10 60-Second Sutta Explainer prompt teaching 1 Buddhist sutta per episode."""
     rules = PROMPT1_MD_PATH.read_text(encoding="utf-8") if PROMPT1_MD_PATH.exists() else ""
-    user_prompt = (
+    return (
         f"{rules}\n\n"
-        f"โจทย์คลิปธรรมะ 60 วินาทีตอนนี้: {topic}\n\n"
+        f"โจทย์คลิป 60 วินาทีรู้จักพระสูตรตอนนี้: {topic}\n\n"
+        "โครงสร้างบังคับ 6 ซีน (ห้ามขาด):\n"
+        "- ซีน 1 (Hook): บังคับเปิดด้วยประโยค \"วันนี้มาทำความรู้จัก [ชื่อพระสูตร] กันครับ\" แล้วเกริ่นสั้นๆ ว่าช่วยเรื่องอะไรในชีวิตจริง\n"
+        "- ซีน 2–3 (Core Teaching): อธิบายแก่นหลักธรรมของพระสูตรให้เข้าใจง่าย อบอุ่น แม่นยำ\n"
+        "- ซีน 4–5 (Everyday Example): ยกตัวอย่างเหตุการณ์จริงในชีวิตประจำวันยุคปัจจุบันที่จับต้องได้\n"
+        "- ซีน 6 (Closing Takeaway): ปิดด้วยข้อคิดจำง่าย 1 ประโยคที่นำไปใช้ได้ทันที\n\n"
         "ตอบกลับเป็น JSON OBJECT เดียวตามโครงสร้างนี้เท่านั้น (6 ซีน, ซีนละ 2 ช็อตในฟิลด์ shots รวม 12 ภาพสไตล์ภาพยนตร์สารคดีฟอร์มยักษ์แสงทอง-ครามอลังการ ห้าม 2D การ์ตูน ห้าม Stock Photo จืดๆ ห้ามวัดจีน ห้ามตัวละครต้น/เพื่อน):\n"
         "{\n"
-        '  "episode_id": "DHARMA60_AUTO",\n'
-        '  "title": "ชื่อคลิปภาษาไทยที่อบอุ่นชัดเจน",\n'
+        '  "episode_id": "SUTTA60_AUTO",\n'
+        '  "title": "ชื่อคลิปภาษาไทยที่ระบุชื่อพระสูตรชัดเจน",\n'
         '  "principle": "ชื่อหลักธรรมแกนกลางและคำอธิบายสั้นๆ",\n'
-        '  "sutta_ref": "ชื่อพระสูตรและรหัส (หากไม่แน่ใจให้ระบุว่า ยังไม่ยืนยัน)",\n'
+        '  "sutta_ref": "ชื่อพระสูตรและรหัส (เช่น MN 61 / SN 36.6 หากไม่แน่ใจให้ระบุว่า ยังไม่ยืนยัน)",\n'
         '  "audit_status": "HOLD — ร่างสคริปต์สำหรับตรวจทาน",\n'
         '  "scenes": [\n'
         "    {\n"
         '      "id": 1,\n'
         '      "time_range": "0-10s",\n'
-        '      "layer": "[ประยุกต์ปัจจุบัน]",\n'
+        '      "layer": "[สรุปความจากพระสูตร]",\n'
         '      "motion": "zoom_in | pan_left | zoom_out | pan_right | fade_out",\n'
-        '      "narration": "บทบรรยายภาษาไทยร่วมสมัย อบอุ่น สงบ (ห้ามมีแท็ก [..] ปน)",\n'
+        '      "narration": "วันนี้มาทำความรู้จัก [ชื่อพระสูตร] กันครับ ... (บทบรรยายภาษาไทยร่วมสมัย อบอุ่น สงบ ห้ามมีแท็ก [..] ปน)",\n'
         '      "shots": [\n'
         '        "English epic cinematic documentary film still shot 1 (dramatic golden moonlight/candlelight, ancient Thai/Indian Buddhist atmosphere, NO 2D cartoon, NO Chinese roof, no text)",\n'
         '        "English epic cinematic documentary film still shot 2 (different dramatic camera angle, no text)"\n'
@@ -151,6 +162,16 @@ def _generate_script_with_prompt1(topic: str) -> Dict[str, Any]:
         "  ]\n"
         "}\n"
     )
+
+
+def _generate_script_with_prompt1(topic: str) -> Dict[str, Any]:
+    from gemini_client import generate_content_with_rotation
+
+    keys = _get_gemini_keys()
+    if not keys:
+        raise RuntimeError("ไม่พบ GEMINI_API_KEYS สำหรับคิดสคริปต์ DHARMA_60S_PURE")
+
+    user_prompt = build_sutta_explainer_prompt(topic)
 
     def _validate(raw_t: str) -> Tuple[bool, Any, str]:
         data = _parse_json_obj(raw_t)
@@ -628,22 +649,6 @@ def _generate_epic_cinema_shot(prompt_en: str, out_jpg: Path, shot_global_idx: i
 
         if _vb.try_nvidia_nim_flux(cur_p, out_jpg, target_size=(1080, 1920), seed=310 + shot_global_idx * 17):
             return True
-        _idx_data = _vb.load_index()
-        _picked = _vb.select_bank_asset(
-            mode="dharma_60s_pure",
-            aspect_ratio="9:16",
-            scene_tags=_vb.extract_scene_tags(cur_p),
-            current_ep=1,
-            used_file_ids=set(),
-            index_data=_idx_data,
-            shot_idx=shot_global_idx,
-        )
-        if _picked is not None:
-            _item, _kb = _picked
-            if _vb.fetch_bank_image_to_path(_item, out_jpg, target_size=(1080, 1920)):
-                _vb.mark_bank_asset_used(str(_item["file_id"]), 1, _kb)
-                print(f"🏦 [Visual Bank Fallback] ช็อต #{shot_global_idx:02d} -> {_item['file_id']}", flush=True)
-                return True
     except Exception as ex:
         print(f"⚠️ [Fallback Image #{shot_global_idx}] {str(ex)[:90]}", flush=True)
     return False
@@ -669,6 +674,10 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
             bgm_path = bp
 
     if bgm_path is None:
+        kit_dharma = REPO_ROOT / "assets" / "audio" / "bgm" / "dharma_calm.mp3"
+        if kit_dharma.is_file() and kit_dharma.stat().st_size > 20000:
+            bgm_path = kit_dharma
+    if bgm_path is None:
         for cand_dir in (REPO_ROOT / "assets" / "bgm" / "dharma", REPO_ROOT / "assets" / "bgm"):
             if cand_dir.exists():
                 mp3s = [p for p in sorted(cand_dir.iterdir()) if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".ogg", ".m4a") and p.stat().st_size > 20000]
@@ -677,20 +686,21 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
                     break
 
     if bgm_path is None:
-        print("ℹ️ [Master WAV] ไม่พบไฟล์ BGM จริงใน assets/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
+        print("ℹ️ [Master WAV] ไม่พบไฟล์ BGM จริงใน assets/audio/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
 
     if voice_src.exists() and bgm_path and bgm_path.exists():
         dur = max(0.5, float(total_dur))
         fade_in_d = min(2.0, max(0.5, dur * 0.15))
         fade_out_d = min(3.0, max(0.8, dur * 0.15))
         fade_out_st = max(0.0, dur - fade_out_d)
+        # Voice-first sidechain auto-ducking (-20 dB under speech, smooth fade in/out)
         fc = (
             f"[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,loudnorm=I=-14.5:TP=-1.5:LRA=11,asplit=2[v_main][v_sc];"
             f"[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
             f"loudnorm=I=-16:TP=-2:LRA=11,"
             f"atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
             f"afade=t=in:st=0:d={fade_in_d:.2f},afade=t=out:st={fade_out_st:.3f}:d={fade_out_d:.2f},"
-            f"volume={float(bgm_vol):.3f}[b];"
+            f"volume={min(0.10, float(bgm_vol)):.3f}[b];"
             f"[b][v_sc]sidechaincompress=threshold=0.015:ratio=8.0:attack=25:release=600:makeup=1[b_duck];"
             f"[v_main][b_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.841:level=disabled[out]"
         )
@@ -1158,11 +1168,18 @@ def main() -> None:
     custom_prompt = (os.environ.get("CUSTOM_PROMPT") or os.environ.get("INPUT_CUSTOM_PROMPT") or "").strip()
     exec_stage = (os.environ.get("EXECUTION_STAGE") or os.environ.get("INPUT_EXECUTION_STAGE") or "FULL_VIDEO").strip().upper()
 
-    if (ep_query in ("EP01", "EP01_VERIFIED", "EP.1", "1") or (not ep_query and not custom_prompt)) and EP01_VERIFIED_PATH.exists():
+    if ep_query in ("EP01", "EP01_VERIFIED", "EP.1", "1") and not custom_prompt and EP01_VERIFIED_PATH.exists():
         print("📜 [DHARMA_60S_PURE] โหลดสคริปต์ EP.1 ฉบับผ่าน Audit 6/6 + 12 ช็อตภาพยนตร์สารคดีแสงทอง-คราม...", flush=True)
         script = json.loads(EP01_VERIFIED_PATH.read_text(encoding="utf-8"))
     else:
-        topic = custom_prompt or f"ตอนรหัส {ep_query} — หลักธรรมประยุกต์ชีวิตประจำวัน"
+        if custom_prompt:
+            topic = custom_prompt
+        elif ep_query and ep_query not in ("AUTO", "RANDOM", "LATEST", "NEXT"):
+            topic = f"ตอนรหัส {ep_query} — 60 วินาทีรู้จักพระสูตร ประยุกต์ชีวิตประจำวัน"
+        else:
+            sutta_name, sutta_desc = random.choice(MODE10_CURATED_SUTTAS)
+            topic = f"{sutta_name} ({sutta_desc})"
+        print(f"🪷 [Mode 10 Sutta Explainer] สร้างตอนใหม่: {topic}", flush=True)
         script = _generate_script_with_prompt1(topic)
 
     if exec_stage == "SCRIPT_ONLY_REVIEW":

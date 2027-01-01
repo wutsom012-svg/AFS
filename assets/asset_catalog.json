@@ -1,11 +1,11 @@
 {
   "version": "v9.3-asset-bank",
-  "generated_at": "2026-12-31T11:56:03Z",
+  "generated_at": "2027-01-01T03:06:48Z",
   "summary": {
-    "total_assets": 55,
-    "actors": 10,
-    "character_poses": 37,
-    "backgrounds": 0,
+    "total_assets": 64,
+    "actors": 14,
+    "character_poses": 45,
+    "backgrounds": 1,
     "props": 0,
     "comic_fx": 10,
     "legacy_unnamed_bgs": 0
@@ -28,7 +28,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/dharma.png",
         "drive_id": "",
-        "size_bytes": 199543
+        "size_bytes": 161736
       },
       "angry": {
         "name": "dharma_angry.png",
@@ -47,7 +47,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/dharma_angry.png",
         "drive_id": "",
-        "size_bytes": 28600
+        "size_bytes": 70647
       },
       "laugh": {
         "name": "dharma_laugh.png",
@@ -66,7 +66,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/dharma_laugh.png",
         "drive_id": "",
-        "size_bytes": 30217
+        "size_bytes": 75613
       },
       "step": {
         "name": "dharma_step.png",
@@ -85,7 +85,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/dharma_step.png",
         "drive_id": "",
-        "size_bytes": 192455
+        "size_bytes": 150914
       },
       "talk": {
         "name": "dharma_talk.png",
@@ -104,7 +104,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/dharma_talk.png",
         "drive_id": "",
-        "size_bytes": 183112
+        "size_bytes": 143343
       }
     },
     "friend": {
@@ -124,7 +124,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/friend.png",
         "drive_id": "",
-        "size_bytes": 236490
+        "size_bytes": 190944
       },
       "angry": {
         "name": "friend_angry.png",
@@ -143,7 +143,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/friend_angry.png",
         "drive_id": "",
-        "size_bytes": 246546
+        "size_bytes": 206927
       },
       "blink": {
         "name": "friend_blink.png",
@@ -162,7 +162,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/friend_blink.png",
         "drive_id": "",
-        "size_bytes": 216619
+        "size_bytes": 172860
       },
       "laugh": {
         "name": "friend_laugh.png",
@@ -181,7 +181,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/friend_laugh.png",
         "drive_id": "",
-        "size_bytes": 41112
+        "size_bytes": 97765
       },
       "shock": {
         "name": "friend_shock.png",
@@ -200,7 +200,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/friend_shock.png",
         "drive_id": "",
-        "size_bytes": 39710
+        "size_bytes": 96059
       },
       "step": {
         "name": "friend_step.png",
@@ -219,7 +219,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/friend_step.png",
         "drive_id": "",
-        "size_bytes": 237026
+        "size_bytes": 188226
       },
       "talk": {
         "name": "friend_talk.png",
@@ -238,7 +238,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/friend_talk.png",
         "drive_id": "",
-        "size_bytes": 222199
+        "size_bytes": 176589
       },
       "think": {
         "name": "friend_think.png",
@@ -257,7 +257,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/friend_think.png",
         "drive_id": "",
-        "size_bytes": 243530
+        "size_bytes": 204271
       },
       "ref": {
         "name": "friend.png",
@@ -278,6 +278,198 @@
         "size_bytes": 1043889
       }
     },
+    "m06_monk": {
+      "idle": {
+        "name": "m06_monk_neutral.png",
+        "stem": "m06_monk_neutral",
+        "category": "characters",
+        "tags": [
+          "m06",
+          "monk",
+          "neutral"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m06",
+        "mode_code": "06",
+        "char_id": "monk",
+        "actor": "m06_monk",
+        "pose": "idle",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/m06_monk_neutral.png",
+        "drive_id": "",
+        "size_bytes": 488772
+      },
+      "talk": {
+        "name": "m06_monk_talk.png",
+        "stem": "m06_monk_talk",
+        "category": "characters",
+        "tags": [
+          "m06",
+          "monk",
+          "talk"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m06",
+        "mode_code": "06",
+        "char_id": "monk",
+        "actor": "m06_monk",
+        "pose": "talk",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/m06_monk_talk.png",
+        "drive_id": "",
+        "size_bytes": 616372
+      }
+    },
+    "m06_nen": {
+      "idle": {
+        "name": "m06_nen_neutral.png",
+        "stem": "m06_nen_neutral",
+        "category": "characters",
+        "tags": [
+          "m06",
+          "nen",
+          "neutral"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m06",
+        "mode_code": "06",
+        "char_id": "nen",
+        "actor": "m06_nen",
+        "pose": "idle",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/m06_nen_neutral.png",
+        "drive_id": "",
+        "size_bytes": 510829
+      },
+      "talk": {
+        "name": "m06_nen_talk.png",
+        "stem": "m06_nen_talk",
+        "category": "characters",
+        "tags": [
+          "m06",
+          "nen",
+          "talk"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m06",
+        "mode_code": "06",
+        "char_id": "nen",
+        "actor": "m06_nen",
+        "pose": "talk",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/m06_nen_talk.png",
+        "drive_id": "",
+        "size_bytes": 491722
+      }
+    },
+    "m07_khao": {
+      "idle": {
+        "name": "m07_khao_neutral.png",
+        "stem": "m07_khao_neutral",
+        "category": "characters",
+        "tags": [
+          "m07",
+          "khao",
+          "neutral"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m07",
+        "mode_code": "07",
+        "char_id": "khao",
+        "actor": "m07_khao",
+        "pose": "idle",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/m07_khao_neutral.png",
+        "drive_id": "",
+        "size_bytes": 434012
+      },
+      "talk": {
+        "name": "m07_khao_talk.png",
+        "stem": "m07_khao_talk",
+        "category": "characters",
+        "tags": [
+          "m07",
+          "khao",
+          "talk"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m07",
+        "mode_code": "07",
+        "char_id": "khao",
+        "actor": "m07_khao",
+        "pose": "talk",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/m07_khao_talk.png",
+        "drive_id": "",
+        "size_bytes": 507077
+      }
+    },
+    "m07_pao": {
+      "idle": {
+        "name": "m07_pao_neutral.png",
+        "stem": "m07_pao_neutral",
+        "category": "characters",
+        "tags": [
+          "m07",
+          "pao",
+          "neutral"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m07",
+        "mode_code": "07",
+        "char_id": "pao",
+        "actor": "m07_pao",
+        "pose": "idle",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/m07_pao_neutral.png",
+        "drive_id": "",
+        "size_bytes": 433485
+      },
+      "talk": {
+        "name": "m07_pao_talk.png",
+        "stem": "m07_pao_talk",
+        "category": "characters",
+        "tags": [
+          "m07",
+          "pao",
+          "talk"
+        ],
+        "lighting": "neutral",
+        "is_legacy_name": false,
+        "mode_prefix": "m07",
+        "mode_code": "07",
+        "char_id": "pao",
+        "actor": "m07_pao",
+        "pose": "talk",
+        "angle": "front",
+        "source": "repo",
+        "domain": "dharma",
+        "local_path": "assets/characters/m07_pao_talk.png",
+        "drive_id": "",
+        "size_bytes": 522605
+      }
+    },
     "nen": {
       "idle": {
         "name": "nen.png",
@@ -295,7 +487,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/nen.png",
         "drive_id": "",
-        "size_bytes": 243088
+        "size_bytes": 203468
       },
       "angry": {
         "name": "nen_angry.png",
@@ -314,7 +506,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/nen_angry.png",
         "drive_id": "",
-        "size_bytes": 33290
+        "size_bytes": 77549
       },
       "laugh": {
         "name": "nen_laugh.png",
@@ -333,7 +525,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/nen_laugh.png",
         "drive_id": "",
-        "size_bytes": 36107
+        "size_bytes": 83245
       },
       "shock": {
         "name": "nen_shock.png",
@@ -352,7 +544,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/nen_shock.png",
         "drive_id": "",
-        "size_bytes": 36343
+        "size_bytes": 97774
       },
       "step": {
         "name": "nen_step.png",
@@ -371,7 +563,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/nen_step.png",
         "drive_id": "",
-        "size_bytes": 223842
+        "size_bytes": 182806
       },
       "talk": {
         "name": "nen_talk.png",
@@ -390,7 +582,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/nen_talk.png",
         "drive_id": "",
-        "size_bytes": 226468
+        "size_bytes": 184801
       },
       "think": {
         "name": "nen_think.png",
@@ -409,7 +601,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/nen_think.png",
         "drive_id": "",
-        "size_bytes": 34463
+        "size_bytes": 79823
       },
       "ref": {
         "name": "nen.png",
@@ -447,7 +639,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/ton.png",
         "drive_id": "",
-        "size_bytes": 206583
+        "size_bytes": 165378
       },
       "angry": {
         "name": "ton_angry.png",
@@ -466,7 +658,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/ton_angry.png",
         "drive_id": "",
-        "size_bytes": 223049
+        "size_bytes": 185177
       },
       "blink": {
         "name": "ton_blink.png",
@@ -485,7 +677,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/ton_blink.png",
         "drive_id": "",
-        "size_bytes": 188818
+        "size_bytes": 149537
       },
       "laugh": {
         "name": "ton_laugh.png",
@@ -504,7 +696,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/ton_laugh.png",
         "drive_id": "",
-        "size_bytes": 231856
+        "size_bytes": 190721
       },
       "shock": {
         "name": "ton_shock.png",
@@ -523,7 +715,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/ton_shock.png",
         "drive_id": "",
-        "size_bytes": 236113
+        "size_bytes": 199331
       },
       "step": {
         "name": "ton_step.png",
@@ -542,7 +734,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/ton_step.png",
         "drive_id": "",
-        "size_bytes": 212776
+        "size_bytes": 161516
       },
       "talk": {
         "name": "ton_talk.png",
@@ -561,7 +753,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/ton_talk.png",
         "drive_id": "",
-        "size_bytes": 195257
+        "size_bytes": 152933
       },
       "think": {
         "name": "ton_think.png",
@@ -580,7 +772,7 @@
         "domain": "dharma",
         "local_path": "assets/characters/ton_think.png",
         "drive_id": "",
-        "size_bytes": 214591
+        "size_bytes": 178871
       },
       "ref": {
         "name": "ton.png",
@@ -727,7 +919,24 @@
       }
     }
   },
-  "backgrounds": [],
+  "backgrounds": [
+    {
+      "name": "bg_temple_morning.jpg",
+      "stem": "bg_temple_morning",
+      "category": "backgrounds",
+      "tags": [
+        "temple",
+        "morning"
+      ],
+      "lighting": "morning",
+      "is_legacy_name": false,
+      "source": "repo",
+      "domain": "shared",
+      "local_path": "assets/backgrounds/bg_temple_morning.jpg",
+      "drive_id": "",
+      "size_bytes": 542368
+    }
+  ],
   "props": [],
   "comic_fx": [
     {

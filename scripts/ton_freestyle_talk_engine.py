@@ -411,17 +411,30 @@ def _synthesize_scene_voice_verified(text: str, speaker: str, out_wav: Path, key
     return dur, engine
 
 
+FINAL_TAIL_PAD_SEC = 0.60
+
+
 def _synthesize_cozy_bgm(dur_sec: float, out_wav: Path) -> bool:
     repo_root = Path(__file__).resolve().parent.parent
     cands: List[Path] = []
-    for d in (repo_root / "assets" / "bgm" / "dharma", repo_root / "assets" / "bgm"):
-        if d.exists():
-            cands.extend(
-                p for p in sorted(d.iterdir())
-                if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".ogg", ".m4a") and p.stat().st_size > 20_000
-            )
-        if cands:
-            break
+    # Prefer unified CC0 audio kit (`assets/audio/bgm/comedy_light.mp3`) first
+    try:
+        import audio_mastering as _am
+
+        kit_bgm = _am.resolve_audio_kit_bgm("comedy_light")
+        if kit_bgm and kit_bgm.is_file() and kit_bgm.stat().st_size > 20_000:
+            cands.append(kit_bgm)
+    except Exception:
+        pass
+    if not cands:
+        for d in (repo_root / "assets" / "audio" / "bgm", repo_root / "assets" / "bgm" / "dharma", repo_root / "assets" / "bgm"):
+            if d.exists():
+                cands.extend(
+                    p for p in sorted(d.iterdir())
+                    if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".ogg", ".m4a") and p.stat().st_size > 20_000
+                )
+            if cands:
+                break
     if not cands:
         return False
     src = random.choice(cands)
@@ -447,10 +460,27 @@ def _build_master_audio(scene_wavs: List[Path], out_wav: Path, work_dir: Path) -
     for d in durs:
         starts.append(cur)
         cur += d
-    total_dur = max(2.0, cur + 0.22)
+    total_dur = max(2.0, cur + FINAL_TAIL_PAD_SEC)
 
     voice_only = work_dir / "voice_concat.wav"
     _smc.concat_wav_files(scene_wavs, voice_only, list_file=work_dir / "concat_list.txt", channels=2)
+    # Pad final voice audio cleanly by +0.60s tail so the last Thai syllable is never clipped
+    voice_padded = work_dir / "voice_concat_padded.wav"
+    try:
+        r_pad = subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error",
+                "-i", str(voice_only),
+                "-af", f"apad=pad_dur={FINAL_TAIL_PAD_SEC:.2f}",
+                "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+                str(voice_padded),
+            ],
+            capture_output=True, text=True, timeout=60,
+        )
+        if r_pad.returncode == 0 and voice_padded.is_file() and voice_padded.stat().st_size > 4000:
+            voice_only = voice_padded
+    except Exception:
+        pass
 
     bgm_path = work_dir / "cozy_bgm.wav"
     if _synthesize_cozy_bgm(total_dur, bgm_path) and bgm_path.exists() and bgm_path.stat().st_size > 4000:
@@ -469,7 +499,7 @@ def _build_master_audio(scene_wavs: List[Path], out_wav: Path, work_dir: Path) -
             check=True,
         )
     else:
-        print("ℹ️ [Ton Freestyle] ไม่พบไฟล์ BGM จริงใน assets/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
+        print("ℹ️ [Ton Freestyle] ไม่พบไฟล์ BGM จริงใน assets/audio/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
         try:
             import shared_media_core as _smc
 
@@ -478,7 +508,7 @@ def _build_master_audio(scene_wavs: List[Path], out_wav: Path, work_dir: Path) -
             pass
         shutil.copyfile(voice_only, out_wav)
     m_rms = _wav_rms(out_wav)
-    print(f"🔊 [Master Audio Verified] {out_wav.name} | {total_dur:.2f}s | RMS={m_rms:.0f}", flush=True)
+    print(f"🔊 [Master Audio Verified] {out_wav.name} | {total_dur:.2f}s (+{FINAL_TAIL_PAD_SEC:.2f}s tail) | RMS={m_rms:.0f}", flush=True)
     assert m_rms > 120.0, f"❌ Master audio เงียบผิดปกติ (RMS={m_rms:.1f})"
     return starts, durs, total_dur
 

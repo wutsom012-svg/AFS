@@ -46,6 +46,14 @@ COOLDOWN_EPISODES = 5
 MIN_QC_SCORE_TO_SAVE = 8.0
 PHASH_DUP_MAX_DIST = 4
 
+# YouTube Monetization Protection:
+# Full-screen narrative / Ken-Burns modes MUST generate 100% fresh scenes every episode
+# (zero background reuse across videos). Visual Bank reuse is strictly restricted to:
+# 1) Per-mode transparent PNG character sprites (m06_*, m07_*, m12_*), and
+# 2) Recurring stage locations for 2.5D character drama modes (06, 07, 12).
+FULL_SCREEN_NARRATIVE_MODES: frozenset[str] = frozenset({"02", "03", "05", "09", "10", "11"})
+STAGE_REUSE_MODES: frozenset[str] = frozenset({"06", "07", "12"})
+
 KEN_BURNS_DIRECTIONS: Tuple[str, ...] = ("zoom_in", "zoom_out", "pan_left", "pan_right")
 _KB_OPPOSITES: Dict[str, str] = {
     "zoom_in": "zoom_out",
@@ -99,6 +107,9 @@ def normalize_bank_mode(mode: str) -> str:
         "PSYCH_COMEDY": "05",
         "PSYCH_COMEDY_2D": "05",
         "TON_FREESTYLE_TALK": "05",
+        "DHARMA_FRIENDS_2D": "06",
+        "WALK_TON_FRIEND": "06",
+        "WALK_NEN_DHARMA": "06",
         "SHADIAN": "07",
         "SHADIAN_2D": "07",
         "SHADIAN_ASSET_DIRECTOR": "07",
@@ -106,9 +117,26 @@ def normalize_bank_mode(mode: str) -> str:
         "PHYSICS_ASMR": "08",
         "ANIME": "09",
         "AUTO_ANIME": "09",
+        "DHARMA_60S_PURE": "10",
+        "DHARMA_STUDIO": "10",
+        "THAI_MV_2D": "11",
+        "THAI_MV_SHORTS": "11",
+        "MV11": "11",
+        "MODE12": "12",
+        "CUTOUT_LONGFORM_DRAMA": "12",
         "AUTO_COMPILATION": "92",
     }
     return aliases.get(up, up.lower())
+
+
+def is_full_screen_narrative_mode(mode: str) -> bool:
+    """Return True for full-screen narrative/Ken-Burns modes (02, 03, 05, 09, 10, 11) requiring 100% fresh scenes."""
+    return normalize_bank_mode(mode) in FULL_SCREEN_NARRATIVE_MODES
+
+
+def allows_visual_bank_scene_reuse(mode: str) -> bool:
+    """Return True ONLY for 2.5D character drama stage modes (06, 07, 12)."""
+    return normalize_bank_mode(mode) in STAGE_REUSE_MODES
 
 
 def load_index(index_path: Union[str, Path] = INDEX_PATH) -> Dict[str, Any]:
@@ -337,10 +365,35 @@ def plan_episode_shot_sources(
     fresh_ratio: float = DEFAULT_FRESH_RATIO,
     index_path: Union[str, Path] = INDEX_PATH,
 ) -> List[Dict[str, Any]]:
-    """Plan fresh (60-70%) vs bank (30-40%) shot sources, forcing fresh on opening/important/cover shots."""
+    """
+    Plan shot sources with YouTube Monetization Protection:
+    - Full-screen narrative / Ken-Burns modes (`02, 03, 05, 09, 10, 11`): ALWAYS 100% fresh scenes
+      (zero background reuse across episodes to prevent YouTube Reused Content flags).
+    - 2.5D character stage modes (`06, 07, 12`): allows stage reuse with 5-episode cooldown &
+      Ken Burns direction alternation.
+    """
     n = max(0, int(total_shots))
     if n == 0:
         return []
+
+    if is_full_screen_narrative_mode(mode):
+        prev_kb = ""
+        fresh_plan: List[Dict[str, Any]] = []
+        for i in range(n):
+            prompt_txt = str(scene_prompts[i]) if i < len(scene_prompts) else ""
+            tags = extract_scene_tags(prompt_txt)
+            kb_dir = next_ken_burns_direction(prev_dir=prev_kb, last_item_dir="", shot_idx=i)
+            prev_kb = kb_dir
+            fresh_plan.append({
+                "shot_index": i,
+                "source": "fresh",
+                "forced_fresh": True,
+                "bank_item": None,
+                "scene_tags": tags,
+                "ken_burns_dir": kb_dir,
+            })
+        return fresh_plan
+
     ratio = max(FRESH_RATIO_MIN, min(FRESH_RATIO_MAX, float(fresh_ratio)))
     min_fresh = max(1, int(round(n * ratio)))
     target_bank = max(0, n - min_fresh)
@@ -621,7 +674,11 @@ def generate_image_with_fallback(
     if try_nvidia_nim_flux(prompt, out_p, target_size=target_size, seed=seed):
         return {"ok": True, "source": "nvidia_nim", "ken_burns_dir": next_ken_burns_direction(prev_kb_dir, "", shot_idx), "bank_file_id": ""}
 
-    # 3) Visual Bank (mode-locked, aspect-locked, QC >= 8, 5-ep cooldown, no dup in episode)
+    # 3) Visual Bank (strictly restricted to 2.5D character stage modes: 06, 07, 12)
+    # Full-screen narrative / Ken-Burns modes (02, 03, 05, 09, 10, 11) enforce 100% fresh scenes.
+    if is_full_screen_narrative_mode(mode):
+        return {"ok": False, "source": "none", "ken_burns_dir": "", "bank_file_id": ""}
+
     idx_data = load_index(index_path)
     picked = select_bank_asset(
         mode=mode,
@@ -702,11 +759,15 @@ def preflight_image_quota_check(
     norm_mode = normalize_bank_mode(mode)
     deadline = min(float(max_seconds), 9.5)
     nvidia_available = bool(os.environ.get("NVIDIA_API_KEY", "").strip())
-    bank_eligible = count_eligible_assets(
-        norm_mode,
-        aspect_ratio,
-        current_ep=current_ep,
-        index_path=index_path,
+    bank_eligible = (
+        0
+        if is_full_screen_narrative_mode(norm_mode)
+        else count_eligible_assets(
+            norm_mode,
+            aspect_ratio,
+            current_ep=current_ep,
+            index_path=index_path,
+        )
     )
 
     cf_pool = smc.load_cf_accounts()

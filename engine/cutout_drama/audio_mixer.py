@@ -16,10 +16,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import io
+import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import time
 import wave
@@ -179,6 +182,10 @@ def normalize_mode12_tts_text(text: str) -> str:
 
     # Ensure zero artificial mid-word hyphens between Thai characters (causes choppy robotic prosody)
     s = re.sub(r"([\u0E00-\u0E7F])-([\u0E00-\u0E7F])", r"\1\2", s)
+    # Normalize Thai exclamation spacing before TTS (e.g. เห้ยพีท -> เฮ้ย พีท)
+    s = re.sub(r"เห้ย(?=\s|$)", "เฮ้ย", s)
+    s = re.sub(r"(?:เห้ย|เฮ้ย)(?=[\u0E00-\u0E7F])", "เฮ้ย ", s)
+    s = re.sub(r"(?<![ก-ฮ])(เฮ้|อ้าว|โอ๊ย|ว้าย|โห|เดี๋ยวนะ)(?=พีท|เมย์|ต้น|เณร|พี่|ครู|แม่|น้อง|นาย|เธอ)", r"\1 ", s)
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s
 
@@ -196,32 +203,45 @@ VOICE_CAST: Dict[str, Dict[str, str]] = {
 BGM_MOOD_POOL: Dict[str, List[str]] = {
     "warm_nostalgic": [
         "assets/bgm/drama/bgm_drama_01_Emotional_Piano.mp3",
+        "assets/audio/bgm/warm_nostalgic.mp3",
+        "assets/audio/bgm/emotional_piano.mp3",
         "assets/bgm/dharma/bgm_dharma_03_Calm_Sketch_for_Piano.mp3",
         "assets/bgm/dharma/bgm_dharma_01_River_Meditation.mp3",
     ],
     "emotional_piano": [
         "assets/bgm/drama/bgm_drama_01_Emotional_Piano.mp3",
         "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
+        "assets/audio/bgm/emotional_piano.mp3",
         "assets/bgm/dharma/bgm_dharma_04_Piano_Magic_Motive.mp3",
         "assets/bgm/dharma/bgm_dharma_02_Infinite_Peace.mp3",
     ],
     "study_focus": [
         "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
         "assets/bgm/drama/bgm_drama_01_Emotional_Piano.mp3",
+        "assets/audio/bgm/study_focus.mp3",
         "assets/bgm/dharma/bgm_dharma_02_Infinite_Peace.mp3",
         "assets/bgm/dharma/bgm_dharma_03_Calm_Sketch_for_Piano.mp3",
     ],
     "tense_clock": [
         "assets/bgm/drama/bgm_drama_03_Driving_Concern.mp3",
         "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
+        "assets/audio/bgm/tense_clock.mp3",
+        "assets/audio/bgm/drama_tense.mp3",
         "assets/bgm/dharma/bgm_dharma_04_Piano_Magic_Motive.mp3",
         "assets/bgm/anime/bgm_anime_03_Beginning_of_Conflict.mp3",
     ],
     "triumph": [
+        "assets/audio/bgm/boss_theme.mp3",
+        "assets/audio/bgm/emotional_piano.mp3",
         "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
         "assets/bgm/anime/bgm_anime_01_Strength_of_the_Titans.mp3",
         "assets/bgm/dharma/bgm_dharma_04_Piano_Magic_Motive.mp3",
     ],
+    "dharma_calm": ["assets/audio/bgm/dharma_calm.mp3", "assets/bgm/dharma/bgm_dharma_01_River_Meditation.mp3"],
+    "mystery_history": ["assets/audio/bgm/mystery_history.mp3", "assets/bgm/anime/bgm_anime_04_Dark_Hallway.mp3"],
+    "drama_tense": ["assets/audio/bgm/drama_tense.mp3", "assets/bgm/drama/bgm_drama_03_Driving_Concern.mp3"],
+    "comedy_light": ["assets/audio/bgm/comedy_light.mp3", "assets/bgm/comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3"],
+    "boss_theme": ["assets/audio/bgm/boss_theme.mp3", "assets/bgm/anime/bgm_anime_01_Strength_of_the_Titans.mp3"],
 }
 
 # Key rotation & per-key 429 cooldown tracker
@@ -243,6 +263,108 @@ def resolve_line_speaker_and_voice(
     if t_low == "narration" or s_low == "narrator" or s_low not in GEMINI_VOICE_CAST:
         return "narrator", GEMINI_VOICE_CAST["narrator"]["voice"]
     return s_low, GEMINI_VOICE_CAST[s_low]["voice"]
+
+
+def register_dynamic_cast_voice(
+    char_id: str,
+    gender: str = "male",
+    name: str = "",
+) -> Dict[str, str]:
+    """
+    Register a newly invented `> CAST:` character into Mode 12's TTS voice registries
+    strictly matching its `gender` (`male` -> Puck/Fenrir/Charon/Orus, `female` -> Aoede/Leda/Kore).
+    """
+    cid = re.sub(r"[^a-z0-9_]+", "_", str(char_id or "").strip().lower()).strip("_")
+    if not cid or cid == "narrator":
+        return dict(GEMINI_VOICE_CAST["narrator"])
+    g = str(gender or "male").strip().lower()
+    is_female = g in ("female", "f", "woman", "girl", "หญิง")
+    if cid in GEMINI_VOICE_CAST:
+        return dict(GEMINI_VOICE_CAST[cid])
+    male_pool = ("Fenrir", "Orus", "Charon", "Puck")
+    female_pool = ("Aoede", "Leda", "Kore")
+    idx = sum(ord(ch) for ch in cid)
+    if is_female:
+        g_voice = female_pool[idx % len(female_pool)]
+        entry = {
+            "voice": g_voice,
+            "gender": "female",
+            "persona": f"Thai female character {name or cid}",
+            "style_hint": "expressive female dialogue",
+        }
+        edge_entry = {"voice": "th-TH-PremwadeeNeural", "rate": "+10%", "pitch": "+2Hz"}
+    else:
+        g_voice = male_pool[idx % len(male_pool)]
+        entry = {
+            "voice": g_voice,
+            "gender": "male",
+            "persona": f"Thai male character {name or cid}",
+            "style_hint": "expressive male dialogue",
+        }
+        edge_entry = {"voice": "th-TH-NiwatNeural", "rate": "+10%", "pitch": "+1Hz"}
+    GEMINI_VOICE_CAST[cid] = entry
+    VOICE_CAST[cid] = edge_entry
+    return dict(entry)
+
+
+def bind_line_voice_state(
+    raw_line: Dict[str, Any],
+    *,
+    fallback_emotion: str = "neutral",
+    valid_chars: Optional[Dict[str, set]] = None,
+) -> Dict[str, Any]:
+    """
+    Reset speaker state per line and return an explicit, self-contained voice binding
+    so `narrator` can NEVER inherit a female character voice (e.g. `may`) from the preceding line.
+    """
+    raw_d = dict(raw_line or {})
+    raw_emo = str(raw_d.get("emotion") or fallback_emotion or "neutral").strip().lower() or "neutral"
+    if valid_chars is not None:
+        eff_valid = dict(valid_chars)
+        for cid in GEMINI_VOICE_CAST:
+            eff_valid.setdefault(cid, {"neutral", raw_emo})
+    else:
+        default_emos = {
+            "neutral", "happy", "shock", "angry", "sad", "smirk",
+            "determined", "serious", "thinking", "talk", raw_emo,
+        }
+        eff_valid = {cid: set(default_emos) for cid in GEMINI_VOICE_CAST}
+    enforced = enforce_narrator_speaker_rule(raw_d, valid_chars=eff_valid)
+    ln_type = str(enforced["type"]).strip().lower()
+    ln_speaker, voice_id = resolve_line_speaker_and_voice(enforced["speaker"], line_type=ln_type)
+    cast_cfg = GEMINI_VOICE_CAST.get(ln_speaker, GEMINI_VOICE_CAST["narrator"])
+    edge_cfg = VOICE_CAST.get(ln_speaker, VOICE_CAST["narrator"])
+    gender = str(cast_cfg.get("gender") or "male").strip().lower()
+    if ln_speaker == "narrator":
+        gender = "male"
+        voice_id = GEMINI_VOICE_CAST["narrator"]["voice"]
+    return {
+        "speaker": ln_speaker,
+        "type": ln_type,
+        "voice_id": voice_id,
+        "expected_gender": gender if gender in ("male", "female") else "male",
+        "edge_voice": str(edge_cfg.get("voice") or "th-TH-NiwatNeural"),
+        "text": str(enforced["text"]),
+        "emotion": str(enforced.get("emotion") or fallback_emotion or "neutral").strip().lower(),
+        "inline_sfx": list(enforced.get("inline_sfx") or []),
+    }
+
+
+def compute_line_tts_cache_key(
+    shot_id: str,
+    line_idx: int,
+    voice_id: str,
+    text: str,
+) -> Tuple[str, str]:
+    """
+    Compute deterministic line-level TTS cache key `(cache_stem, sha256_hex)` keyed by
+    `(shot_id, line_idx, sha256(voice + text))` so editing 1 line in script.md only regenerates that line.
+    """
+    clean_sid = re.sub(r"[^A-Za-z0-9_-]+", "_", str(shot_id or "shot")).strip("_") or "shot"
+    norm_voice = str(voice_id or "").strip()
+    norm_text = str(text or "").strip()
+    digest = hashlib.sha256(f"{norm_voice}|{norm_text}".encode("utf-8")).hexdigest()
+    return f"{clean_sid}_l{int(line_idx):02d}_{digest[:16]}", digest
 
 
 def get_gemini_api_keys(env: Optional[Dict[str, str]] = None) -> List[str]:
@@ -288,11 +410,11 @@ def build_gemini_tts_prompt(
     elif emo_low == "tired":
         tone = "brisk weary"
     elif emo_low in ("happy", "laugh", "proud") or mood_low == "triumph":
-        tone = "brisk bright"
+        tone = "brisk warm" if eff_speaker == "narrator" else "brisk bright"
     elif emo_low in ("determined", "serious", "stern") or tpl_low == "paper_slam_montage":
         tone = "brisk confident"
     elif emo_low == "smirk":
-        tone = "brisk playful"
+        tone = "brisk warm" if eff_speaker == "narrator" else "brisk playful"
     elif mood_low == "tense_clock":
         tone = "brisk tense"
     elif tpl_low == "spotlight_monologue" or mood_low == "emotional_piano":
@@ -606,7 +728,26 @@ def _bandpass_noise(noise: np.ndarray, lo_hz: float, hi_hz: float, sr: int) -> n
 
 
 def synthesize_sfx(cue: str, sr: int = SAMPLE_RATE) -> np.ndarray:
-    """Generate subtle, crisp procedural Foley SFX (paper slam, clock tick, pen write, chime, tag slide, heartbeat)."""
+    """Load crisp CC0 Foley SFX from `assets/audio/sfx/` first, with procedural fallback."""
+    clean_cue = re.sub(r"[^a-z0-9_]+", "_", str(cue or "").strip().lower()).strip("_")
+    if clean_cue:
+        for ext in (".wav", ".mp3"):
+            kit_path = REPO_ROOT / "assets" / "audio" / "sfx" / f"{clean_cue}{ext}"
+            if kit_path.is_file() and kit_path.stat().st_size > 1000:
+                try:
+                    if ext == ".wav":
+                        with wave.open(str(kit_path), "rb") as wf:
+                            in_sr = wf.getframerate() or sr
+                            n_ch = wf.getnchannels()
+                            frames = wf.readframes(wf.getnframes())
+                        arr = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+                        if n_ch > 1:
+                            arr = arr.reshape(-1, n_ch).mean(axis=1)
+                        return _resample_mono_float(arr, in_sr, sr)
+                    return _read_audio_mono_float(kit_path, sr=sr)
+                except Exception:
+                    pass
+
     rng = np.random.default_rng(abs(hash(cue)) % (2**31))
 
     if cue == "paper_slam":
@@ -996,24 +1137,99 @@ def _compute_turn_gap_sec(prev_line: Dict[str, Any], next_line: Dict[str, Any]) 
     return TURN_GAP_SAME_SPEAKER_SEC  # 0.16s
 
 
+def _load_cached_line_audio(
+    cache_dir: Path,
+    shot_id: str,
+    line_idx: int,
+    voice_id: str,
+    text: str,
+) -> Optional[Tuple[np.ndarray, float, str, Path]]:
+    """Return `(samples_48k, dur_sec, engine, cache_wav)` if an exact line-level cache entry exists."""
+    stem, digest = compute_line_tts_cache_key(shot_id, line_idx, voice_id, text)
+    wav_p = cache_dir / f"{stem}.wav"
+    meta_p = cache_dir / f"{stem}.meta.json"
+    if not (wav_p.is_file() and wav_p.stat().st_size > 200 and meta_p.is_file()):
+        return None
+    try:
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        if (
+            meta.get("shot_id") != str(shot_id)
+            or int(meta.get("line_idx", -1)) != int(line_idx)
+            or str(meta.get("voice_id") or "") != str(voice_id)
+            or str(meta.get("sha256") or "") != digest
+        ):
+            return None
+        with wave.open(str(wav_p), "rb") as wf:
+            sr = wf.getframerate() or SAMPLE_RATE
+            n_ch = wf.getnchannels()
+            frames = wf.readframes(wf.getnframes())
+        arr = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+        if n_ch > 1:
+            arr = arr.reshape(-1, n_ch).mean(axis=1)
+        if sr != SAMPLE_RATE:
+            arr = _resample_mono_float(arr, sr, SAMPLE_RATE)
+        dur = len(arr) / float(SAMPLE_RATE)
+        if dur <= 0.05:
+            return None
+        eng = str(meta.get("engine") or "cached_tts")
+        return arr, dur, eng, wav_p
+    except Exception:
+        return None
+
+
+def _save_cached_line_audio(
+    cache_dir: Path,
+    shot_id: str,
+    line_idx: int,
+    speaker: str,
+    voice_id: str,
+    text: str,
+    src_wav: Path,
+    engine: str,
+    dur_sec: float,
+) -> Optional[Path]:
+    """Persist synthesized line WAV + metadata into `_line_tts_cache` keyed by `(shot_id, line_idx, sha256(voice + text))`."""
+    if not src_wav.is_file():
+        return None
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    stem, digest = compute_line_tts_cache_key(shot_id, line_idx, voice_id, text)
+    wav_p = cache_dir / f"{stem}.wav"
+    meta_p = cache_dir / f"{stem}.meta.json"
+    shutil.copyfile(src_wav, wav_p)
+    meta = {
+        "shot_id": str(shot_id),
+        "line_idx": int(line_idx),
+        "speaker": str(speaker),
+        "voice_id": str(voice_id),
+        "sha256": digest,
+        "engine": str(engine),
+        "duration_sec": round(float(dur_sec), 3),
+    }
+    meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return wav_p
+
+
 def mix_chapter_audio(
     chapter: Dict[str, Any],
     work_dir: Path,
     allow_offline_fallback: bool = True,
+    *,
+    use_line_cache: bool = True,
 ) -> Dict[str, Any]:
     """
-    Synthesize all lines across all shots in a chapter with strict narrator vs. character voice
-    separation, join lines inside a shot with crisp 0.16s–0.20s turn-taking gaps, mix voice-first
-    48kHz track + sidechain-ducked local BGM + Foley SFX, and emit exact per-line timestamps for
-    subtitles + active-speaker cues.
+    Synthesize all lines across all shots in a chapter with strict per-line narrator vs. character
+    voice binding (zero voice bleed across consecutive lines), line-level TTS caching keyed by
+    `(shot_id, line_idx, sha256(voice + text))`, crisp 0.16s–0.20s turn-taking gaps, and -20 dB
+    sidechain-ducked local BGM + Foley SFX.
     """
     ch_id = int(chapter["chapter_id"])
     ch_dir = Path(work_dir) / f"ch{ch_id:02d}_audio"
     ch_dir.mkdir(parents=True, exist_ok=True)
+    line_cache_dir = Path(work_dir) / "_line_tts_cache"
 
     lead_in_sec = 0.35
     between_shot_pause_sec = 0.38
-    tail_out_sec = 0.55
+    tail_out_sec = 0.60
 
     voice_segments: List[Tuple[float, np.ndarray]] = []
     sfx_events: List[Tuple[float, str]] = []
@@ -1021,6 +1237,8 @@ def mix_chapter_audio(
 
     cursor = lead_in_sec
     engines_used = set()
+    cache_hits = 0
+    cache_misses = 0
     ch_bgm = str(chapter.get("bgm") or "warm_nostalgic")
 
     for shot in chapter["shots"]:
@@ -1043,23 +1261,48 @@ def mix_chapter_audio(
         shot_line_audio: List[Tuple[float, np.ndarray]] = []
 
         for li, raw_ln in enumerate(raw_lines):
-            enforced = enforce_narrator_speaker_rule(raw_ln)
-            ln_type = enforced["type"]
-            ln_speaker, voice_name = resolve_line_speaker_and_voice(enforced["speaker"], line_type=ln_type)
-            ln_text = enforced["text"]
-            ln_emotion = enforced.get("emotion") or fallback_emo
+            # Explicitly reset and bind speaker/voice state for EVERY single line (zero voice bleed)
+            bound = bind_line_voice_state(raw_ln, fallback_emotion=fallback_emo)
+            ln_speaker = bound["speaker"]
+            ln_type = bound["type"]
+            voice_name = bound["voice_id"]
+            ln_text = bound["text"]
+            ln_emotion = bound["emotion"]
 
             line_wav = ch_dir / f"{shot_id}_l{li:02d}_{ln_speaker}.wav"
-            samples, v_dur, eng = synthesize_shot_voice(
-                ln_text,
-                speaker=ln_speaker,
-                out_wav=line_wav,
-                allow_offline_fallback=allow_offline_fallback,
-                mood=shot_mood,
-                emotion=ln_emotion,
-                template=shot_tpl,
-                line_type=ln_type,
+            cached = (
+                _load_cached_line_audio(line_cache_dir, shot_id, li, voice_name, ln_text)
+                if use_line_cache
+                else None
             )
+            if cached is not None:
+                samples, v_dur, eng, cached_wav = cached
+                shutil.copyfile(cached_wav, line_wav)
+                cache_hits += 1
+            else:
+                cache_misses += 1
+                samples, v_dur, eng = synthesize_shot_voice(
+                    ln_text,
+                    speaker=ln_speaker,
+                    out_wav=line_wav,
+                    allow_offline_fallback=allow_offline_fallback,
+                    mood=shot_mood,
+                    emotion=ln_emotion,
+                    template=shot_tpl,
+                    line_type=ln_type,
+                )
+                if use_line_cache and line_wav.is_file():
+                    _save_cached_line_audio(
+                        line_cache_dir,
+                        shot_id=shot_id,
+                        line_idx=li,
+                        speaker=ln_speaker,
+                        voice_id=voice_name,
+                        text=ln_text,
+                        src_wav=line_wav,
+                        engine=eng,
+                        dur_sec=v_dur,
+                    )
             engines_used.add(eng)
 
             l_start = line_cursor
@@ -1067,6 +1310,14 @@ def mix_chapter_audio(
             voice_segments.append((l_start, samples))
             shot_line_audio.append((l_start - voice_start, samples))
             ln_f0 = _estimate_mode12_wav_f0(line_wav) if line_wav.exists() else 0.0
+
+            # Schedule inline line-level `[sfx=<sfx_id>]` stingers right at the exact beat of this line
+            for inline_ev in bound.get("inline_sfx") or []:
+                cue_id = str(inline_ev.get("sfx") or "").strip().lower()
+                if cue_id and cue_id != "none":
+                    pos_ratio = max(0.0, min(1.0, float(inline_ev.get("position_ratio", 0.0))))
+                    ev_t = l_start + (v_dur * pos_ratio)
+                    sfx_events.append((ev_t, cue_id))
 
             timed_line = {
                 "line_index": li,
@@ -1077,6 +1328,8 @@ def mix_chapter_audio(
                 "emotion": ln_emotion,
                 "voice": voice_name,
                 "engine": eng,
+                "cached": cached is not None,
+                "inline_sfx": list(bound.get("inline_sfx") or []),
                 "median_f0_hz": round(ln_f0, 1),
                 "start_sec": round(l_start, 3),
                 "end_sec": round(l_end, 3),
@@ -1108,8 +1361,8 @@ def mix_chapter_audio(
             )
 
             if li < len(raw_lines) - 1:
-                next_enforced = enforce_narrator_speaker_rule(raw_lines[li + 1])
-                gap = _compute_turn_gap_sec(enforced, next_enforced)
+                next_bound = bind_line_voice_state(raw_lines[li + 1], fallback_emotion=fallback_emo)
+                gap = _compute_turn_gap_sec(bound, next_bound)
                 line_cursor = l_end + gap
             else:
                 line_cursor = l_end
@@ -1167,11 +1420,11 @@ def mix_chapter_audio(
             voice_bus[idx:end_idx] += seg[:n]
             voice_activity[idx:end_idx] = 1.0
 
-    # Smooth sidechain ducking envelope (voice active -> BGM ducked >= 18 dB under speech)
+    # Smooth sidechain auto-ducking envelope (-20 dB under active speech: 0.22 -> 0.022 linear)
     smooth_win = max(1, int(SAMPLE_RATE * 0.35))
     kernel = np.ones(smooth_win, dtype=np.float32) / float(smooth_win)
     env_voice = np.convolve(voice_activity, kernel, mode="same")
-    bgm_gain_env = 0.22 - 0.13 * np.clip(env_voice, 0.0, 1.0)
+    bgm_gain_env = 0.22 - 0.198 * np.clip(env_voice, 0.0, 1.0)
 
     bgm_bus = np.zeros(total_samples, dtype=np.float32)
     bgm_path = resolve_bgm_path(ch_bgm)
@@ -1198,8 +1451,8 @@ def mix_chapter_audio(
         if n > 0:
             sfx_bus[idx:end_idx] += sfx_arr[:n]
 
-    # Voice-first master bus + gentle soft-clip limiter
-    master = voice_bus * 1.0 + bgm_bus * 0.85 + sfx_bus * 0.72
+    # Voice-first master bus: BGM ducked -20 dB under speech, SFX crisp at -7.5 dB (~0.42 linear)
+    master = voice_bus * 1.0 + bgm_bus * 0.85 + sfx_bus * 0.42
     master = np.tanh(master * 1.05) / math.tanh(1.05)
     master = _apply_edge_fades(master, fade_in_ms=40.0, fade_out_ms=250.0, sr=SAMPLE_RATE)
 
@@ -1212,6 +1465,9 @@ def mix_chapter_audio(
         "bgm": ch_bgm,
         "bgm_file": str(bgm_path) if bgm_path else "",
         "tts_engines": sorted(engines_used),
+        "sfx_events": [{"time_sec": round(t, 3), "sfx": c} for t, c in sfx_events],
+        "line_cache_hits": cache_hits,
+        "line_cache_misses": cache_misses,
         "sample_rate": SAMPLE_RATE,
         "audio_wav": str(chapter_wav),
         "duration_sec": round(total_dur, 3),

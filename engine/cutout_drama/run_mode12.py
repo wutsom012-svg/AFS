@@ -98,6 +98,26 @@ def run_pipeline(
         (out / "run_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return summary
 
+    # Auto-resolve / auto-cutout any custom `> CAST:` characters and register their gender-locked voices
+    if bible.get("cast"):
+        try:
+            _sc_dir = str(Path(__file__).resolve().parents[2] / "scripts")
+            if _sc_dir not in sys.path:
+                sys.path.insert(0, _sc_dir)
+            import auto_cast_builder as _acb
+
+            cast_res = _acb.ensure_script_cast_assets(
+                bible["cast"],
+                mode="12",
+                manifest=manifest,
+                asset_root=asset_root,
+                upload_to_bank=deliver,
+            )
+            summary["custom_cast"] = sorted(cast_res.keys())
+            print(f"🎭 [Mode 12 AutoCast] Resolved {len(cast_res)} custom character(s): {', '.join(summary['custom_cast'])}", flush=True)
+        except Exception as _ex:
+            print(f"⚠️ [Mode 12 AutoCast] skipped: {_ex}", flush=True)
+
     # Audio synthesis + chapter mixing (hard QC block when delivering live)
     audio_work = out / "_audio_work"
     chapter_timelines: List[Dict[str, Any]] = []
@@ -123,6 +143,7 @@ def run_pipeline(
         title=bible["title"],
         watermark_handle=watermark_handle,
         fps=fps,
+        target_minutes=int(target_minutes),
     )
     summary.update(render_res)
 

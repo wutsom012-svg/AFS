@@ -446,18 +446,13 @@ class TestMode08PhysicsFixes(unittest.TestCase):
                 blob = "\n".join(texts + [plan["title"], plan["caption"], plan["summary"]])
                 self.assertIsNone(phr.THAI_CHAR_RE.search(blob), f"Thai leaked in {mode}: {blob}")
 
-                if mode == "escaping_rings_timer":
+                if mode in ("ring_escape", "escaping_rings_timer"):
                     self.assertEqual(dbg["ringsCleared"], 20, dbg)
                     self.assertGreaterEqual(dbg["escapedWith"], 0.10, dbg)
                     self.assertLessEqual(dbg["escapedWith"], 0.80, dbg)
                     self.assertIn("CAN IT ESCAPE?", texts)
                     self.assertIn("20 RINGS IN 20 SECONDS", texts)
                     self.assertIn("ESCAPED!", texts)
-                elif mode == "mega_rings_rainbow":
-                    self.assertEqual(dbg["ringsCleared"], 320, dbg)
-                    self.assertGreaterEqual(dbg["reversingGapDuration"], 2.0, dbg)
-                    self.assertIn("LAST RING: REVERSING GAP", texts)
-                    self.assertIn("ALL 320 CLEARED", texts)
                 elif mode == "exp_wall_race":
                     self.assertEqual(dbg["winner"], "3X", dbg)
                     self.assertEqual(dbg["passiveDrainEvents"], 0, dbg)
@@ -466,14 +461,11 @@ class TestMode08PhysicsFixes(unittest.TestCase):
                     self.assertLessEqual(dbg["overtakeWall"], 30, dbg)
                     self.assertEqual(dbg["rightWalls"], 30, dbg)
                     self.assertIn("3X TEAM WINS!", texts)
-                elif mode == "ramp_rank_drop":
-                    self.assertGreaterEqual(dbg["winningAttempt"], 10, dbg)
-                    self.assertLessEqual(dbg["winningAttempt"], 15, dbg)
-                    self.assertEqual(dbg["bestTier"], 9, dbg)
-                    self.assertGreaterEqual(dbg["newBestCount"], 4, dbg)
-                    self.assertTrue(dbg["slowMoTriggered"], dbg)
-                    self.assertIn("SLOW-MO", texts)
-                    self.assertIn(f"DID YOU GUESS {dbg['winningAttempt']}?", texts)
+                elif mode == "growing_ball_duel":
+                    self.assertIn(dbg["winner"], ("CYAN", "MAGENTA"), dbg)
+                    self.assertGreaterEqual(dbg["totalClashes"], 4, dbg)
+                    self.assertIn("GROWING BALL DUEL", texts)
+                    self.assertIn(f"{dbg['winner']} WINS!", texts)
 
                 wm = dbg.get("watermark")
                 self.assertIsInstance(wm, dict, f"Missing watermark state in {mode}")
@@ -489,6 +481,13 @@ class TestMode08PhysicsFixes(unittest.TestCase):
                 self.assertGreaterEqual(wm["y"], wm["minY"])
                 self.assertLessEqual(wm["y"], wm["maxY"])
 
+        self.assertEqual(
+            phr.ARCADE_GAME_MODES,
+            ("exp_wall_race", "ring_escape", "growing_ball_duel"),
+        )
+        self.assertNotIn("ramp_rank_drop", phr.ARCADE_GAME_MODES)
+        self.assertNotEqual(phr.resolve_arcade_game_mode("ramp_rank_drop"), "ramp_rank_drop")
+
     def test_dvd_bouncing_watermark_physics_color_and_bounds(self) -> None:
         if not shutil.which("node"):
             self.skipTest("node required for DVD watermark simulation test")
@@ -496,9 +495,8 @@ class TestMode08PhysicsFixes(unittest.TestCase):
         eng_dir = ROOT / "engine" / "physics_arcade"
         for theme_file in (
             "theme_escaping_rings.js",
-            "theme_mega_rings.js",
             "theme_exp_wall_race.js",
-            "theme_ramp_rank_drop.js",
+            "theme_growing_ball_duel.js",
         ):
             src = (eng_dir / theme_file).read_text(encoding="utf-8")
             wm_idx = src.find("rt.drawWatermark(ctx);")

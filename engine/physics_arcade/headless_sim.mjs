@@ -9,11 +9,11 @@ const Core = require("./core.js");
 require("./theme_escaping_rings.js");
 require("./theme_mega_rings.js");
 require("./theme_exp_wall_race.js");
-require("./theme_ramp_rank_drop.js");
+require("./theme_growing_ball_duel.js");
 
 function parseArgs(argv) {
   const out = {
-    mode: "escaping_rings_timer",
+    mode: "ring_escape",
     fps: 60,
     seedBase: 42001,
     maxAttempts: 64,
@@ -33,7 +33,7 @@ function parseArgs(argv) {
 }
 
 function buildParamCandidates(mode, attemptIdx) {
-  if (mode === "escaping_rings_timer") {
+  if (mode === "ring_escape" || mode === "escaping_rings_timer") {
     const variants = [
       { gapBaseRad: 1.06, spinBase: 1.15, baseSpeed: 740, gravity: 420, holdSec: 3.4 },
       { gapBaseRad: 1.12, spinBase: 1.22, baseSpeed: 780, gravity: 380, holdSec: 3.4 },
@@ -58,9 +58,13 @@ function buildParamCandidates(mode, attemptIdx) {
     ];
     return variants[attemptIdx % variants.length];
   }
-  if (mode === "ramp_rank_drop") {
-    const base = Math.abs(Math.floor(attemptIdx));
-    return { targetAttempt: 10 + (base % 6), holdSec: 3.4 };
+  if (mode === "growing_ball_duel") {
+    const variants = [
+      { growPerWall: 2.15, growPerClash: 4.8, winRadius: 236, gravity: 560, holdSec: 3.2 },
+      { growPerWall: 2.35, growPerClash: 5.2, winRadius: 236, gravity: 540, holdSec: 3.2 },
+      { growPerWall: 1.95, growPerClash: 4.5, winRadius: 232, gravity: 580, holdSec: 3.2 },
+    ];
+    return variants[attemptIdx % variants.length];
   }
   return {};
 }

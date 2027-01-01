@@ -247,13 +247,15 @@ def prepare_stage_chapter_payload(chapter_timeline: Dict[str, Any]) -> Dict[str,
             c_type = str(c_copy.get("type") or ("narration" if spk == "narrator" else "dialogue")).strip().lower()
             emo = str(c_copy.get("emotion") or last_emo_by_spk.get(spk, "neutral")).strip().lower()
 
-            # Dynamic framing: punch into Close-up/Bust-up on active dialogue exchanges,
-            # alternating cleanly with Two-shot and Wide establishing beats
+            # Dynamic framing: keep `two_shot_dialogue` with 2+ characters cleanly anchored in
+            # `two_shot` throughout the exchange (never dropping the listener off-frame);
+            # punch into Close-up on solo/spotlight/group beats.
             if not c_copy.get("framing"):
-                if c_type == "dialogue" and spk != "narrator":
+                if tpl == "two_shot_dialogue" and char_count >= 2:
+                    c_copy["framing"] = "two_shot"
+                elif c_type == "dialogue" and spk != "narrator":
                     dialogue_turn += 1
-                    if tpl in ("group_classroom_pan", "two_shot_dialogue"):
-                        # Punch in to closeup on dialogue turns; breathe out to two_shot every 3rd turn
+                    if tpl == "group_classroom_pan":
                         c_copy["framing"] = "two_shot" if (dialogue_turn % 3 == 0 and char_count >= 2) else "closeup"
                     else:
                         c_copy["framing"] = "closeup"
@@ -440,6 +442,17 @@ def derive_thumbnail_headline(title: str) -> Tuple[str, str]:
     return (primary, kicker)
 
 
+def resolve_thumbnail_badge(target_minutes: int = 25, episode_tag: str = "EP.1") -> str:
+    """Only use 'เต็มเรื่อง' badge when target_minutes >= 5; otherwise use episode tag (e.g. 'EP.1')."""
+    try:
+        mins = int(target_minutes)
+    except (TypeError, ValueError):
+        mins = 1
+    if mins >= 5:
+        return "เต็มเรื่อง"
+    return str(episode_tag or "EP.1").strip() or "EP.1"
+
+
 def render_thumbnail_jpg(
     page,
     title: str,
@@ -460,7 +473,7 @@ def render_thumbnail_jpg(
     auto_headline, auto_kicker = derive_thumbnail_headline(title)
     eff_headline = str(headline or "").strip() or auto_headline
     eff_kicker = str(subtitle or "").strip() or auto_kicker
-    eff_badge = str(badge or "").strip() or "เต็มเรื่อง"
+    eff_badge = str(badge or "").strip() or "EP.1"
 
     preload = [
         f"{asset_base_uri}/backgrounds/{bg}.png",
@@ -502,6 +515,8 @@ def render_all_chapters(
     title: str,
     watermark_handle: str = "@mititamnan",
     fps: int = FPS,
+    target_minutes: int = 25,
+    episode_tag: str = "EP.1",
 ) -> Dict[str, Any]:
     """
     Render all chapters via a single Playwright Chromium session, concatenate losslessly via
@@ -513,6 +528,7 @@ def render_all_chapters(
 
     chapter_mp4s: List[Path] = []
     thumb_path = out / f"{slug}_thumb.jpg"
+    thumb_badge = resolve_thumbnail_badge(target_minutes=target_minutes, episode_tag=episode_tag)
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
@@ -544,7 +560,7 @@ def render_all_chapters(
             )
             chapter_mp4s.append(ch_mp4)
 
-        print(f"🖼️ [Mode 12] Rendering 16:9 Thumbnail -> {thumb_path.name}", flush=True)
+        print(f"🖼️ [Mode 12] Rendering 16:9 Thumbnail (badge={thumb_badge}) -> {thumb_path.name}", flush=True)
         render_thumbnail_jpg(
             page=page,
             title=title,
@@ -552,6 +568,7 @@ def render_all_chapters(
             asset_root=asset_root,
             out_jpg=thumb_path,
             watermark_handle=watermark_handle,
+            badge=thumb_badge,
         )
         browser.close()
 

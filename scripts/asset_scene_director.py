@@ -90,6 +90,24 @@ SHADIAN_VOICE_CAST: Dict[str, Dict[str, str]] = {
         "label": "ผู้เล่าเรื่อง",
         "style_hint": "Brisk warm young Thai male storyteller",
     },
+    "m07_pao": {
+        "voice": "Fenrir",
+        "gender": "male",
+        "edge_voice": "th-TH-NiwatNeural",
+        "edge_rate": "+11%",
+        "edge_pitch": "+3Hz",
+        "label": "เปา",
+        "style_hint": "Lively witty young Thai male office worker",
+    },
+    "m07_khao": {
+        "voice": "Orus",
+        "gender": "male",
+        "edge_voice": "th-TH-NiwatNeural",
+        "edge_rate": "+10%",
+        "edge_pitch": "+5Hz",
+        "label": "ข้าว",
+        "style_hint": "Snappy humorous young Thai male coworker",
+    },
     "ton": {
         "voice": "Fenrir",
         "gender": "male",
@@ -139,7 +157,7 @@ SHADIAN_VOICE_CAST: Dict[str, Dict[str, str]] = {
 
 _FEMALE_ACTOR_HINTS = ("may", "mom", "girl", "woman", "heroine", "female", "sister", "wife", "lady")
 _DEEP_MALE_ACTOR_HINTS = ("dharma", "boss", "kru", "teacher", "father", "dad", "monk", "elder", "chief", "master")
-_DEFAULT_CAST_PRIORITY = ("ton", "friend", "dharma", "nen")
+_DEFAULT_CAST_PRIORITY = ("m07_pao", "m07_khao", "ton", "friend", "dharma", "nen")
 
 
 def resolve_shadian_speaker_voice(speaker: str, *, scene_actors: Optional[List[Dict[str, Any]]] = None) -> Tuple[str, Dict[str, str]]:
@@ -152,6 +170,10 @@ def resolve_shadian_speaker_voice(speaker: str, *, scene_actors: Optional[List[D
     raw_str = str(speaker or "").strip()
     if any(k in raw_str for k in ("ผู้เล่า", "narrator", "บรรยาย")):
         return "narrator", dict(SHADIAN_VOICE_CAST["narrator"])
+    if any(k in raw_str for k in ("เปา", "pao")):
+        return "m07_pao", dict(SHADIAN_VOICE_CAST["m07_pao"])
+    if any(k in raw_str for k in ("ข้าว", "khao")):
+        return "m07_khao", dict(SHADIAN_VOICE_CAST["m07_khao"])
     if any(k in raw_str for k in ("เพื่อน", "บอล", "เพื่อนชาย")):
         return "friend", dict(SHADIAN_VOICE_CAST["friend"])
     if any(k in raw_str for k in ("เมย์", "หญิง", "สาว", "แม่")):
@@ -189,6 +211,42 @@ def resolve_shadian_speaker_voice(speaker: str, *, scene_actors: Optional[List[D
     return raw, prof
 
 
+def register_shadian_custom_cast(
+    cast_specs: List[Dict[str, Any]],
+    catalog: Optional[Dict[str, Any]] = None,
+    *,
+    upload_to_bank: bool = True,
+) -> Dict[str, Dict[str, Any]]:
+    """Auto-generate missing Mode 07 (`m07_*`) cutouts from `> CAST:` / `script['cast']` and bind gender voices."""
+    if not cast_specs:
+        return {}
+    try:
+        import auto_cast_builder as _acb
+
+        res = _acb.ensure_script_cast_assets(cast_specs, mode="07", upload_to_bank=upload_to_bank)
+    except Exception as ex:
+        print(f"⚠️ [Mode 07 AutoCast] {ex}", flush=True)
+        return {}
+
+    for cid, info in res.items():
+        v = info.get("voice") or {}
+        SHADIAN_VOICE_CAST[cid] = {
+            "gemini_voice": str(v.get("voice") or "Fenrir"),
+            "edge_voice": str(v.get("edge_voice") or "th-TH-NiwatNeural"),
+            "gender": str(v.get("gender") or info.get("gender") or "male"),
+            "edge_rate": "+12%",
+            "edge_pitch": "+0Hz",
+            "label": str(info.get("name") or cid),
+            "style_hint": f"Speak Thai as a {info.get('gender', 'male')} comedy character, expressive and lively",
+        }
+        if isinstance(catalog, dict) and info.get("emotions"):
+            chars_map = catalog.setdefault("characters", {})
+            c_entry = chars_map.setdefault(cid, {})
+            for expr, abs_p in info["emotions"].items():
+                c_entry[expr] = abs_p
+    return res
+
+
 def normalize_shadian_cast_and_scenes(
     script: Dict[str, Any],
     catalog: Dict[str, Any],
@@ -198,12 +256,15 @@ def normalize_shadian_cast_and_scenes(
     """
     Enforce consistent character casting, multi-speaker separation, and clean scene composition:
     - In USE_EXISTING_ONLY mode, locks all actors deterministically to real catalog characters
-      (preferring `ton`, `friend`, `dharma`, `nen`) so characters never vanish or morph mid-story.
+      (preferring `m07_pao`, `m07_khao`, `ton`, `friend`, `dharma`, `nen`) so characters never vanish or morph mid-story.
+    - Supports optional `cast` / `> CAST:` custom characters via auto_cast_builder with gender-locked voices.
     - Caps on-screen actors to <= 2 per scene for uncluttered visual readability.
     - Ensures each scene has an explicit `speaker` matching an active character or `narrator`,
       and prevents multi-character stories from collapsing into one monolithic voice.
     """
     out = dict(script)
+    if isinstance(script.get("cast"), list) and script["cast"]:
+        register_shadian_custom_cast(script["cast"], catalog, upload_to_bank=True)
     raw_scenes = [dict(sc) for sc in (script.get("scenes") or []) if isinstance(sc, dict)]
     chars_in_cat = catalog.get("characters") or {}
     available_actors = [a for a in _DEFAULT_CAST_PRIORITY if a in chars_in_cat and chars_in_cat[a]]
@@ -568,7 +629,13 @@ def _generate_empty_bg_with_flux(bg_prompt: str, out_path: Path) -> bool:
         print(f"⚠️ [Shadian BG FLUX] {str(ex)[:90]}", flush=True)
     return False
 
-def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bgm_vol: float = 0.13) -> Path:
+def _build_master_audio_wav(
+    out_dir: Path,
+    audio_dir: Path,
+    total_dur: float,
+    bgm_vol: float = 0.13,
+    sfx_events: Optional[List[Tuple[float, str]]] = None,
+) -> Path:
     # สร้าง _hf_project/master_audio.wav (44.1kHz stereo WAV) ตามสเปกของ hf_render_runner.mjs เป๊ะๆ
     master_wav = out_dir / "master_audio.wav"
     voice_src = audio_dir / "episode_voice_master.mp3"
@@ -597,6 +664,10 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
             bp = REPO_ROOT / bp
         if bp.exists():
             bgm_path = bp
+    if bgm_path is None:
+        kit_comedy = REPO_ROOT / "assets" / "audio" / "bgm" / "comedy_light.mp3"
+        if kit_comedy.is_file() and kit_comedy.stat().st_size > 10000:
+            bgm_path = kit_comedy
 
     if voice_src.exists() and bgm_path and bgm_path.exists():
         import audio_mastering as _am
@@ -616,6 +687,8 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
             capture_output=True, text=True,
         )
         if r.returncode == 0 and master_wav.exists() and master_wav.stat().st_size > 4000:
+            if sfx_events:
+                _am.mix_sfx_events_into_wav(master_wav, sfx_events, sfx_gain_db=-7.5)
             print(f"🔊 [Master WAV] มิกซ์เสียงพากย์ + Voice-First Ducking BGM ({bgm_path.name}, vol={eff_vol}) -> {master_wav.name}", flush=True)
             return master_wav
 
@@ -626,6 +699,13 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
             capture_output=True, text=True,
         )
         if r.returncode == 0 and master_wav.exists():
+            if sfx_events:
+                try:
+                    import audio_mastering as _am
+
+                    _am.mix_sfx_events_into_wav(master_wav, sfx_events, sfx_gain_db=-7.5)
+                except Exception:
+                    pass
             print(f"🔊 [Master WAV] แปลงเสียงพากย์ล้วน -> {master_wav.name} ({total_dur:.2f}s)", flush=True)
             return master_wav
 
@@ -1068,14 +1148,29 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     audio_dir.mkdir(parents=True, exist_ok=True)
 
     scenes = script.get("scenes") or []
-    texts = [normalize_thai_subtitle_spacing(str(sc.get("narration") or "")) for sc in scenes]
-    for sc, clean_t in zip(scenes, texts):
+    texts: List[str] = []
+    inline_sfx_by_scene: List[List[Dict[str, Any]]] = []
+    try:
+        import audio_mastering as _am_sfx
+    except Exception:
+        _am_sfx = None
+
+    for sc in scenes:
+        raw_narr = str(sc.get("narration") or "")
+        if _am_sfx is not None:
+            stripped_narr, inl_ev = _am_sfx.extract_inline_sfx_tags(raw_narr)
+        else:
+            stripped_narr, inl_ev = raw_narr, []
+        clean_t = normalize_thai_subtitle_spacing(stripped_narr)
         sc["narration"] = clean_t
+        texts.append(clean_t)
+        inline_sfx_by_scene.append(inl_ev)
 
     # Per-scene multi-voice synthesis (strict speaker separation, pure-Thai TTS + Audio QC hard block)
     turn_gap_sec = 0.18
     timings: List[Dict[str, Any]] = []
     audio_paths: List[Path] = []
+    sfx_events: List[Tuple[float, str]] = [(0.08, "whoosh_in")]
     t_cur = 0.0
     voices_summary: Dict[str, str] = {}
     qc_failures: List[str] = []
@@ -1093,6 +1188,15 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             qc_failures.append(f"scene#{i}({spk_key}): {eng_lbl}")
             continue
         dur = _probe_duration(ap)
+        sc_start = round(t_cur, 3)
+        sc_speech_end = round(t_cur + dur, 3)
+        shot_sfx = str(sc.get("sfx") or "").strip().lower()
+        if shot_sfx and shot_sfx != "none":
+            sfx_events.append((sc_start + 0.08, shot_sfx))
+        for inl in inline_sfx_by_scene[i - 1]:
+            cue_id = str(inl.get("sfx") or "").strip().lower()
+            if cue_id and cue_id != "none":
+                sfx_events.append((sc_start + dur * float(inl.get("position_ratio", 0.0)), cue_id))
         timings.append(
             {
                 "id": i,
@@ -1101,8 +1205,9 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
                 "voice_name": spk_prof["voice"],
                 "tts_engine": eng_lbl,
                 "narration": txt,
-                "start": round(t_cur, 3),
-                "end": round(t_cur + dur, 3),
+                "start": sc_start,
+                "speech_end": sc_speech_end,
+                "end": sc_speech_end,
                 "dur": round(dur, 3),
                 "audio": f"audio/{fname}",
             }
@@ -1116,6 +1221,13 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             + "; ".join(qc_failures)
         )
 
+    # Zero-black-frame transition lock: abut consecutive visual scene boundaries seamlessly
+    # so `timings[i]["end"] == timings[i + 1]["start"]` (ZERO gap / opacity-0 flash between scenes)
+    for t_idx in range(len(timings) - 1):
+        next_start = float(timings[t_idx + 1]["start"])
+        timings[t_idx]["end"] = round(next_start, 3)
+        timings[t_idx]["dur"] = round(max(0.05, next_start - float(timings[t_idx]["start"])), 3)
+
     master_mp3_p = audio_dir / "episode_voice_master.mp3"
     _concat_scene_mp3s_with_gaps(
         audio_paths,
@@ -1128,7 +1240,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     padded_target = round(t_cur + (FINAL_TAIL_PAD_SEC if timings else 0.0), 3)
     total_dur = round(max(padded_target, master_dur), 3) if master_dur > 0.5 else padded_target
     if timings and total_dur > timings[-1]["start"] + 0.1:
-        timings[-1]["speech_end"] = round(max(timings[-1]["end"], speech_end_dur), 3)
+        timings[-1]["speech_end"] = round(max(timings[-1]["speech_end"], speech_end_dur), 3)
         timings[-1]["end"] = round(total_dur, 3)
         timings[-1]["dur"] = round(max(0.05, total_dur - timings[-1]["start"]), 3)
 
@@ -1217,7 +1329,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
                                 "asset_type": "sprite",
                                 "name": f"{a_name}_{a_pose}",
                                 "target_path": sprite_target_rel,
-                                "style_prompt": f"2D chibi Thai character sprite '{a_name}' pose '{a_pose}', clean transparent PNG cutout, dark brown outline, no white sticker border",
+                                "style_prompt": f"2D anime Thai character sprite '{a_name}' pose '{a_pose}', clean transparent PNG cutout, dark ink outline, no white sticker border",
                             }
                         )
                 continue
@@ -1245,8 +1357,9 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             if spk_badge_lbl and active_spk != "narrator"
             else ""
         )
+        init_cls = " active" if idx == 1 else ""
         rendered_scenes_html.append(
-            f'<section class="shadian-scene" id="scene-{idx}" data-speaker="{active_spk}" data-start="{tm["start"]}" data-end="{tm["end"]}">\n'
+            f'<section class="shadian-scene{init_cls}" id="scene-{idx}" data-speaker="{active_spk}" data-start="{tm["start"]}" data-end="{tm["end"]}">\n'
             f'  <div class="camera-world">\n'
             f'    <div class="bg-layer" style="{bg_style}"></div>\n'
             f'    <div class="scene-scrim"></div>\n'
@@ -1272,6 +1385,13 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     subtitle_bar_html = '<div id="plain-subtitle-bar" class="plain-subtitle-bar"></div>' if show_subs else ""
 
     title_txt = str(script.get("title") or "Shadian 2D Story")
+    hanging_card_html = (
+        f'<div id="hanging-title-card" class="hanging-title-card">'
+        f'<div class="hanging-string"></div>'
+        f'<div class="hanging-badge">SHADIAN 2.5D</div>'
+        f'<div class="hanging-title">{title_txt}</div>'
+        f'</div>'
+    )
     html_str = f"""<!doctype html>
 <html lang="th">
 <head>
@@ -1282,26 +1402,37 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
 <style>
   * {{ box-sizing:border-box; margin:0; padding:0; }}
   html, body {{ width:1080px; height:1920px; overflow:hidden; background:#090d16; font-family:'Kanit','Loma',sans-serif; }}
-  .shadian-scene {{ position:fixed; inset:0; width:1080px; height:1920px; opacity:0; visibility:hidden; }}
-  .shadian-scene.active {{ opacity:1; visibility:visible; }}
+  .shadian-scene {{ position:fixed; inset:0; width:1080px; height:1920px; opacity:0; visibility:hidden; z-index:1; }}
+  .shadian-scene.active {{ opacity:1; visibility:visible; z-index:5; }}
   .camera-world {{ position:absolute; inset:0; transform-origin:center center; will-change:transform; }}
   .bg-layer {{ position:absolute; inset:-48px; background-size:cover; background-position:center; z-index:10; }}
-  .scene-scrim {{ position:absolute; inset:0; z-index:14; pointer-events:none; background:linear-gradient(to top, rgba(8,12,22,0.88) 0%, rgba(8,12,22,0.38) 24%, rgba(8,12,22,0.0) 48%); }}
+  .scene-scrim {{ position:absolute; inset:0; z-index:14; pointer-events:none; background:linear-gradient(to top, rgba(8,12,22,0.88) 0%, rgba(8,12,22,0.34) 24%, rgba(8,12,22,0.0) 48%); }}
   .mid-actors {{ position:absolute; inset:0; z-index:20; pointer-events:none; }}
-  .fg-prop {{ position:absolute; left:50%; bottom:12%; transform:translateX(-50%); width:90%; max-height:36%; object-fit:contain; z-index:28; filter:drop-shadow(0 12px 24px rgba(0,0,0,0.42)); }}
+  .fg-prop {{ position:absolute; left:50%; bottom:18%; transform:translateX(-50%) scale(0.95); width:84%; max-height:34%; object-fit:contain; z-index:28; filter:drop-shadow(0 12px 24px rgba(0,0,0,0.42)); }}
   .fg-actors {{ position:absolute; inset:0; z-index:35; pointer-events:none; }}
-  .actor-sprite {{ position:absolute; bottom:26%; object-fit:contain; transform-origin:center bottom; opacity:1; transition:filter 0.2s ease; }}
-  .actor-sprite.is-speaking {{ z-index:32; opacity:1; filter:brightness(1.04) saturate(1.04) drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
-  .actor-sprite.is-listening {{ z-index:18; opacity:1; filter:brightness(0.65) saturate(0.85) drop-shadow(0 8px 14px rgba(0,0,0,0.28)); }}
+  /* Mode 12-parity bottom-anchored 2.5D sprites (anchored cleanly at bottom:0, never floating mid-screen) */
+  .actor-sprite {{ position:absolute; bottom:0; object-fit:contain; object-position:bottom center; transform-origin:center bottom; opacity:1; transition:filter 0.2s ease; }}
+  .actor-sprite.is-speaking {{ z-index:32; opacity:1; filter:brightness(1.0) saturate(1.03) drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
+  .actor-sprite.is-listening {{ z-index:18; opacity:1; filter:brightness(0.72) saturate(0.85) drop-shadow(0 8px 14px rgba(0,0,0,0.28)); }}
   .actor-sprite.is-neutral {{ z-index:24; opacity:1; filter:drop-shadow(0 10px 16px rgba(0,0,0,0.28)); }}
-  .slot-center_mid {{ left:50%; transform:translateX(-50%); height:40%; max-width:72%; }}
-  .slot-left_mid {{ left:5%; height:36%; max-width:45%; }}
-  .slot-right_mid {{ right:5%; height:36%; max-width:45%; }}
-  .slot-left_fg {{ left:2%; bottom:21%; height:42%; max-width:47%; }}
-  .slot-right_fg {{ right:2%; bottom:21%; height:42%; max-width:47%; }}
-  .slot-closeup_center {{ left:50%; bottom:22%; transform:translateX(-50%); height:48%; max-width:76%; }}
+  .slot-center_mid {{ left:50%; transform:translateX(-50%); height:47%; max-width:74%; }}
+  .slot-left_mid {{ left:2%; height:44%; max-width:48%; }}
+  .slot-right_mid {{ right:2%; height:44%; max-width:48%; }}
+  .slot-left_fg {{ left:1%; bottom:0; height:48%; max-width:49%; }}
+  .slot-right_fg {{ right:1%; bottom:0; height:48%; max-width:49%; }}
+  .slot-closeup_center {{ left:50%; bottom:0; transform:translateX(-50%); height:52%; max-width:78%; }}
+  .hanging-title-card {{
+    position:fixed; top:110px; left:50%; transform:translateX(-50%); z-index:68;
+    width:82%; max-width:860px; padding:22px 28px; border-radius:20px;
+    background:rgba(255, 250, 240, 0.94); border:2px solid rgba(217, 169, 86, 0.85);
+    box-shadow:0 16px 36px rgba(8, 12, 22, 0.45); text-align:center; pointer-events:none;
+    transform-origin:top center;
+  }}
+  .hanging-string {{ position:absolute; top:-110px; left:50%; width:3px; height:110px; background:rgba(217,169,86,0.85); transform:translateX(-50%); }}
+  .hanging-badge {{ display:inline-block; padding:4px 16px; border-radius:999px; background:#0f172a; color:#fde047; font-size:20px; font-weight:700; letter-spacing:1.5px; margin-bottom:10px; }}
+  .hanging-title {{ color:#1e293b; font-size:36px; font-weight:700; line-height:1.3; }}
   .speaker-pill {{
-    position:absolute; left:64px; bottom:25.5%; z-index:62;
+    position:absolute; left:64px; bottom:24.5%; z-index:62;
     padding:8px 24px; border-radius:999px;
     background:rgba(15,23,42,0.88); color:#fde047;
     border:2px solid rgba(250,204,21,0.72);
@@ -1309,7 +1440,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     box-shadow:0 8px 20px rgba(0,0,0,0.45);
   }}
   .plain-subtitle-bar {{
-    position:absolute; left:50%; transform:translateX(-50%); bottom:16%;
+    position:absolute; left:50%; transform:translateX(-50%); bottom:15%;
     width:88%; max-width:940px; z-index:60; pointer-events:none;
     background:rgba(12, 16, 28, 0.86);
     border:1.5px solid rgba(255, 255, 255, 0.14);
@@ -1324,20 +1455,37 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
 </style>
 </head>
 <body>
-  <div id="ep_stage" data-composition-id="ep_stage" data-start="0" data-duration="{total_dur}" style="position:fixed;inset:0;width:1080px;height:1920px;overflow:hidden;">{"".join(rendered_scenes_html)}{subtitle_bar_html}</div>
+  <div id="ep_stage" data-composition-id="ep_stage" data-start="0" data-duration="{total_dur}" style="position:fixed;inset:0;width:1080px;height:1920px;overflow:hidden;">{"".join(rendered_scenes_html)}{hanging_card_html}{subtitle_bar_html}</div>
   <script>
     (function () {{
       var scenes = Array.from(document.querySelectorAll(".shadian-scene"));
       var subtitleCues = {subtitle_cues_json};
       var subBar = document.getElementById("plain-subtitle-bar");
+      var hangCard = document.getElementById("hanging-title-card");
       var totalDur = {total_dur};
+      function resolveActiveSceneIndex(t) {{
+        if (!scenes.length) return -1;
+        var chosen = 0;
+        for (var i = 0; i < scenes.length; i++) {{
+          var s = Number(scenes[i].dataset.start || 0);
+          var e = Number(scenes[i].dataset.end || 0);
+          if (t >= s && t < e) {{
+            return i;
+          }}
+          if (t >= s) {{
+            chosen = i;
+          }}
+        }}
+        return chosen;
+      }}
       function syncScene(t) {{
         window.__HF_TIME__ = t;
+        var activeIdx = resolveActiveSceneIndex(t);
         for (var i = 0; i < scenes.length; i++) {{
           var sc = scenes[i];
           var s = Number(sc.dataset.start || 0);
           var e = Number(sc.dataset.end || 0);
-          var on = (t >= s && t < e) || (i === scenes.length - 1 && t >= s);
+          var on = (i === activeIdx);
           sc.classList.toggle("active", on);
           if (on) {{
             var localT = Math.max(0, t - s);
@@ -1346,22 +1494,41 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             var world = sc.querySelector(".camera-world");
             if (world) {{
               // Subtle, organic camera drift (no chaotic screen shake)
-              var camScale = 1.0 + 0.028 * p;
-              var camX = Math.sin(t * 0.65) * 6.0;
-              var camY = Math.cos(t * 0.48) * 4.0;
+              var camScale = 1.0 + 0.025 * p;
+              var camX = Math.sin(t * 0.65) * 5.0;
+              var camY = Math.cos(t * 0.48) * 3.5;
               world.style.transform = "translate3d(" + camX.toFixed(2) + "px," + camY.toFixed(2) + "px,0) scale(" + camScale.toFixed(4) + ")";
             }}
             var spkSprites = sc.querySelectorAll(".actor-sprite.is-speaking");
             for (var k = 0; k < spkSprites.length; k++) {{
-              var bob = Math.sin(localT * 7.5) * 5.0;
+              var bob = Math.sin(localT * 6.5) * 3.5;
               var isCenter = spkSprites[k].className.indexOf("center") !== -1;
-              spkSprites[k].style.transform = (isCenter ? "translateX(-50%) " : "") + "translateY(" + (-6 + bob).toFixed(2) + "px) scale(1.06)";
+              spkSprites[k].style.transform = (isCenter ? "translateX(-50%) " : "") + "translateY(" + (-3 + bob).toFixed(2) + "px) scale(1.03)";
             }}
             var lstSprites = sc.querySelectorAll(".actor-sprite.is-listening");
             for (var m = 0; m < lstSprites.length; m++) {{
               var isCenterL = lstSprites[m].className.indexOf("center") !== -1;
-              lstSprites[m].style.transform = (isCenterL ? "translateX(-50%) " : "") + "translateY(8px) scale(0.92)";
+              lstSprites[m].style.transform = (isCenterL ? "translateX(-50%) " : "") + "translateY(0px) scale(0.985)";
             }}
+            var propEl = sc.querySelector(".fg-prop");
+            if (propEl) {{
+              var popP = Math.min(1, localT / 0.28);
+              var popScale = 0.85 + 0.15 * (1 - Math.pow(1 - popP, 3));
+              propEl.style.transform = "translateX(-50%) scale(" + popScale.toFixed(3) + ")";
+            }}
+          }}
+        }}
+        if (hangCard) {{
+          if (t <= 2.9) {{
+            var fadeIn = Math.min(1, t / 0.25);
+            var fadeOut = t > 2.4 ? Math.max(0, 1 - (t - 2.4) / 0.5) : 1;
+            var sway = Math.sin(t * 3.4) * (3.2 * Math.exp(-t * 0.6));
+            hangCard.style.opacity = (fadeIn * fadeOut).toFixed(3);
+            hangCard.style.transform = "translateX(-50%) rotate(" + sway.toFixed(2) + "deg)";
+            hangCard.style.visibility = "visible";
+          }} else {{
+            hangCard.style.opacity = "0";
+            hangCard.style.visibility = "hidden";
           }}
         }}
         if (subBar) {{
@@ -1421,11 +1588,18 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
     os.environ["COMIC_ACTION_FX"] = "false"
     os.environ["ENABLE_V92_MOTION_FX"] = "false"
     try:
-        pick_and_lock_episode_bgm(out_dir, category="dharma", html_path=html_path, fx_mode="clean")
+        pick_and_lock_episode_bgm(out_dir, category="comedy", html_path=html_path, fx_mode="clean")
     except Exception as _be:
         print(f"⚠️ [Shadian BGM] skip: {str(_be)[:80]}", flush=True)
 
     master_wav_path = _build_master_audio_wav(out_dir, audio_dir, total_dur, bgm_vol=0.14)
+    if sfx_events and master_wav_path and Path(master_wav_path).is_file():
+        try:
+            import audio_mastering as _am_sfx
+
+            _am_sfx.mix_sfx_events_into_wav(master_wav_path, sfx_events, sfx_gain_db=-7.5)
+        except Exception as _se:
+            print(f"⚠️ [Shadian SFX overlay] skip: {str(_se)[:80]}", flush=True)
     ep_code = str(script.get("episode_id") or "SHADIAN_EP").strip()
     fps_val = int(os.environ.get("FPS", "24") or "24")
     safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", ep_code).strip("_.") or "episode"

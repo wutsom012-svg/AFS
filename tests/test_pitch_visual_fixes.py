@@ -254,7 +254,7 @@ class TestMode07VisualAndSubtitleFixes(unittest.TestCase):
         # Inactive/listening character MUST stay opacity:1 and dim ONLY via brightness/saturate
         self.assertIn("opacity:1", listen_css)
         self.assertNotIn("opacity:0.", listen_css)
-        self.assertIn("brightness(0.65)", listen_css)
+        self.assertIn("brightness(0.72)", listen_css)
         self.assertIn("saturate(0.85)", listen_css)
 
         # Zero bright white or yellow outer glow drop-shadow on any sprite state
@@ -293,14 +293,14 @@ class TestMode07VisualAndSubtitleFixes(unittest.TestCase):
         src = (SCRIPTS_DIR / "asset_scene_director.py").read_text(encoding="utf-8")
 
         expected_rules = {
-            r"\.actor-sprite\s*\{\{([^}]+)\}\}": ["bottom:26%", "opacity:1"],
-            r"\.slot-center_mid\s*\{\{([^}]+)\}\}": ["left:50%", "height:40%", "max-width:72%"],
-            r"\.slot-left_mid\s*\{\{([^}]+)\}\}": ["left:5%", "height:36%", "max-width:45%"],
-            r"\.slot-right_mid\s*\{\{([^}]+)\}\}": ["right:5%", "height:36%", "max-width:45%"],
-            r"\.slot-left_fg\s*\{\{([^}]+)\}\}": ["left:2%", "bottom:21%", "height:42%", "max-width:47%"],
-            r"\.slot-right_fg\s*\{\{([^}]+)\}\}": ["right:2%", "bottom:21%", "height:42%", "max-width:47%"],
-            r"\.slot-closeup_center\s*\{\{([^}]+)\}\}": ["bottom:22%", "height:48%", "max-width:76%"],
-            r"\.speaker-pill\s*\{\{([^}]+)\}\}": ["left:64px", "bottom:25.5%"],
+            r"\.actor-sprite\s*\{\{([^}]+)\}\}": ["bottom:0", "opacity:1"],
+            r"\.slot-center_mid\s*\{\{([^}]+)\}\}": ["left:50%", "height:47%", "max-width:74%"],
+            r"\.slot-left_mid\s*\{\{([^}]+)\}\}": ["left:2%", "height:44%", "max-width:48%"],
+            r"\.slot-right_mid\s*\{\{([^}]+)\}\}": ["right:2%", "height:44%", "max-width:48%"],
+            r"\.slot-left_fg\s*\{\{([^}]+)\}\}": ["left:1%", "bottom:0", "height:48%", "max-width:49%"],
+            r"\.slot-right_fg\s*\{\{([^}]+)\}\}": ["right:1%", "bottom:0", "height:48%", "max-width:49%"],
+            r"\.slot-closeup_center\s*\{\{([^}]+)\}\}": ["bottom:0", "height:52%", "max-width:78%"],
+            r"\.speaker-pill\s*\{\{([^}]+)\}\}": ["left:64px", "bottom:24.5%"],
         }
         for pattern, tokens in expected_rules.items():
             m = re.search(pattern, src)
@@ -406,7 +406,7 @@ class TestMode07VisualAndSubtitleFixes(unittest.TestCase):
             self.assertIn("color:#ffffff;", html)
             self.assertIn("font-size:38px;", html)
             self.assertIn("background:rgba(12, 16, 28, 0.86);", html)
-            self.assertIn("bottom:16%;", html)
+            self.assertIn("bottom:15%;", html)
             self.assertIn("z-index:60;", html)
             # ZERO karaoke sweep / yellow highlight overlay artifacts
             self.assertFalse((out_dir / "karaoke_map.json").exists())

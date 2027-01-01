@@ -14,7 +14,7 @@
   <script src="theme_escaping_rings.js"></script>
   <script src="theme_mega_rings.js"></script>
   <script src="theme_exp_wall_race.js"></script>
-  <script src="theme_ramp_rank_drop.js"></script>
+  <script src="theme_growing_ball_duel.js"></script>
   <script>
     (function () {
       var _canvas = document.getElementById("arcade-canvas");
@@ -26,7 +26,7 @@
 
       window.initArcade = function (config) {
         var cfg = config || {};
-        var mode = String(cfg.mode || "escaping_rings_timer");
+        var mode = String(cfg.mode || "ring_escape");
         var width = Number(cfg.width || 1080);
         var height = Number(cfg.height || 1920);
         var fps = Number(cfg.fps || 60);

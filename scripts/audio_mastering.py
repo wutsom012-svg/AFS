@@ -291,6 +291,197 @@ def trim_opening_dead_air(
     }
 
 
+AUDIO_KIT_BGM_DIR = REPO_ROOT / "assets" / "audio" / "bgm"
+AUDIO_KIT_SFX_DIR = REPO_ROOT / "assets" / "audio" / "sfx"
+INLINE_SFX_TAG_RE = re.compile(r"\[sfx\s*=\s*([a-zA-Z0-9_-]+)\]", re.IGNORECASE)
+
+AUDIO_KIT_BGM_ALIASES: Dict[str, str] = {
+    "dharma": "dharma_calm.mp3",
+    "dharma_calm": "dharma_calm.mp3",
+    "calm": "dharma_calm.mp3",
+    "02": "dharma_calm.mp3",
+    "06": "dharma_calm.mp3",
+    "10": "dharma_calm.mp3",
+    "mystery": "mystery_history.mp3",
+    "mystery_history": "mystery_history.mp3",
+    "history": "mystery_history.mp3",
+    "03": "mystery_history.mp3",
+    "tense": "tense_clock.mp3",
+    "tense_clock": "tense_clock.mp3",
+    "drama_tense": "drama_tense.mp3",
+    "study": "study_focus.mp3",
+    "study_focus": "study_focus.mp3",
+    "emotional": "emotional_piano.mp3",
+    "emotional_piano": "emotional_piano.mp3",
+    "drama": "emotional_piano.mp3",
+    "12": "emotional_piano.mp3",
+    "warm": "warm_nostalgic.mp3",
+    "warm_nostalgic": "warm_nostalgic.mp3",
+    "comedy": "comedy_light.mp3",
+    "comedy_light": "comedy_light.mp3",
+    "psych": "comedy_light.mp3",
+    "shadian": "comedy_light.mp3",
+    "05": "comedy_light.mp3",
+    "07": "comedy_light.mp3",
+    "boss": "boss_theme.mp3",
+    "boss_theme": "boss_theme.mp3",
+    "anime": "boss_theme.mp3",
+    "09": "boss_theme.mp3",
+}
+
+
+def resolve_audio_kit_bgm(mood_or_mode: str = "dharma_calm") -> Optional[Path]:
+    """Resolve a CC0 BGM track from `assets/audio/bgm/` by mood or mode code."""
+    key = re.sub(r"[^a-z0-9_]+", "_", str(mood_or_mode or "").strip().lower()).strip("_")
+    if key.isdigit() and len(key) == 1:
+        key = key.zfill(2)
+    direct = AUDIO_KIT_BGM_DIR / f"{key}.mp3"
+    if key and direct.is_file() and direct.stat().st_size > 4096:
+        return direct
+    mapped = AUDIO_KIT_BGM_ALIASES.get(key)
+    if mapped:
+        p = AUDIO_KIT_BGM_DIR / mapped
+        if p.is_file() and p.stat().st_size > 4096:
+            return p
+    return None
+
+
+def resolve_audio_kit_sfx(sfx_id: str) -> Optional[Path]:
+    """Resolve a CC0 multi-harmonic SFX stinger from `assets/audio/sfx/`."""
+    clean = re.sub(r"[^a-z0-9_]+", "_", str(sfx_id or "").strip().lower()).strip("_")
+    if not clean or clean == "none":
+        return None
+    for ext in (".wav", ".mp3"):
+        cand = AUDIO_KIT_SFX_DIR / f"{clean}{ext}"
+        if cand.is_file() and cand.stat().st_size > 1000:
+            return cand
+    return None
+
+
+def extract_inline_sfx_tags(text: str) -> Tuple[str, List[Dict[str, Any]]]:
+    """
+    Strip inline `[sfx=<sfx_id>]` triggers from spoken/subtitle text and return
+    `(clean_text, [{"sfx": sfx_id, "position_ratio": 0.0..1.0}, ...])`.
+    """
+    raw = str(text or "")
+    if "[sfx" not in raw.lower():
+        return raw.strip(), []
+    events: List[Dict[str, Any]] = []
+    out_parts: List[str] = []
+    last = 0
+    for m in INLINE_SFX_TAG_RE.finditer(raw):
+        out_parts.append(raw[last : m.start()])
+        before_len = len(re.sub(r"\s+", "", "".join(out_parts)))
+        sfx_id = re.sub(r"[^a-z0-9_]+", "_", m.group(1).strip().lower()).strip("_")
+        if sfx_id and sfx_id != "none":
+            events.append({"sfx": sfx_id, "_char_pos": before_len})
+        last = m.end()
+    out_parts.append(raw[last:])
+    clean = re.sub(r"\s{2,}", " ", "".join(out_parts)).strip()
+    total_chars = max(1, len(re.sub(r"\s+", "", clean)))
+    for ev in events:
+        pos = int(ev.pop("_char_pos", 0))
+        ev["position_ratio"] = round(max(0.0, min(1.0, pos / float(total_chars))), 3)
+    return clean, events
+
+
+def mix_sfx_events_into_wav(
+    master_wav: Union[str, Path],
+    sfx_events: Sequence[Tuple[float, str]],
+    *,
+    sfx_gain_db: float = -7.5,
+) -> int:
+    """Overlay crisp SFX stingers (-6 dB to -9 dB relative to voice) onto a stereo/mono PCM WAV in-place."""
+    import wave as _wave
+    import numpy as _np
+
+    mp = Path(master_wav)
+    if not mp.is_file() or not sfx_events:
+        return 0
+    with _wave.open(str(mp), "rb") as wf:
+        n_ch = wf.getnchannels()
+        sr = wf.getframerate()
+        sw = wf.getsampwidth()
+        raw = wf.readframes(wf.getnframes())
+    if sw != 2 or not raw:
+        return 0
+    base = _np.frombuffer(raw, dtype="<i2").astype(_np.float32) / 32768.0
+    if n_ch > 1:
+        base = base.reshape(-1, n_ch).copy()
+    else:
+        base = base[:, None].copy()
+    total_frames = base.shape[0]
+    gain_lin = 10.0 ** (float(sfx_gain_db) / 20.0)
+    mixed_count = 0
+
+    for ev_sec, cue in sfx_events:
+        sfx_p = resolve_audio_kit_sfx(cue)
+        if sfx_p is None:
+            continue
+        try:
+            s_arr = None
+            if sfx_p.suffix.lower() == ".wav":
+                with _wave.open(str(sfx_p), "rb") as swf:
+                    s_ch = swf.getnchannels()
+                    s_sr = swf.getframerate()
+                    s_sw = swf.getsampwidth()
+                    s_raw = swf.readframes(swf.getnframes())
+                if s_sw == 2 and s_raw:
+                    arr = _np.frombuffer(s_raw, dtype="<i2").astype(_np.float32) / 32768.0
+                    arr = arr.reshape(-1, s_ch) if s_ch > 1 else arr[:, None]
+                    if s_ch == 1 and n_ch == 2:
+                        arr = _np.repeat(arr, 2, axis=1)
+                    elif s_ch > n_ch:
+                        arr = arr[:, :n_ch]
+                    if s_sr != sr and arr.shape[0] > 1:
+                        out_len = max(1, int(round(arr.shape[0] * (sr / float(s_sr)))))
+                        x_old = _np.linspace(0.0, 1.0, arr.shape[0], dtype=_np.float64)
+                        x_new = _np.linspace(0.0, 1.0, out_len, dtype=_np.float64)
+                        arr = _np.column_stack([
+                            _np.interp(x_new, x_old, arr[:, ch]).astype(_np.float32)
+                            for ch in range(n_ch)
+                        ])
+                    s_arr = arr
+            if s_arr is None:
+                r = subprocess.run(
+                    [
+                        "ffmpeg", "-v", "error",
+                        "-i", str(sfx_p),
+                        "-ac", str(n_ch),
+                        "-ar", str(sr),
+                        "-f", "f32le",
+                        "pipe:1",
+                    ],
+                    capture_output=True,
+                    check=True,
+                )
+                raw_f = _np.frombuffer(r.stdout, dtype=_np.float32)
+                s_frames = len(raw_f) // n_ch
+                if s_frames <= 0:
+                    continue
+                s_arr = raw_f[: s_frames * n_ch].reshape(s_frames, n_ch)
+            s_frames = s_arr.shape[0]
+            if s_frames <= 0:
+                continue
+            idx = max(0, int(round(float(ev_sec) * sr)))
+            end = min(total_frames, idx + s_frames)
+            if end > idx:
+                base[idx:end] += s_arr[: end - idx] * gain_lin
+                mixed_count += 1
+        except Exception:
+            continue
+
+    if mixed_count > 0:
+        clipped = _np.clip(_np.nan_to_num(base, nan=0.0), -0.97, 0.97)
+        pcm = (clipped * 32767.0).astype("<i2")
+        with _wave.open(str(mp), "wb") as wf:
+            wf.setnchannels(n_ch)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(pcm.tobytes())
+    return mixed_count
+
+
 def resolve_local_bgm(
     bgm_path: Optional[Union[str, Path]] = None,
     *,
@@ -312,6 +503,11 @@ def resolve_local_bgm(
 
     if not auto_pick_bgm:
         return None
+
+    if bgm_root is None:
+        kit_hit = resolve_audio_kit_bgm(category)
+        if kit_hit is not None and kit_hit.stat().st_size >= int(min_bytes):
+            return kit_hit
 
     root = Path(bgm_root) if bgm_root is not None else DEFAULT_BGM_ROOT
     cat_low = str(category or "").strip().lower()

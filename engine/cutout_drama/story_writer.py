@@ -85,6 +85,33 @@ def looks_like_narration(text: str, speaker: str = "") -> bool:
     return False
 
 
+_INLINE_SFX_RE = re.compile(r"\[sfx\s*=\s*([a-zA-Z0-9_-]+)\]", re.IGNORECASE)
+
+
+def extract_inline_sfx_from_text(text: str) -> Tuple[str, List[Dict[str, Any]]]:
+    """Strip `[sfx=<sfx_id>]` tags from line text and return `(clean_text, [{sfx, position_ratio}])`."""
+    raw = str(text or "")
+    if "[sfx" not in raw.lower():
+        return raw, []
+    events: List[Dict[str, Any]] = []
+    parts: List[str] = []
+    last = 0
+    for m in _INLINE_SFX_RE.finditer(raw):
+        parts.append(raw[last : m.start()])
+        before_len = len(re.sub(r"\s+", "", "".join(parts)))
+        sfx_id = re.sub(r"[^a-z0-9_]+", "_", m.group(1).strip().lower()).strip("_")
+        if sfx_id and sfx_id != "none":
+            events.append({"sfx": sfx_id, "_pos": before_len})
+        last = m.end()
+    parts.append(raw[last:])
+    clean = re.sub(r"\s{2,}", " ", "".join(parts)).strip()
+    total_chars = max(1, len(re.sub(r"\s+", "", clean)))
+    for ev in events:
+        pos = int(ev.pop("_pos", 0))
+        ev["position_ratio"] = round(max(0.0, min(1.0, pos / float(total_chars))), 3)
+    return clean, events
+
+
 def enforce_narrator_speaker_rule(
     line: Dict[str, Any],
     valid_chars: Optional[Dict[str, set]] = None,
@@ -92,16 +119,26 @@ def enforce_narrator_speaker_rule(
     """
     Enforce the HARD RULE:
     - ALL narration / 1st-person inner monologue / 3rd-person action descriptions MUST be `speaker: "narrator"`.
-    - Character voices (`pete`, `may`, `ton`, `kru_somchai`, `mom`) are ONLY used for spoken `dialogue`.
+    - Character voices (`pete`, `may`, `ton`, `kru_somchai`, `mom`, plus any `> CAST:` custom characters)
+      are ONLY used for spoken `dialogue`.
+    - Inline `[sfx=<sfx_id>]` tags are stripped cleanly from spoken/subtitle text and stored in `inline_sfx`.
     """
-    clean_text = sanitize_thai_narration(str(line.get("text") or ""))
+    raw_text_no_sfx, extracted_sfx = extract_inline_sfx_from_text(str(line.get("text") or ""))
+    existing_sfx = list(line.get("inline_sfx") or [])
+    inline_sfx = existing_sfx + [ev for ev in extracted_sfx if ev not in existing_sfx]
+
+    clean_text = sanitize_thai_narration(raw_text_no_sfx)
     raw_speaker = str(line.get("speaker") or "narrator").strip().lower()
     raw_type = str(line.get("type") or "").strip().lower()
+
+    allowed_speakers = set(VALID_SPEAKERS)
+    if valid_chars:
+        allowed_speakers.update(str(k).strip().lower() for k in valid_chars.keys() if k)
 
     if raw_type not in VALID_LINE_TYPES:
         raw_type = "narration" if raw_speaker == "narrator" else "dialogue"
 
-    if raw_type == "narration" or raw_speaker == "narrator" or raw_speaker not in VALID_SPEAKERS:
+    if raw_type == "narration" or raw_speaker == "narrator" or raw_speaker not in allowed_speakers:
         speaker = "narrator"
         line_type = "narration"
     elif looks_like_narration(clean_text, raw_speaker):
@@ -115,12 +152,15 @@ def enforce_narrator_speaker_rule(
     if valid_chars and speaker in valid_chars and emotion not in valid_chars[speaker]:
         emotion = "neutral"
 
-    return {
+    out_line: Dict[str, Any] = {
         "speaker": speaker,
         "type": line_type,
         "text": clean_text,
         "emotion": emotion,
     }
+    if inline_sfx:
+        out_line["inline_sfx"] = inline_sfx
+    return out_line
 
 
 def normalize_shot_lines(
@@ -527,7 +567,11 @@ def split_thai_subtitle_lines(text: str, max_chars: int = 44) -> List[str]:
     return lines
 
 
-def validate_shot(shot: Dict[str, Any], manifest: Dict[str, Any]) -> List[str]:
+def validate_shot(
+    shot: Dict[str, Any],
+    manifest: Dict[str, Any],
+    extra_cast: Optional[List[Dict[str, Any]]] = None,
+) -> List[str]:
     """Validate a single shot dictionary against manifest & Mode 12 schema."""
     errors: List[str] = []
     tpl = shot.get("template")
@@ -537,6 +581,18 @@ def validate_shot(shot: Dict[str, Any], manifest: Dict[str, Any]) -> List[str]:
     valid_bgs = {b["id"] for b in manifest.get("backgrounds", [])}
     valid_props = {p["id"] for p in manifest.get("props", [])}
     valid_chars = {c["id"]: set(c.get("emotions", {}).keys()) for c in manifest.get("characters", [])}
+    allowed_speakers = set(VALID_SPEAKERS)
+    allowed_speakers.update(valid_chars.keys())
+    for c_spec in extra_cast or []:
+        if not isinstance(c_spec, dict):
+            continue
+        cid = str(c_spec.get("id") or "").strip().lower()
+        if not cid:
+            continue
+        emos = {str(e).strip().lower() for e in (c_spec.get("emotions") or ["neutral"]) if str(e).strip()}
+        emos.add("neutral")
+        valid_chars.setdefault(cid, set()).update(emos)
+        allowed_speakers.add(cid)
 
     bg = shot.get("bg")
     if bg not in valid_bgs:
@@ -567,7 +623,7 @@ def validate_shot(shot: Dict[str, Any], manifest: Dict[str, Any]) -> List[str]:
                 l_type = str(ln.get("type") or "").strip().lower()
                 l_text = str(ln.get("text") or "").strip()
                 l_emo = str(ln.get("emotion") or "neutral").strip().lower()
-                if l_spk not in VALID_SPEAKERS:
+                if l_spk not in allowed_speakers:
                     errors.append(f"Line {li} invalid speaker: {l_spk!r}")
                 if l_type not in VALID_LINE_TYPES:
                     errors.append(f"Line {li} invalid type: {l_type!r}")
@@ -610,6 +666,7 @@ def validate_story_bible(bible: Dict[str, Any], manifest: Dict[str, Any]) -> Lis
         errors.append("story_bible must contain at least one chapter")
         return errors
 
+    extra_cast = bible.get("cast") if isinstance(bible.get("cast"), list) else None
     for ci, ch in enumerate(chapters, start=1):
         if not ch.get("title"):
             errors.append(f"Chapter {ci} missing title")
@@ -618,7 +675,7 @@ def validate_story_bible(bible: Dict[str, Any], manifest: Dict[str, Any]) -> Lis
             errors.append(f"Chapter {ci} has no shots")
             continue
         for si, sh in enumerate(shots, start=1):
-            for err in validate_shot(sh, manifest):
+            for err in validate_shot(sh, manifest, extra_cast=extra_cast):
                 errors.append(f"Ch{ci} Shot{si}: {err}")
     return errors
 
@@ -1470,6 +1527,11 @@ def story_bible_to_markdown(bible: Dict[str, Any]) -> str:
         f"- total_thai_chars: `{bible.get('total_thai_chars', 0)}`",
         "",
     ]
+    for c_spec in bible.get("cast") or []:
+        if isinstance(c_spec, dict) and c_spec.get("id"):
+            lines.append(f"> CAST: {json.dumps(c_spec, ensure_ascii=False)}")
+    if bible.get("cast"):
+        lines.append("")
     for ch in bible.get("chapters", []):
         lines.append(f"## Chapter {ch['chapter_id']}: {ch['title']} [bgm={ch.get('bgm', 'warm_nostalgic')}]")
         lines.append("")
@@ -1507,11 +1569,40 @@ _MD_LINE_RE = re.compile(r"^\[([a-zA-Z0-9_]+)\|(narration|dialogue)(?:\|([a-zA-Z
 
 
 def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Parse an edited script.md back into a validated story_bible dictionary."""
+    """Parse an edited script.md back into a validated story_bible dictionary (supports `> CAST:` blocks)."""
     manifest = manifest or load_manifest()
     title = DEFAULT_TOPIC
     target_minutes = 25
     series_id = manifest.get("series_id", "series_01_tcas_30days")
+
+    # Parse optional `> CAST: {...}` directives anywhere in script.md before normalizing shots
+    try:
+        import sys as _sys
+        _sc_dir = str(Path(__file__).resolve().parents[2] / "scripts")
+        if _sc_dir not in _sys.path:
+            _sys.path.insert(0, _sc_dir)
+        import auto_cast_builder as _acb
+
+        parsed_cast = _acb.parse_cast_directives_from_markdown(md_text, mode="12")
+    except Exception:
+        parsed_cast = []
+
+    effective_manifest = manifest
+    if parsed_cast:
+        effective_manifest = dict(manifest)
+        eff_chars = list(manifest.get("characters", []))
+        existing_ids = {c.get("id") for c in eff_chars if isinstance(c, dict)}
+        for c_spec in parsed_cast:
+            if c_spec["id"] not in existing_ids:
+                eff_chars.append(
+                    {
+                        "id": c_spec["id"],
+                        "name_th": c_spec["name"],
+                        "gender": c_spec["gender"],
+                        "emotions": {e: f"characters/{c_spec['id']}/{e}.png" for e in c_spec["emotions"]},
+                    }
+                )
+        effective_manifest["characters"] = eff_chars
 
     chapters: List[Dict[str, Any]] = []
     cur_ch: Optional[Dict[str, Any]] = None
@@ -1524,10 +1615,10 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
         if cur_shot is not None and cur_ch is not None:
             if parsed_lines:
                 cur_shot["lines"] = parsed_lines
-                _finalize_shot_lines(cur_shot, manifest=manifest)
+                _finalize_shot_lines(cur_shot, manifest=effective_manifest)
             else:
                 cur_shot["narration"] = sanitize_thai_narration(" ".join(narr_buf))
-                _finalize_shot_lines(cur_shot, manifest=manifest)
+                _finalize_shot_lines(cur_shot, manifest=effective_manifest)
             if cur_shot.get("narration"):
                 cur_ch["shots"].append(cur_shot)
         cur_shot = None
@@ -1537,6 +1628,8 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
     for raw_line in md_text.splitlines():
         line = raw_line.strip()
         if not line:
+            continue
+        if line.upper().startswith("> CAST:"):
             continue
         if line.startswith("# ") and not line.startswith("## "):
             title = line[2:].strip()
@@ -1622,7 +1715,7 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
 
     total_chars = sum(len(sh["narration"]) for ch in chapters for sh in ch["shots"])
     total_shots = sum(len(ch["shots"]) for ch in chapters)
-    bible = {
+    bible: Dict[str, Any] = {
         "mode": "12_cutout_longform_drama",
         "series_id": series_id,
         "title": title,
@@ -1633,7 +1726,9 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
         "total_thai_chars": total_chars,
         "chapters": chapters,
     }
-    errs = validate_story_bible(bible, manifest)
+    if parsed_cast:
+        bible["cast"] = parsed_cast
+    errs = validate_story_bible(bible, effective_manifest)
     if errs:
         raise ValueError("Invalid parsed script.md:\n" + "\n".join(errs))
     return bible

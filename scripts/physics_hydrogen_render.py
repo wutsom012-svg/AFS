@@ -51,10 +51,9 @@ DURATION_SEC = max(15, min(60, int(str(os.getenv("DURATION_SEC", "30") or "30").
 ASPECT_RATIO = str(os.getenv("ASPECT_RATIO", "9:16") or "9:16").strip()
 
 ARCADE_GAME_MODES = (
-    "escaping_rings_timer",
-    "mega_rings_rainbow",
     "exp_wall_race",
-    "ramp_rank_drop",
+    "ring_escape",
+    "growing_ball_duel",
 )
 ARCADE_ENGINE_DIR = _SCRIPTS_DIR.parent / "engine" / "physics_arcade"
 
@@ -1979,19 +1978,22 @@ def resolve_arcade_game_mode(
     game_style_env: str = "",
     seed: int | None = None,
 ) -> str:
-    """Resolve explicit game_mode or map legacy game_style / random to one of the 4 flagship themes."""
+    """Resolve explicit game_mode or map legacy game_style / random to the 3 active high-clarity themes."""
     gm = str(game_mode_env or "").strip().lower()
     if gm in ARCADE_GAME_MODES:
         return gm
+    if gm == "escaping_rings_timer":
+        return "ring_escape"
+    if gm in ("ramp_rank_drop", "mega_rings_rainbow"):
+        # Retired from active rotation -> route to instant-comprehension high-clarity mode
+        return "exp_wall_race"
     gs = str(game_style_env or "").strip().upper()
     if "BOUNCING_RING" in gs:
-        return "escaping_rings_timer"
-    if "SCALE_SIMULATION" in gs:
-        return "mega_rings_rainbow"
+        return "ring_escape"
     if "BATTLE_ARENA" in gs:
+        return "growing_ball_duel"
+    if "SCALE_SIMULATION" in gs or "MULTIPLY_DROP" in gs:
         return "exp_wall_race"
-    if "MULTIPLY_DROP" in gs:
-        return "ramp_rank_drop"
     rng = random.Random(int(seed) if seed is not None else int(time.time()))
     return rng.choice(ARCADE_GAME_MODES)
 

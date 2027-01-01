@@ -228,7 +228,7 @@ class TestCrossModeIntegrity(unittest.TestCase):
             self.assertTrue(r_ok2["saved"])
             self.assertEqual(len(uploaded), 2)
 
-            # Seed 6 bank items aged past 5-ep cooldown to verify 60-70% fresh + 30-40% bank
+            # Full-screen narrative modes (02, 03, 05, 09, 10, 11) MUST enforce 100% fresh scenes (Monetization Protection)
             data = vb.load_index(idx_p)
             data["items"] = [
                 {
@@ -243,13 +243,30 @@ class TestCrossModeIntegrity(unittest.TestCase):
                 for k in range(6)
             ]
             vb.save_index(data, idx_p)
+            plan_m09 = vb.plan_episode_shot_sources(10, "09", 7, "9:16", ["anime"] * 10, important_indices=[4], fresh_ratio=0.65, index_path=idx_p)
+            self.assertTrue(all(s["source"] == "fresh" and s["bank_item"] is None for s in plan_m09))
+
+            # 2.5D character stage modes (06, 07, 12) still support stage reuse with 5-ep cooldown & Ken Burns alternation
+            data["items"] = [
+                {
+                    "file_id": f"stage_{k}",
+                    "mode": "07",
+                    "aspect_ratio": "9:16",
+                    "scene_tags": ["cafe", f"tag{k}"],
+                    "qc_score": 9.0,
+                    "last_used_ep": 1,
+                    "ken_burns_dir": "zoom_in" if k % 2 == 0 else "pan_left",
+                }
+                for k in range(6)
+            ]
+            vb.save_index(data, idx_p)
 
             # Within 5-ep cooldown (current_ep=6 -> 6-1=5 <= 5): ALL must be forced fresh
-            plan_cd = vb.plan_episode_shot_sources(10, "09", 6, "9:16", ["anime"] * 10, index_path=idx_p)
+            plan_cd = vb.plan_episode_shot_sources(10, "07", 6, "9:16", ["cafe"] * 10, index_path=idx_p)
             self.assertTrue(all(s["source"] == "fresh" for s in plan_cd))
 
-            # Past 5-ep cooldown (current_ep=7 -> 7-1=6 > 5): 60-70% fresh, 30-40% bank, opening/important/climax forced fresh
-            plan = vb.plan_episode_shot_sources(10, "09", 7, "9:16", ["anime"] * 10, important_indices=[4], fresh_ratio=0.65, index_path=idx_p)
+            # Past 5-ep cooldown (current_ep=7 -> 7-1=6 > 5): 60-70% fresh, 30-40% stage bank, opening/important/climax forced fresh
+            plan = vb.plan_episode_shot_sources(10, "07", 7, "9:16", ["cafe"] * 10, important_indices=[4], fresh_ratio=0.65, index_path=idx_p)
             fresh_cnt = sum(1 for s in plan if s["source"] == "fresh")
             bank_cnt = sum(1 for s in plan if s["source"] == "bank")
             self.assertIn(fresh_cnt, (6, 7))
@@ -294,7 +311,7 @@ class TestCrossModeIntegrity(unittest.TestCase):
             self.assertTrue(res_nv["ok"])
             self.assertEqual(res_nv["source"], "nvidia_nim")
 
-            # Fallback chain: CF fails -> NVIDIA absent -> Visual Bank succeeds
+            # Full-screen narrative mode (02): CF fails + NVIDIA absent -> MUST NOT reuse Visual Bank
             data = {"version": 1, "items": [{"file_id": "vb_1", "mode": "02", "aspect_ratio": "16:9", "scene_tags": ["temple"], "qc_score": 9.0, "last_used_ep": 0, "ken_burns_dir": "zoom_in"}]}
             vb.save_index(data, idx_p)
             with (
@@ -302,10 +319,22 @@ class TestCrossModeIntegrity(unittest.TestCase):
                 mock.patch("shared_media_core.generate_cf_flux_only", return_value=False),
                 mock.patch("visual_bank.fetch_bank_image_to_path", return_value=True),
             ):
-                res_vb = vb.generate_image_with_fallback("ancient temple", out_img, mode="02", aspect_ratio="16:9", current_ep=2, index_path=idx_p)
+                res_m02 = vb.generate_image_with_fallback("ancient temple", out_img, mode="02", aspect_ratio="16:9", current_ep=2, index_path=idx_p)
+            self.assertFalse(res_m02["ok"])
+            self.assertEqual(res_m02["source"], "none")
+
+            # 2.5D character stage mode (07): CF fails -> NVIDIA absent -> Visual Bank stage fallback succeeds
+            data_07 = {"version": 1, "items": [{"file_id": "vb_stage_07", "mode": "07", "aspect_ratio": "9:16", "scene_tags": ["cafe"], "qc_score": 9.0, "last_used_ep": 0, "ken_burns_dir": "zoom_in"}]}
+            vb.save_index(data_07, idx_p)
+            with (
+                mock.patch.dict(os.environ, {"NVIDIA_API_KEY": ""}, clear=False),
+                mock.patch("shared_media_core.generate_cf_flux_only", return_value=False),
+                mock.patch("visual_bank.fetch_bank_image_to_path", return_value=True),
+            ):
+                res_vb = vb.generate_image_with_fallback("cozy cafe", out_img, mode="07", aspect_ratio="9:16", current_ep=2, index_path=idx_p)
             self.assertTrue(res_vb["ok"])
             self.assertEqual(res_vb["source"], "visual_bank")
-            self.assertEqual(res_vb["bank_file_id"], "vb_1")
+            self.assertEqual(res_vb["bank_file_id"], "vb_stage_07")
             self.assertNotEqual(res_vb["ken_burns_dir"], "zoom_in")
 
     def test_qc_gate_programmatic_detectors_and_audio_sync_rules(self) -> None:

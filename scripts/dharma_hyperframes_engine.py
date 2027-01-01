@@ -26,6 +26,7 @@ import subprocess
 import sys
 import wave
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 
@@ -46,7 +47,84 @@ def _load_character_png_map_json() -> str:
         for p in sorted(cdir.glob("*.png")):
             if p.stat().st_size > 2000:
                 cmap[p.stem] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
+    # Bind dedicated Mode 06 novice monk (`m06_nen_*`) and senior monk (`m06_monk_*`) sprites cleanly
+    if "m06_nen_neutral" in cmap:
+        cmap["m06_nen"] = cmap["m06_nen_neutral"]
+        cmap["nen"] = cmap["m06_nen_neutral"]
+    if "m06_nen_talk" in cmap:
+        cmap["nen_talk"] = cmap["m06_nen_talk"]
+    if "m06_monk_neutral" in cmap:
+        cmap["m06_monk"] = cmap["m06_monk_neutral"]
+        cmap["dharma"] = cmap["m06_monk_neutral"]
+    if "m06_monk_talk" in cmap:
+        cmap["dharma_talk"] = cmap["m06_monk_talk"]
     return json.dumps(cmap)
+
+
+def _resolve_mode06_people_free_temple_bg(
+    scene_prompt: str,
+    out_path: Path,
+    *,
+    used_names: Optional[set] = None,
+    shot_index: int = 0,
+) -> Optional[Path]:
+    """Pull a people-free temple background from `AFS_Visual_Bank/02_backgrounds` or local `assets/backgrounds/`."""
+    repo_root = Path(__file__).resolve().parent.parent
+    used = used_names if used_names is not None else set()
+    try:
+        import drive_asset_bank as dab
+
+        vb_items = dab.scan_gas_visual_bank_backgrounds("02_backgrounds")
+        temple_hits = [
+            it
+            for it in vb_items
+            if any(
+                k in str(it.get("name") or "").lower()
+                for k in ("temple", "wat", "monastery", "bodhi", "courtyard", "garden", "morning", "lotus", "sala", "dharma")
+            )
+            and str(it.get("name") or "").lower() not in used
+        ]
+        if not temple_hits:
+            temple_hits = [it for it in vb_items if str(it.get("name") or "").lower() not in used]
+        if temple_hits:
+            chosen = temple_hits[shot_index % len(temple_hits)]
+            cat = {"backgrounds": [chosen]}
+            local_p = dab.resolve_asset_to_local(str(chosen.get("name") or ""), cat, category="backgrounds")
+            if local_p and local_p.is_file() and local_p.stat().st_size > 2000:
+                used.add(str(chosen.get("name") or "").lower())
+                import shared_media_core as smc
+
+                if smc._save_image_bytes(local_p.read_bytes(), out_path, (HF_W, HF_H)):
+                    print(f"🏯 [Mode 06 Visual Bank 02_backgrounds] ใช้ฉากวัดไร้ผู้คน: {chosen.get('name')}", flush=True)
+                    return out_path
+    except Exception:
+        pass
+
+    # Clean local repo people-free temple background fallback (`assets/backgrounds/bg_temple_morning.jpg`)
+    for bg_dir in (repo_root / "assets" / "backgrounds", repo_root / "assets" / "asset_bank" / "backgrounds"):
+        if not bg_dir.is_dir():
+            continue
+        cands = [
+            p
+            for p in sorted(bg_dir.iterdir())
+            if p.is_file()
+            and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+            and any(k in p.stem.lower() for k in ("temple", "wat", "monastery", "bodhi", "morning"))
+            and p.name.lower() not in used
+        ]
+        if cands:
+            pick = cands[shot_index % len(cands)]
+            used.add(pick.name.lower())
+            try:
+                import shared_media_core as smc
+
+                if smc._save_image_bytes(pick.read_bytes(), out_path, (HF_W, HF_H)):
+                    print(f"🏯 [Mode 06 Local Temple BG] ใช้ฉากวัดไร้ผู้คน: {pick.name}", flush=True)
+                    return out_path
+            except Exception:
+                shutil.copyfile(pick, out_path)
+                return out_path
+    return None
 
 
 def _gatekeep_cast_before_render(script_data: dict, mode_key: str) -> None:
@@ -55,15 +133,34 @@ def _gatekeep_cast_before_render(script_data: dict, mode_key: str) -> None:
     mode_u = str(mode_key or "").upper()
     if not (mode_u.startswith("WALK_") or "JONG" in mode_u or "COMIC" in mode_u):
         return
+
+    # Auto-resolve optional `cast` / `> CAST:` custom characters for Mode 06 via CF FLUX ($0) + auto-cutout
+    custom_cast = script_data.get("cast")
+    if isinstance(custom_cast, list) and custom_cast:
+        try:
+            import auto_cast_builder as _acb
+
+            _acb.ensure_script_cast_assets(custom_cast, mode="06", upload_to_bank=True)
+        except Exception as _ex:
+            print(f"⚠️ [Mode 06 AutoCast] {_ex}", flush=True)
+
     req = set()
     if mode_u.startswith("WALK_") or "COMIC" in mode_u:
-        req.update(["nen", "dharma"] if "NEN" in mode_u else ["ton", "friend"])
+        if "NEN" in mode_u:
+            # Dedicated Mode 06 sprites satisfy the cast gate immediately if present
+            if Path("assets/characters/m06_nen_neutral.png").is_file() and Path("assets/characters/m06_monk_neutral.png").is_file():
+                return
+            req.update(["m06_nen_neutral", "m06_monk_neutral"])
+        else:
+            req.update(["ton", "friend"])
     elif "JONG" in mode_u:
         req.add("jong")
     for sc in (script_data.get("scenes") or []):
         for k_id in ("char_id", "speaker"):
             cid = str(sc.get(k_id) or "").strip().lower()
             if cid and cid not in ("narrator", "none", "auto", "system"):
+                if "NEN" in mode_u and cid in ("nen", "dharma", "monk"):
+                    continue
                 req.add(cid)
     if not req:
         return
@@ -82,7 +179,7 @@ def _gatekeep_cast_before_render(script_data: dict, mode_key: str) -> None:
                             "asset_type": "sprite",
                             "name": str(m_id),
                             "target_path": f"assets/characters/{m_id}.png",
-                            "style_prompt": f"2D chibi Thai character sprite '{m_id}' clean transparent PNG cutout, dark brown outline, no white sticker halo",
+                            "style_prompt": f"2D Thai storybook character sprite '{m_id}' clean transparent PNG cutout, dark brown outline, no white sticker halo",
                         }
                         for m_id in missing
                     ],
@@ -124,14 +221,18 @@ def synthesize_mode_ambient(dur_sec: float, mode_key: str, out_wav: Path) -> boo
     import random as _rand
     repo_root = Path(__file__).resolve().parent.parent
     cands = []
-    for d in (repo_root / "assets" / "bgm" / "dharma", repo_root / "assets" / "bgm"):
-        if d.exists():
-            cands.extend(
-                p for p in sorted(d.iterdir())
-                if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".ogg", ".m4a") and p.stat().st_size > 20_000
-            )
-        if cands:
-            break
+    kit_dharma = repo_root / "assets" / "audio" / "bgm" / "dharma_calm.mp3"
+    if kit_dharma.is_file() and kit_dharma.stat().st_size > 20_000:
+        cands.append(kit_dharma)
+    if not cands:
+        for d in (repo_root / "assets" / "bgm" / "dharma", repo_root / "assets" / "bgm"):
+            if d.exists():
+                cands.extend(
+                    p for p in sorted(d.iterdir())
+                    if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".ogg", ".m4a") and p.stat().st_size > 20_000
+                )
+            if cands:
+                break
     if not cands:
         return False
     src = _rand.choice(cands)
@@ -148,7 +249,15 @@ def synthesize_mode_ambient(dur_sec: float, mode_key: str, out_wav: Path) -> boo
     return r.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 4000
 
 
-def build_jcut_master_audio(scene_wavs: list, scene_durs: list, mode_key: str, out_wav: Path, work_dir: Path, overlap: float = 0.22):
+def build_jcut_master_audio(
+    scene_wavs: list,
+    scene_durs: list,
+    mode_key: str,
+    out_wav: Path,
+    work_dir: Path,
+    overlap: float = 0.22,
+    sfx_events: Optional[list] = None,
+):
     assert scene_wavs, "No scene wav files"
     starts = []
     cur = 0.0
@@ -156,11 +265,14 @@ def build_jcut_master_audio(scene_wavs: list, scene_durs: list, mode_key: str, o
         starts.append(cur)
         step = max(0.8, dur - (overlap if idx < len(scene_durs) - 1 else 0.0))
         cur += step
-    total_dur = starts[-1] + scene_durs[-1]
+    total_dur = starts[-1] + scene_durs[-1] + 0.60
 
     voice_track = work_dir / "master_voice_only.wav"
     if len(scene_wavs) == 1:
-        shutil.copyfile(scene_wavs[0], voice_track)
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(scene_wavs[0]), "-af", f"apad=whole_dur={total_dur:.3f}", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(voice_track)],
+            check=True,
+        )
     else:
         cmd = ["ffmpeg", "-y", "-v", "error"]
         for w in scene_wavs:
@@ -210,6 +322,14 @@ def build_jcut_master_audio(scene_wavs: list, scene_durs: list, mode_key: str, o
         except Exception:
             pass
         shutil.copyfile(voice_track, out_wav)
+
+    if sfx_events:
+        try:
+            import audio_mastering as _am
+
+            _am.mix_sfx_events_into_wav(out_wav, sfx_events, sfx_gain_db=-7.5)
+        except Exception:
+            pass
     return starts, total_dur
 
 
@@ -333,18 +453,18 @@ __FONT_FACES__
         linear-gradient(to top, rgba(8, 10, 16, 0.86) 0%, rgba(8, 10, 16, 0.56) 24%, rgba(8, 10, 16, 0.0) 46%);
     }
     #top-progress-track {
-      position: absolute; top: 98px; left: 42px; right: 42px; height: 2px;
+      position: absolute; top: 64px; left: 42px; right: 42px; height: 2px;
       background: rgba(255, 250, 240, 0.16); z-index: 15; overflow: hidden; border-radius: 2px;
     }
     #top-progress-bar { width: 100%; height: 100%; background: linear-gradient(90deg, #e8c27c, #fff5dc); transform-origin: left center; }
     #brand-watermark {
-      position: absolute; top: 114px; left: 0; right: 0; text-align: center;
-      font-size: 15px; font-weight: 400; letter-spacing: 3.5px;
-      color: rgba(255, 248, 234, 0.62); text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+      position: absolute; top: 76px; left: 0; right: 0; text-align: center;
+      font-size: 16px; font-weight: 500; letter-spacing: 3.5px;
+      color: rgba(255, 248, 234, 0.72); text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
       z-index: 15; opacity: 0; visibility: hidden;
     }
     #opening-title {
-      position: absolute; top: 168px; left: 48px; right: 48px;
+      position: absolute; top: 148px; left: 48px; right: 48px;
       text-align: center; z-index: 20; pointer-events: none;
     }
     .ot-eyebrow {
@@ -361,16 +481,15 @@ __FONT_FACES__
       text-shadow: 0 4px 20px rgba(0, 0, 0, 0.72), 0 1px 4px rgba(0, 0, 0, 0.9);
       opacity: 0; visibility: hidden;
     }
-    /* Layer 4.5: Walk-and-Talk 2.5D Characters */
+    /* Layer 4.5: Mode 12-Parity 2.5D Bottom-Anchored Two-Shot Stage (Zero SVG bean puppets, never floating mid-screen) */
     #walk-stage {
-      position: absolute; left: 0; right: 0; bottom: 430px; height: 280px;
+      position: absolute; left: 0; right: 0; bottom: 0; height: 500px;
       z-index: 18; pointer-events: none; display: none;
-      align-items: flex-end; justify-content: center; gap: 38px;
+      align-items: flex-end; justify-content: space-between; padding: 0 18px;
     }
-    .walk-actor { position: relative; width: 225px; height: 305px; transform-origin: center bottom; }
+    .walk-actor { position: relative; width: 320px; height: 470px; transform-origin: center bottom; transition: filter 0.25s ease; }
     .walk-png { width: 100%; height: 100%; object-fit: contain; object-position: bottom center; transform-origin: center bottom; filter: drop-shadow(0 12px 18px rgba(0,0,0,0.34)); }
-    .emote-pop { position: absolute; top: -18px; right: 12px; font-size: 44px; opacity: 0; transform: scale(0.4); filter: drop-shadow(0 4px 10px rgba(0,0,0,0.4)); pointer-events: none; }
-    .walk-svg { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 4px #ffffff) drop-shadow(0 0 2px #ffffff) drop-shadow(0 12px 18px rgba(0,0,0,0.32)); }
+    .emote-pop { position: absolute; top: 8px; right: 18px; font-size: 42px; opacity: 0; transform: scale(0.4); filter: drop-shadow(0 4px 10px rgba(0,0,0,0.4)); pointer-events: none; }
 
     /* Layer 4.6: Surreal Dharma Art (Letterbox + Double Exposure) */
     body.surreal-mode { background: #000000 !important; }
@@ -419,24 +538,17 @@ __FONT_FACES__
     body.walk-mode .hero-quote-wrap,
     body.walk-mode .hero-quote,
     body.walk-mode #hero-quote {
-      top: 135px !important;
+      top: 185px !important;
       bottom: auto !important;
       transform: none !important;
     }
-    /* V6.6 Dynamic Hero Override */
-    body.walk-mode #hero-layer,
-    body.walk-mode #hero-quote,
-    body.walk-mode #hero-quote-layer,
-    body.walk-mode .hero-quote,
-    body.walk-mode .hero-quote-box,
-    body.walk-mode .hero-quote-wrap,
-    body.walk-mode .hero_quote {
-      top: 135px !important; bottom: auto !important;
-    }
-    /* V6.8.4: กันการ์ดสรุปทับหัวตัวละครในโหมด WALK_ */
+    /* Safe-zone clearance: closing summary card sits strictly BELOW #brand-watermark (top:76px) and ABOVE bottom-anchored characters */
     body.walk-mode #cards-layer {
-      top: 150px !important;
+      top: 204px !important;
       bottom: auto !important;
+      left: 42px !important;
+      right: 42px !important;
+      width: auto !important;
       align-items: flex-start !important;
       justify-content: flex-start !important;
       padding-top: 0 !important;
@@ -449,19 +561,12 @@ __FONT_FACES__
       margin-top: 0 !important;
       transform-origin: top center !important;
     }
-    body.walk-mode #walk-stage {
-      bottom: 245px !important;
-    }
-    body.walk-mode .walk-actor {
-      width: 205px !important;
-      height: 275px !important;
-    }
-    #cards-layer { position: absolute; top: 230px; left: 42px; width: 558px; z-index: 22; pointer-events: none; }
+    #cards-layer { position: absolute; top: 204px; left: 42px; right: 42px; width: auto; z-index: 22; pointer-events: none; }
     .glass-card {
-      position: absolute; top: 0; left: 0; width: 100%; padding: 24px 26px 22px;
-      border-radius: 22px; background: rgba(252, 247, 236, 0.84);
+      position: absolute; top: 0; left: 0; width: 100%; padding: 22px 24px 20px;
+      border-radius: 22px; background: rgba(252, 247, 236, 0.90);
       backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-      border: 1px solid rgba(206, 170, 106, 0.68);
+      border: 1px solid rgba(206, 170, 106, 0.72);
       box-shadow: 0 18px 42px rgba(8, 10, 16, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.75);
       opacity: 0; visibility: hidden;
     }
@@ -471,43 +576,32 @@ __FONT_FACES__
     .gc-txt { font-size: 20px; line-height: 1.38; font-weight: 400; color: #26221e; }
     .gc-ref { margin-top: 10px; font-size: 14px; color: #806c54; }
     #sub-layer {
-      position: absolute; left: 42px; right: 116px; bottom: 320px; min-height: 120px;
+      position: absolute; left: 36px; right: 36px; bottom: 200px; min-height: 120px;
       display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
-      text-align: center; z-index: 25; pointer-events: none;
+      text-align: center; z-index: 42; pointer-events: none;
     }
     .sub-block { position: absolute; bottom: 0; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; opacity: 0; visibility: hidden; }
-    .sub-speaker { display: inline-flex; align-items: center; gap: 6px; padding: 4px 14px; border-radius: 999px; background: rgba(20, 18, 16, 0.56); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(240, 200, 120, 0.45); font-size: 16px; font-weight: 500; letter-spacing: 1px; color: #f8d692; margin-bottom: 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
+    .sub-speaker { display: inline-flex; align-items: center; gap: 6px; padding: 4px 14px; border-radius: 999px; background: rgba(20, 18, 16, 0.72); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(240, 200, 120, 0.48); font-size: 16px; font-weight: 500; letter-spacing: 1px; color: #f8d692; margin-bottom: 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
     .sub-text { font-size: 28px; line-height: 1.38; font-weight: 500; color: #fffbf4; text-shadow: 0 3px 14px rgba(0, 0, 0, 0.92), 0 1px 3px rgba(0, 0, 0, 0.95); word-break: keep-all; }
-      /* === V7.4 Studio Thai Typography & Zero-Overlap Walk Layout === */
+      /* === Mode 12-Parity 2.5D Studio Thai Typography & Bottom-Anchored Two-Shot Layout === */
     body {
       font-family: 'IBM Plex Sans Thai', 'Noto Sans Thai', 'Kanit', sans-serif !important;
       -webkit-font-smoothing: antialiased;
       text-rendering: optimizeLegibility;
     }
-    body.walk-mode #cards-layer {
-      top: 108px !important;
-      bottom: auto !important;
-      align-items: flex-start !important;
-      justify-content: flex-start !important;
-      padding-top: 0 !important;
-    }
-    body.walk-mode .bullet-card,
-    body.walk-mode .summary-card,
-    body.walk-mode #cards-layer > div {
-      max-height: 390px !important;
-      padding: 18px 22px !important;
-      margin-top: 0 !important;
-    }
-    /* ยกตัวละครขึ้นเหนือซับไตเติล (bottom: 350px -> รองเท้าสูงกว่ากล่องซับชัดเจน!) */
+    /* Bottom-anchored two-shot characters (matching Mode 12: anchored flush to bottom, never floating mid-screen) */
     body.walk-mode #walk-stage {
-      bottom: 430px !important;
+      bottom: 0 !important;
+      height: 500px !important;
       z-index: 20 !important;
+      justify-content: space-between !important;
+      padding: 0 18px !important;
     }
     body.walk-mode .walk-actor {
-      width: 205px !important;
-      height: 265px !important;
+      width: 320px !important;
+      height: 470px !important;
     }
-    /* ล็อกกล่องซับไตเติลให้อยู่ใต้รองเท้าตัวละคร และสูงกว่าขอบล่าง TikTok/Reels */
+    /* Subtitle pill safely in lower foreground band above TikTok/Reels HUD, zero face/card overlap */
     body.walk-mode #caption-layer,
     body.walk-mode #sub-layer,
     body.walk-mode #sub-wrap,
@@ -515,11 +609,11 @@ __FONT_FACES__
     body.walk-mode #subtitle-wrap,
     body.walk-mode .sub-box,
     body.walk-mode .subtitle-box {
-      bottom: 265px !important;
+      bottom: 190px !important;
       top: auto !important;
-      z-index: 40 !important;
-      padding-left: 40px !important;
-      padding-right: 108px !important;
+      z-index: 45 !important;
+      padding-left: 36px !important;
+      padding-right: 36px !important;
     }
     /* แก้ฟอนต์ไทยแปลก: paint-order: stroke fill ทำให้เส้นขอบออกด้านนอก ไม่กินเนื้อสระ/วรรณยุกต์ */
     #sub-line,
@@ -667,66 +761,16 @@ __FONT_FACES__
     const CHAR_PNG_MAP = __CHAR_PNG_MAP__;
     const EMOTE_BY_MOOD = { tense: '💢', sad: '💧', calm: '✨', warm: '✨', epiphany: '💡', question: '❓' };
     function renderWalkActorHtml(kind) {
-      const baseSrc = CHAR_PNG_MAP && CHAR_PNG_MAP[kind];
-      if (baseSrc) {
-        const stepSrc = (CHAR_PNG_MAP && CHAR_PNG_MAP[kind + "_step"]) || "";
-        const talkSrc = (CHAR_PNG_MAP && CHAR_PNG_MAP[kind + "_talk"]) || "";
-        const blinkSrc = (CHAR_PNG_MAP && CHAR_PNG_MAP[kind + "_blink"]) || "";
-        let imgs = `<img class="sprite-frame sp-base" src="${baseSrc}" style="opacity:1;" />`;
-        if (stepSrc) imgs += `<img class="sprite-frame sp-step" src="${stepSrc}" style="opacity:0;" />`;
-        if (talkSrc) imgs += `<img class="sprite-frame sp-talk" src="${talkSrc}" style="opacity:0;" />`;
-        if (blinkSrc) imgs += `<img class="sprite-frame sp-blink" src="${blinkSrc}" style="opacity:0;z-index:5;" />`;
-        return `<div class="actor-bob sprite-stack">${imgs}<div class="emote-pop">✨</div></div>`;
-      }
-      return makeWalkCharSvg(kind) + `<div class="emote-pop">✨</div>`;
-    }
-    function makeWalkCharSvg(kind) {
-      const cfg = {
-        nen:    { shirt: "#ee8f34", accent: "#d6721a", pants: "#cf6c16", hair: "none",    stroke: "#4a2c18", skin: "#ffe4c8" },
-        dharma: { shirt: "#f8f2e6", accent: "#e5d7be", pants: "#5b6d82", hair: "#3d332c", stroke: "#3a3028", skin: "#ffe0c2" },
-        friend: { shirt: "#f29d5b", accent: "#dc7e3a", pants: "#4b5e7a", hair: "#332924", stroke: "#38261a", skin: "#ffe3c6" },
-        ton:    { shirt: "#6b9ab0", accent: "#507d94", pants: "#3f4f63", hair: "#2b282e", stroke: "#23303a", skin: "#ffe1c4" },
-      }[kind] || { shirt: "#6b9ab0", accent: "#507d94", pants: "#3f4f63", hair: "#2b282e", stroke: "#23303a", skin: "#ffe1c4" };
-
-      const hairSvg = cfg.hair === "none"
-        ? `<path d="M74 44 Q86 38 96 42" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" opacity="0.65"/>`
-        : `<path d="M48 76 C46 34, 134 34, 132 76 C122 58, 108 56, 90 57 C72 58, 58 58, 48 76 Z" fill="${cfg.hair}" stroke="${cfg.stroke}" stroke-width="3.2" stroke-linejoin="round"/>
-           <path d="M68 42 Q82 36 96 40" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" opacity="0.28"/>`;
-
-      const robeAccent = kind === "nen"
-        ? `<path d="M56 130 Q90 154 124 140 L122 196 Q90 208 58 196 Z" fill="${cfg.accent}" opacity="0.72"/>`
-        : `<path d="M76 124 Q90 134 104 124" fill="none" stroke="${cfg.accent}" stroke-width="4" stroke-linecap="round"/>`;
-
-      return `<svg viewBox="0 0 180 260" class="walk-svg">
-        <ellipse cx="90" cy="244" rx="38" ry="9" fill="rgba(0,0,0,0.22)"/>
-        <g class="actor-bob">
-          <g class="leg-l" style="transform-origin:74px 194px">
-            <path d="M66 192 C64 214, 66 228, 74 234 C82 238, 86 232, 84 216 L82 192 Z" fill="${cfg.pants}" stroke="${cfg.stroke}" stroke-width="3.2" stroke-linejoin="round"/>
-          </g>
-          <g class="leg-r" style="transform-origin:106px 194px">
-            <path d="M98 192 L96 216 C94 232, 98 238, 106 234 C114 228, 116 214, 114 192 Z" fill="${cfg.pants}" stroke="${cfg.stroke}" stroke-width="3.2" stroke-linejoin="round"/>
-          </g>
-          <g class="arm-l" style="transform-origin:56px 136px">
-            <path d="M58 134 C42 144, 38 166, 46 178 C52 184, 60 178, 62 164 Z" fill="${cfg.shirt}" stroke="${cfg.stroke}" stroke-width="3.2" stroke-linejoin="round"/>
-          </g>
-          <g class="arm-r" style="transform-origin:124px 136px">
-            <path d="M122 134 C138 144, 142 166, 134 178 C128 184, 120 178, 118 164 Z" fill="${cfg.shirt}" stroke="${cfg.stroke}" stroke-width="3.2" stroke-linejoin="round"/>
-          </g>
-          <path d="M56 130 C56 112, 124 112, 124 130 C130 156, 130 184, 122 198 C108 208, 72 208, 58 198 C50 184, 50 156, 56 130 Z" fill="${cfg.shirt}" stroke="${cfg.stroke}" stroke-width="3.5" stroke-linejoin="round"/>
-          ${robeAccent}
-          <ellipse cx="90" cy="80" rx="43" ry="40" fill="${cfg.skin}" stroke="${cfg.stroke}" stroke-width="3.5"/>
-          <circle cx="47" cy="84" r="7" fill="${cfg.skin}" stroke="${cfg.stroke}" stroke-width="3"/>
-          <circle cx="133" cy="84" r="7" fill="${cfg.skin}" stroke="${cfg.stroke}" stroke-width="3"/>
-          ${hairSvg}
-          <g class="eyes">
-            <circle cx="74" cy="82" r="5.2" fill="#2b1e16"/><circle cx="72.4" cy="80.2" r="1.9" fill="#ffffff"/>
-            <circle cx="106" cy="82" r="5.2" fill="#2b1e16"/><circle cx="104.4" cy="80.2" r="1.9" fill="#ffffff"/>
-          </g>
-          <ellipse cx="63" cy="92" rx="6.5" ry="3.8" fill="#f79ca0" opacity="0.58"/>
-          <ellipse cx="117" cy="92" rx="6.5" ry="3.8" fill="#f79ca0" opacity="0.58"/>
-          <ellipse class="mouth" cx="90" cy="97" rx="6.5" ry="2.8" fill="#9c4238"/>
-        </g>
-      </svg>`;
+      const m06Key = (kind === "nen") ? "m06_nen" : ((kind === "dharma" || kind === "monk") ? "m06_monk" : kind);
+      const baseSrc = (CHAR_PNG_MAP && (CHAR_PNG_MAP[m06Key + "_neutral"] || CHAR_PNG_MAP[m06Key] || CHAR_PNG_MAP[kind])) || "";
+      const stepSrc = (CHAR_PNG_MAP && (CHAR_PNG_MAP[m06Key + "_step"] || CHAR_PNG_MAP[kind + "_step"])) || "";
+      const talkSrc = (CHAR_PNG_MAP && (CHAR_PNG_MAP[m06Key + "_talk"] || CHAR_PNG_MAP[kind + "_talk"])) || "";
+      const blinkSrc = (CHAR_PNG_MAP && (CHAR_PNG_MAP[m06Key + "_blink"] || CHAR_PNG_MAP[kind + "_blink"])) || "";
+      let imgs = baseSrc ? `<img class="sprite-frame sp-base" src="${baseSrc}" style="opacity:1;" />` : "";
+      if (stepSrc) imgs += `<img class="sprite-frame sp-step" src="${stepSrc}" style="opacity:0;" />`;
+      if (talkSrc) imgs += `<img class="sprite-frame sp-talk" src="${talkSrc}" style="opacity:0;" />`;
+      if (blinkSrc) imgs += `<img class="sprite-frame sp-blink" src="${blinkSrc}" style="opacity:0;z-index:5;" />`;
+      return `<div class="actor-bob sprite-stack">${imgs}<div class="emote-pop">✨</div></div>`;
     }
 
     if (isWalkMode && walkStage) {
@@ -734,23 +778,21 @@ __FONT_FACES__
       walkStage.style.display = "flex";
       leftActor = document.createElement("div");
       leftActor.className = "walk-actor";
-      leftActor.innerHTML = renderWalkActorHtml(isNenCast ? "nen" : "friend");
+      leftActor.innerHTML = renderWalkActorHtml(isNenCast ? "m06_nen" : "friend");
       rightActor = document.createElement("div");
       rightActor.className = "walk-actor";
-      rightActor.innerHTML = renderWalkActorHtml(isNenCast ? "dharma" : "ton");
+      rightActor.innerHTML = renderWalkActorHtml(isNenCast ? "m06_monk" : "ton");
       walkStage.appendChild(leftActor);
       walkStage.appendChild(rightActor);
 
-      const stepDur = 0.55;
-      const steps = Math.ceil(DATA.total_dur / stepDur);
-      // V6.8.4: เก็บช่วงเวลาที่ตัวละครแต่ละฝั่งกำลังพูด เพื่อไม่ให้ลูปเดินเปิด sp-step ซ้อนกับ sp-talk
+      // Keep track of speaking windows so organic breathing does not fight talking frames
       const talkWindows = [[], []];
       (DATA.scenes || []).forEach((sc) => {
         const s0 = Number(sc.start || 0);
         const s1 = s0 + Number(sc.dur || sc.duration || 0);
         const spk = String(sc.speaker || sc.side || "").toLowerCase();
-        const isLeft = spk === "left" || spk === "friend" || spk === "nen";
-        const isRight = spk === "right" || spk === "ton" || spk === "dharma";
+        const isLeft = spk === "left" || spk === "friend" || spk === "nen" || spk === "m06_nen";
+        const isRight = spk === "right" || spk === "ton" || spk === "dharma" || spk === "monk" || spk === "m06_monk";
         if (isLeft) talkWindows[0].push([s0 - 0.05, s1 + 0.05]);
         if (isRight) talkWindows[1].push([s0 - 0.05, s1 + 0.05]);
       });
@@ -765,21 +807,15 @@ __FONT_FACES__
         const phase = ai * 0.24;
 
         if (spBase) {
-          const strideDur = 0.56;
+          const strideDur = 1.60;
           const strideCount = Math.ceil(DATA.total_dur / strideDur);
           for (let s = 0; s < strideCount; s++) {
             const st = s * strideDur + phase;
             if (st >= DATA.total_dur) break;
             if (isTalkingAt(ai, st)) continue;
             if (bob) {
-              tl.to(bob, { y: -6, rotation: (s % 2 === 0 ? -1.2 : 1.2), duration: strideDur * 0.5, ease: "sine.out" }, st);
-              tl.to(bob, { y: 0, rotation: 0, duration: strideDur * 0.5, ease: "sine.in" }, st + strideDur * 0.5);
-            }
-            if (spStep) {
-              const showStep = (s % 2 === 1);
-              tl.set(spBase, { opacity: showStep ? 0 : 1 }, st);
-              tl.set(spStep, { opacity: showStep ? 1 : 0 }, st);
-              if (spTalk) tl.set(spTalk, { opacity: 0 }, st);
+              tl.to(bob, { y: -3, duration: strideDur * 0.5, ease: "sine.inOut" }, st);
+              tl.to(bob, { y: 0, duration: strideDur * 0.5, ease: "sine.inOut" }, st + strideDur * 0.5);
             }
           }
           if (spBlink) {
@@ -788,23 +824,6 @@ __FONT_FACES__
               tl.set(spBlink, { opacity: 1 }, bt);
               tl.set(spBlink, { opacity: 0 }, bt + 0.14);
             }
-          }
-        } else {
-          const ll = act.querySelector(".leg-l");
-          const lr = act.querySelector(".leg-r");
-          const al = act.querySelector(".arm-l");
-          const ar = act.querySelector(".arm-r");
-          for (let s = 0; s < steps; s++) {
-            const st = s * stepDur + phase;
-            if (st >= DATA.total_dur) break;
-            if (bob) {
-              tl.to(bob, { y: -7, duration: stepDur * 0.5, ease: "sine.out" }, st);
-              tl.to(bob, { y: 0, duration: stepDur * 0.5, ease: "sine.in" }, st + stepDur * 0.5);
-            }
-            if (ll) tl.to(ll, { rotation: (s % 2 === 0 ? 14 : -14), duration: stepDur, ease: "sine.inOut" }, st);
-            if (lr) tl.to(lr, { rotation: (s % 2 === 0 ? -14 : 14), duration: stepDur, ease: "sine.inOut" }, st);
-            if (al) tl.to(al, { rotation: (s % 2 === 0 ? -16 : 16), duration: stepDur, ease: "sine.inOut" }, st);
-            if (ar) tl.to(ar, { rotation: (s % 2 === 0 ? 16 : -16), duration: stepDur, ease: "sine.inOut" }, st);
           }
         }
       });
@@ -823,13 +842,26 @@ __FONT_FACES__
       let accOffset = 0;
 
       if (isWalkMode && leftActor && rightActor) {
-        const isLeftSpk = (sc.speaker === "friend" || sc.speaker === "nen");
-        const isRightSpk = (sc.speaker === "ton" || sc.speaker === "dharma");
-        tl.to(leftActor, { scale: isLeftSpk ? 1.07 : 0.94, opacity: isRightSpk ? 0.78 : 1.0, duration: 0.35, ease: "power2.out" }, scStart);
-        tl.to(rightActor, { scale: isRightSpk ? 1.07 : 0.94, opacity: isLeftSpk ? 0.78 : 1.0, duration: 0.35, ease: "power2.out" }, scStart);
+        const spkLow = String(sc.speaker || "").toLowerCase();
+        const isLeftSpk = (spkLow === "friend" || spkLow === "nen" || spkLow === "m06_nen");
+        const isRightSpk = (spkLow === "ton" || spkLow === "dharma" || spkLow === "monk" || spkLow === "m06_monk");
+        // Mode 12 parity: active speaker brightness(1.0) & gentle 1.03x scale; listener dimmed brightness(0.72), opacity stays 1.0
+        tl.to(leftActor, {
+          scale: isLeftSpk ? 1.03 : 0.985,
+          opacity: 1.0,
+          filter: isLeftSpk ? "brightness(1.0) saturate(1.03)" : (isRightSpk ? "brightness(0.72) saturate(0.86)" : "brightness(1.0)"),
+          duration: 0.28,
+          ease: "power2.out"
+        }, scStart);
+        tl.to(rightActor, {
+          scale: isRightSpk ? 1.03 : 0.985,
+          opacity: 1.0,
+          filter: isRightSpk ? "brightness(1.0) saturate(1.03)" : (isLeftSpk ? "brightness(0.72) saturate(0.86)" : "brightness(1.0)"),
+          duration: 0.28,
+          ease: "power2.out"
+        }, scStart);
         const talkAct = isLeftSpk ? leftActor : (isRightSpk ? rightActor : null);
         if (talkAct) {
-          const mouth = talkAct.querySelector(".mouth");
           const bobEl = talkAct.querySelector(".actor-bob");
           const emoteEl = talkAct.querySelector(".emote-pop");
           const spBase = talkAct.querySelector(".sp-base");
@@ -842,28 +874,26 @@ __FONT_FACES__
           if (emoteEl) {
             const em = EMOTE_BY_MOOD[sc.mood] || "✨";
             tl.set(emoteEl, { textContent: em }, scStart);
-            tl.fromTo(emoteEl, { opacity: 0, scale: 0.4, y: 12 }, { opacity: 1, scale: 1.12, y: -6, duration: 0.35, ease: "back.out(2)" }, scStart + 0.1);
-            tl.to(emoteEl, { opacity: 0, y: -22, duration: 0.35, ease: "power2.in" }, scStart + Math.min(scDur - 0.15, 2.2));
+            tl.fromTo(emoteEl, { opacity: 0, scale: 0.4, y: 12 }, { opacity: 1, scale: 1.10, y: -6, duration: 0.35, ease: "back.out(2)" }, scStart + 0.1);
+            tl.to(emoteEl, { opacity: 0, y: -20, duration: 0.35, ease: "power2.in" }, scStart + Math.min(scDur - 0.15, 2.0));
           }
 
-          // V6.6: สลับเฟรมอ้าปาก+ยกมือพูด (_talk.png) และเด้งรับจังหวะโดยไม่บิด scaleX/scaleY
-          const beats = Math.max(2, Math.floor(scDur / 0.28));
+          // Smooth mouth/talk sprite alternation + subtle bounce (no distortion)
+          const beats = Math.max(2, Math.floor(scDur / 0.30));
           for (let b = 0; b < beats; b++) {
-            const bt = scStart + b * 0.28;
-            if (bt + 0.14 < scStart + scDur) {
+            const bt = scStart + b * 0.30;
+            if (bt + 0.15 < scStart + scDur) {
               const isOpen = (b % 2 === 0);
-              if (mouth) tl.to(mouth, { attr: { ry: isOpen ? 6.2 : 2.5 }, duration: 0.12, ease: "none" }, bt);
               if (spTalk) {
                 tl.set(spTalk, { opacity: isOpen ? 1 : 0 }, bt);
                 if (spBase) tl.set(spBase, { opacity: isOpen ? 0 : 1 }, bt);
                 if (spStep) tl.set(spStep, { opacity: 0 }, bt);
               }
               if (bobEl) {
-                tl.to(bobEl, { y: isOpen ? -11 : -2, rotation: isOpen ? -1.8 : 1.4, duration: 0.14, ease: "sine.inOut" }, bt);
+                tl.to(bobEl, { y: isOpen ? -6 : -1, duration: 0.15, ease: "sine.inOut" }, bt);
               }
             }
           }
-          if (mouth) tl.set(mouth, { attr: { ry: 2.5 } }, scStart + scDur);
           if (spTalk) {
             tl.set(spTalk, { opacity: 0 }, scStart + scDur);
             if (spBase) tl.set(spBase, { opacity: 1 }, scStart + scDur);
@@ -1113,15 +1143,28 @@ def main():
     scene_wavs = []
     scene_durs = []
     scene_meta_raw = []
+    raw_scene_sfx: list = []
+    used_temple_bgs: set = set()
+    is_m06_walk = "NEN" in str(resolved_mode or "").upper() or _hf_mode_code == "06"
 
     for idx, sc in enumerate(script.get("scenes") or []):
         sid = int(sc.get("id") or (idx + 1))
         sc["id"] = sid
+        # Strip inline [sfx=...] triggers before TTS & subtitles
+        try:
+            import audio_mastering as _am_sfx
+
+            clean_t, inline_ev = _am_sfx.extract_inline_sfx_tags(str(sc.get("text") or ""))
+            sc["text"] = clean_t
+            raw_scene_sfx.append((idx, str(sc.get("sfx") or "").strip().lower(), inline_ev))
+        except Exception:
+            raw_scene_sfx.append((idx, str(sc.get("sfx") or "").strip().lower(), []))
+
         sc["bg_prompt"] = (
             sc.get("bg_prompt")
             or sc.get("video_prompt")
             or sc.get("image_prompt")
-            or "cinematic warm Thailand atmosphere, 35mm film still, no text, vertical 9:16"
+            or "serene empty Thai Buddhist temple courtyard in warm morning golden light, completely uninhabited, no people, no monks, no text, no watermark, no letters, vertical 9:16"
         )
         wav_path = work_dir / f"voice_{sid:02d}.wav"
         core.synthesize_scene_voice(sc, wav_path)
@@ -1134,14 +1177,32 @@ def main():
         for shot_i, sp in enumerate(shot_prompts):
             shot_name = f"bg_{sid:02d}_s{shot_i+1:02d}.png"
             shot_path = assets_dir / shot_name
-            print(f"🎞️ [ซีน {sid} | ช็อต {shot_i+1}/{len(shot_prompts)}] เจนภาพต่อเนื่อง...", flush=True)
-            core.generate_hybrid_scene_image(sp, shot_path, seed=100 + sid * 13 + shot_i, mood=sc.get("mood", "calm"))
+            got_temple_bg = False
+            if is_m06_walk:
+                # Prefer people-free temple backgrounds from AFS_Visual_Bank/02_backgrounds (e.g. bg_temple_morning.jpg)
+                # so Mode 06 characters never overlap painted people in AI backgrounds.
+                got_temple_bg = (
+                    _resolve_mode06_people_free_temple_bg(
+                        sp, shot_path, used_names=used_temple_bgs, shot_index=idx * 2 + shot_i
+                    )
+                    is not None
+                )
+            if not got_temple_bg:
+                clean_sp = sp
+                if is_m06_walk:
+                    clean_sp = (
+                        f"2D Thai storybook anime empty temple scenery, {sp}, "
+                        "completely uninhabited courtyard, no people, no monks, no figures, no text, no watermark, no letters, vertical 9:16"
+                    )
+                print(f"🎞️ [ซีน {sid} | ช็อต {shot_i+1}/{len(shot_prompts)}] เจนภาพต่อเนื่อง...", flush=True)
+                core.generate_hybrid_scene_image(clean_sp, shot_path, seed=100 + sid * 13 + shot_i, mood=sc.get("mood", "calm"))
             rel_shots.append(f"./assets/{shot_name}")
 
         spk_key = str(sc.get("speaker") or "narrator").lower()
         spk_name = ""
-        if spk_key in ("friend", "ton", "nen", "dharma"):
-            spk_meta = core.CHAR_META.get(spk_key, core.CHAR_META["narrator"])
+        if spk_key in ("friend", "ton", "nen", "dharma", "monk", "m06_nen", "m06_monk"):
+            meta_k = "nen" if "nen" in spk_key else ("dharma" if spk_key in ("monk", "m06_monk") else spk_key)
+            spk_meta = core.CHAR_META.get(meta_k, core.CHAR_META["narrator"])
             spk_name = core.sanitize_display_text(sc.get("speaker_name") or spk_meta["label"])[:14]
 
         scene_meta_raw.append(
@@ -1159,8 +1220,29 @@ def main():
             }
         )
 
+    # Pre-compute scene starts to schedule intro temple_bell & inline [sfx=...] stingers cleanly
+    est_starts = []
+    _c = 0.0
+    for _i, _d in enumerate(scene_durs):
+        est_starts.append(_c)
+        _c += max(0.8, _d - (0.22 if _i < len(scene_durs) - 1 else 0.0))
+    sfx_timeline: list = [(0.08, "temple_bell")] if is_m06_walk else []
+    for sc_i, shot_sfx, inline_evs in raw_scene_sfx:
+        if sc_i >= len(est_starts):
+            continue
+        st0 = est_starts[sc_i]
+        d0 = scene_durs[sc_i]
+        if shot_sfx and shot_sfx != "none":
+            sfx_timeline.append((st0 + 0.08, shot_sfx))
+        for ev in inline_evs:
+            cue = str(ev.get("sfx") or "").strip().lower()
+            if cue and cue != "none":
+                sfx_timeline.append((st0 + d0 * float(ev.get("position_ratio", 0.0)), cue))
+
     master_wav = project_dir / "master_audio.wav"
-    starts, total_dur = build_jcut_master_audio(scene_wavs, scene_durs, resolved_mode, master_wav, work_dir, overlap=0.22)
+    starts, total_dur = build_jcut_master_audio(
+        scene_wavs, scene_durs, resolved_mode, master_wav, work_dir, overlap=0.22, sfx_events=sfx_timeline
+    )
     for sc_m, st in zip(scene_meta_raw, starts):
         sc_m["start"] = round(st, 3)
 

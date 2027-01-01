@@ -607,6 +607,31 @@ def main():
         print(f'⚠️ [V9.2 Single-Shot prebuild] fallback to per-scene: {str(_sse)[:90]}', flush=True)
     # === [V9.2 STEP_C SINGLE_SHOT_TTS PREBUILD END] ===
     timings = generate_scene_audios(scenes, ep_dir / "audio", voice_gender=VOICE_GENDER, rate=eff_rate)
+    # Pad final scene audio cleanly by +0.60s tail so the last Thai syllable is never clipped (parity with 02/03/07/12)
+    FINAL_TAIL_PAD_SEC = 0.60
+    if timings:
+        try:
+            import subprocess as _sp_pad
+            _last_tm = timings[-1]
+            _last_fname = str(_last_tm.get("file") or f"s{len(timings):02d}.mp3")
+            _last_ap = ep_dir / "audio" / _last_fname
+            if _last_ap.is_file() and _last_ap.stat().st_size > 800:
+                _pad_tmp = _last_ap.with_name(_last_ap.stem + "_tailpad.mp3")
+                _r_pad = _sp_pad.run(
+                    [
+                        "ffmpeg", "-y", "-v", "error",
+                        "-i", str(_last_ap),
+                        "-af", f"apad=pad_dur={FINAL_TAIL_PAD_SEC:.2f}",
+                        "-c:a", "libmp3lame", "-b:a", "192k",
+                        str(_pad_tmp),
+                    ],
+                    capture_output=True, text=True, timeout=30,
+                )
+                if _r_pad.returncode == 0 and _pad_tmp.is_file() and _pad_tmp.stat().st_size > 800:
+                    _pad_tmp.replace(_last_ap)
+                    _last_tm["duration"] = round(float(_last_tm.get("duration", 1.0)) + FINAL_TAIL_PAD_SEC, 3)
+        except Exception as _pe:
+            print(f"⚠️ [Mode 09 Tail Pad] skip: {_pe}", flush=True)
     # === [V9.2 STEP_C KARAOKE_MAP_SYNC START] ===
     try:
         import json as _k_json, os as _k_os, sys as _k_sys

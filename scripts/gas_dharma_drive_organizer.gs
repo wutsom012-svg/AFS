@@ -132,22 +132,43 @@ function handleDownloadVisualBankImage_(data) {
   };
 }
 
-function handleListVisualBankImages_(data) {
-  var rootBank = getRootVisualBankFolder_();
-  var mode = String(data.mode || '').trim();
-  var folder = mode ? getOrCreateNestedFolder_(rootBank, mode) : rootBank;
+function collectNonTrashedVisualBankFiles_(folder, relPrefix, out, depth) {
+  if (depth > 4) return;
+  if (typeof folder.isTrashed === 'function' && folder.isTrashed()) return;
+
   var files = folder.getFiles();
-  var out = [];
   while (files.hasNext()) {
     var f = files.next();
+    if (typeof f.isTrashed === 'function' && f.isTrashed()) continue;
+    var fname = String(f.getName() || '');
     out.push({
       id: f.getId(),
-      name: f.getName(),
+      name: fname,
+      folder: relPrefix,
+      rel_path: relPrefix ? (relPrefix + '/' + fname) : fname,
       size: f.getSize(),
       mime_type: f.getMimeType(),
       updated_at: f.getLastUpdated() ? f.getLastUpdated().toISOString() : ''
     });
   }
+
+  var subFolders = folder.getFolders();
+  while (subFolders.hasNext()) {
+    var sf = subFolders.next();
+    if (typeof sf.isTrashed === 'function' && sf.isTrashed()) continue;
+    var sname = String(sf.getName() || '').trim();
+    if (!sname || sname === '_Archive') continue;
+    var nextPrefix = relPrefix ? (relPrefix + '/' + sname) : sname;
+    collectNonTrashedVisualBankFiles_(sf, nextPrefix, out, depth + 1);
+  }
+}
+
+function handleListVisualBankImages_(data) {
+  var rootBank = getRootVisualBankFolder_();
+  var mode = String(data.mode || '').trim();
+  var folder = mode ? getOrCreateNestedFolder_(rootBank, mode) : rootBank;
+  var out = [];
+  collectNonTrashedVisualBankFiles_(folder, mode, out, 0);
   return { ok: true, mode: mode, files: out };
 }
 

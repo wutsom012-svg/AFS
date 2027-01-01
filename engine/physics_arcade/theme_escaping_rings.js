@@ -548,7 +548,7 @@
       getDebugState: function () {
         var rem = nextRemainingRings();
         return {
-          mode: "escaping_rings_timer",
+          mode: rt.mode || "ring_escape",
           seed: rt.seed,
           phase: phase,
           durationSec: Number(tReal.toFixed(3)),
@@ -583,5 +583,6 @@
     };
   }
 
+  Core.registerTheme("ring_escape", createEscapingRingsTheme);
   Core.registerTheme("escaping_rings_timer", createEscapingRingsTheme);
 })(typeof globalThis !== "undefined" ? globalThis : this);
