@@ -2,7 +2,7 @@
 """
 Mode 12 Chapter Audio & TTS Mixer (100% Free Stack — Gemini TTS Primary + Edge-TTS Fallback).
 
-- Primary Voice: Gemini TTS (`gemini-2.5-flash-preview-tts`) using `GEMINI_API_KEYS`
+- Primary Voice: Gemini TTS (`gemini-3.8-flash-lite-tts`) using `GEMINI_API_KEYS`
   with automatic key rotation on HTTP 429/quota errors, expressive `@lhoplay`-style
   Thai storytelling direction, distinct character voices, and 48kHz PCM/WAV conversion.
 - Last-Resort Fallback: Edge-TTS (`th-TH-NiwatNeural`, `th-TH-PremwadeeNeural`) ONLY if
@@ -440,7 +440,7 @@ def build_gemini_tts_prompt(
 ) -> str:
     """
     Build a clean, short (8-word) Thai-safe style hint cleanly separated from the spoken Thai
-    transcript for `gemini-2.5-flash-preview-tts` (zero bloated English voice-lock essays).
+    transcript for `gemini-3.8-flash-lite-tts` (zero bloated English voice-lock essays).
     """
     eff_speaker, _ = resolve_line_speaker_and_voice(speaker, line_type=line_type)
     cfg = GEMINI_VOICE_CAST.get(eff_speaker, GEMINI_VOICE_CAST["narrator"])
@@ -693,7 +693,7 @@ def _synthesize_gemini_tts_shot(
     model_name: Optional[str] = None,
 ) -> Optional[Tuple[np.ndarray, str]]:
     """
-    Call Gemini TTS (`gemini-2.5-flash-preview-tts`) with full key-pool rotation,
+    Call Gemini TTS (`gemini-3.8-flash-lite-tts`) with full key-pool rotation,
     proactive per-key spacing, `(15, 120)` connect/read timeout, and exponential backoff/cooldown
     across up to `max_rounds` (default 3).
     - If 2 consecutive keys hit `ReadTimeout` on a multi-sentence block (`len(text) > 160`), splits
@@ -1305,7 +1305,7 @@ def synthesize_shot_voice(
 ) -> Tuple[np.ndarray, float, str]:
     """
     Synthesize a single line/shot's Thai voice audio and return (samples_48k, duration_sec, engine_used).
-    1) Primary: Gemini TTS (`gemini-2.5-flash-preview-tts`) -> `build_thai_tts_audio_filter` -> `_analyze_wav_health`
+    1) Primary: Gemini TTS (`gemini-3.8-flash-lite-tts`) -> `build_thai_tts_audio_filter` -> `_analyze_wav_health`
        (including acoustic F0 pitch/gender gate: adult male <= 165 Hz, teen male `pete`/`ton`/`jet` <= 185 Hz, female >= 155 Hz).
        - If a male line fails F0 ceiling, automatically retries up to 2 times across deeper grounded male voices
          (`Charon` -> `Fenrir` / `Orus`) with pure Thai and pitch-safe `speed=1.0`.
