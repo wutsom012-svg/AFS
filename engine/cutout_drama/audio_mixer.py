@@ -942,18 +942,19 @@ def _postprocess_mode12_tts_wav(
     return arr, len(arr) / float(SAMPLE_RATE)
 
 
-def _estimate_mode12_wav_f0(wav_path: Path) -> float:
+def _estimate_mode12_wav_f0(wav_path: Path, expected_gender: str = "") -> float:
     """Measure median voiced F0 (Hz) for a synthesized Mode 12 WAV via audiobook_qc_agent."""
     _ensure_scripts_on_path()
     import audiobook_qc_agent as _qc
 
-    return float(_qc.estimate_median_f0_hz(wav_path))
+    return float(_qc.estimate_median_f0_hz(wav_path, expected_gender=expected_gender))
 
 
 def _check_mode12_wav_qc(
     wav_path: Path,
     clean_text: str,
     expected_gender: str = "",
+    male_f0_max_hz: float = 165.0,
 ) -> Tuple[bool, str, float]:
     """Validate synthesized Mode 12 WAV via `audiobook_qc_agent._analyze_wav_health(..., qc_profile='MODE12')`."""
     _ensure_scripts_on_path()
@@ -964,6 +965,7 @@ def _check_mode12_wav_qc(
         clean_text,
         qc_profile="MODE12",
         expected_gender=expected_gender,
+        male_f0_max_hz=male_f0_max_hz,
     )
 
 
@@ -971,6 +973,24 @@ def _resolve_mode12_expected_gender(speaker: str) -> str:
     cfg = GEMINI_VOICE_CAST.get(str(speaker or "").strip().lower(), GEMINI_VOICE_CAST["narrator"])
     g = str(cfg.get("gender") or "male").strip().lower()
     return g if g in ("male", "female") else "male"
+
+
+TEEN_MALE_SPEAKERS = ("pete", "ton", "jet")
+
+
+def _resolve_mode12_male_f0_ceiling(speaker: str) -> float:
+    """Teen male M.6 roles (pete/ton/jet) naturally speak slightly higher (up to 185 Hz) on excited lines."""
+    spk = str(speaker or "").strip().lower()
+    if spk in TEEN_MALE_SPEAKERS:
+        return 185.0
+    return 165.0
+
+
+def _resolve_grounded_male_retry_voices(primary_voice: str) -> List[str]:
+    """Return up to 2 deeper grounded male Gemini voices distinct from `primary_voice`."""
+    pool = ["Charon", "Fenrir", "Orus"]
+    out = [v for v in pool if v != primary_voice]
+    return out[:2]
 
 
 def synthesize_shot_voice(
@@ -988,9 +1008,11 @@ def synthesize_shot_voice(
     """
     Synthesize a single line/shot's Thai voice audio and return (samples_48k, duration_sec, engine_used).
     1) Primary: Gemini TTS (`gemini-2.5-flash-preview-tts`) -> `build_thai_tts_audio_filter` -> `_analyze_wav_health`
-       (including acoustic F0 pitch/gender gate: male <= 165 Hz, female >= 155 Hz).
-       - If a male line fails `> 165 Hz`, automatically retries once with a grounded male voice (`Charon` or `Orus`).
-       - If QC rejects for non-pitch reasons (e.g. prompt-leak duration), retries once with pure Thai text.
+       (including acoustic F0 pitch/gender gate: adult male <= 165 Hz, teen male `pete`/`ton`/`jet` <= 185 Hz, female >= 155 Hz).
+       - If a male line fails F0 ceiling, automatically retries up to 2 times across deeper grounded male voices
+         (`Charon` -> `Fenrir` / `Orus`) with pure Thai and pitch-safe `speed=1.0`.
+       - If QC rejects for non-pitch reasons (e.g. prompt-leak duration), retries with pure Thai text (and up to 2
+         grounded male retries if that retry hits the male pitch ceiling).
     2) Fallback: Edge-TTS (`th-TH-NiwatNeural` / `th-TH-PremwadeeNeural`) ONLY when `allow_edge_fallback=True`
        (disabled automatically during Gemini-locked episode renders to guarantee ZERO mid-episode engine switching).
     3) Hard QC block when `allow_offline_fallback=False` (live/delivery runs) so broken/gender-drifted/mixed audio
@@ -999,12 +1021,14 @@ def synthesize_shot_voice(
     clean = sanitize_thai_narration(text)
     eff_speaker, primary_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
     expected_gender = _resolve_mode12_expected_gender(eff_speaker)
-    grounded_male_voice = "Orus" if primary_voice == "Charon" else "Charon"
+    male_f0_ceiling = _resolve_mode12_male_f0_ceiling(eff_speaker)
+    grounded_male_voices = _resolve_grounded_male_retry_voices(primary_voice)
     last_qc_reason = "tts_unavailable"
 
     def _run_gem_attempt(
         force_pure: bool,
         voice_override: Optional[str] = None,
+        post_speed: float = 1.08,
     ) -> Optional[Tuple[np.ndarray, float, str, bool, str, float]]:
         gem_kwargs: Dict[str, Any] = {
             "speaker": eff_speaker,
@@ -1024,7 +1048,7 @@ def synthesize_shot_voice(
         _write_wav_mono(raw_wav, trimmed, sr=SAMPLE_RATE)
         try:
             proc_samples, proc_dur = _postprocess_mode12_tts_wav(
-                raw_wav, out_wav, trim_silence=True, speed=1.08, pad_tail=0.08
+                raw_wav, out_wav, trim_silence=True, speed=post_speed, pad_tail=0.08
             )
         except Exception:
             # Graceful fallback if ffmpeg is unavailable in minimal unit test env
@@ -1035,12 +1059,45 @@ def synthesize_shot_voice(
         finally:
             raw_wav.unlink(missing_ok=True)
 
-        f0_hz = _estimate_mode12_wav_f0(out_wav)
-        ok_qc, qc_reason, _ = _check_mode12_wav_qc(out_wav, clean, expected_gender=expected_gender)
+        f0_hz = _estimate_mode12_wav_f0(out_wav, expected_gender=expected_gender)
+        ok_qc, qc_reason, _ = _check_mode12_wav_qc(
+            out_wav,
+            clean,
+            expected_gender=expected_gender,
+            male_f0_max_hz=male_f0_ceiling,
+        )
         return proc_samples, proc_dur, engine_lbl, ok_qc, qc_reason, f0_hz
 
+    def _retry_grounded_male_voices(initial_f0: float, trigger_voice: str) -> Optional[Tuple[np.ndarray, float, str]]:
+        nonlocal last_qc_reason
+        prev_f0 = initial_f0
+        prev_voice = trigger_voice
+        for idx, g_voice in enumerate(grounded_male_voices, start=1):
+            print(
+                f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] ({prev_voice}) median_f0_hz={prev_f0:.1f}Hz > {male_f0_ceiling:.1f}Hz -> retry {idx}/{len(grounded_male_voices)} grounded male voice ({g_voice}, speed=1.0)",
+                flush=True,
+            )
+            att_g = _run_gem_attempt(force_pure=True, voice_override=g_voice, post_speed=1.0)
+            if att_g is None:
+                continue
+            pg, dg, eg, okg, rg, f0_g = att_g
+            if okg:
+                print(
+                    f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({g_voice}) | {dg:.2f}s | median_f0_hz={f0_g:.1f}Hz | QC=OK",
+                    flush=True,
+                )
+                return pg, dg, eg
+            last_qc_reason = rg
+            prev_f0 = f0_g
+            prev_voice = g_voice
+            out_wav.unlink(missing_ok=True)
+            print(
+                f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] grounded retry {idx}/{len(grounded_male_voices)} ({g_voice}) rejected ({rg} | median_f0_hz={f0_g:.1f}Hz)",
+                flush=True,
+            )
+        return None
+
     # 1) Primary: Gemini TTS + acoustic F0 pitch/gender gate
-    used_grounded_retry = False
     att1 = _run_gem_attempt(force_pure=False)
     if att1 is not None:
         proc_samples, proc_dur, engine_lbl, ok_qc, qc_reason, f0_hz = att1
@@ -1052,28 +1109,11 @@ def synthesize_shot_voice(
             return proc_samples, proc_dur, engine_lbl
         last_qc_reason = qc_reason
         out_wav.unlink(missing_ok=True)
-        is_male_pitch_fail = expected_gender == "male" and (f0_hz > 165.0 or "F0=" in qc_reason)
+        is_male_pitch_fail = expected_gender == "male" and (f0_hz > male_f0_ceiling or "F0=" in qc_reason)
         if is_male_pitch_fail:
-            used_grounded_retry = True
-            print(
-                f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] ({primary_voice}) median_f0_hz={f0_hz:.1f}Hz > 165.0Hz -> retrying grounded male voice ({grounded_male_voice})",
-                flush=True,
-            )
-            att2 = _run_gem_attempt(force_pure=True, voice_override=grounded_male_voice)
-            if att2 is not None:
-                p2, d2, e2, ok2, r2, f0_2 = att2
-                if ok2:
-                    print(
-                        f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({grounded_male_voice}) | {d2:.2f}s | median_f0_hz={f0_2:.1f}Hz | QC=OK",
-                        flush=True,
-                    )
-                    return p2, d2, e2
-                last_qc_reason = r2
-                out_wav.unlink(missing_ok=True)
-                print(
-                    f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] grounded retry ({grounded_male_voice}) rejected ({r2} | median_f0_hz={f0_2:.1f}Hz)",
-                    flush=True,
-                )
+            rescued = _retry_grounded_male_voices(f0_hz, primary_voice)
+            if rescued is not None:
+                return rescued
         else:
             print(
                 f"  ⚠️ [Mode 12 Audio QC] {eff_speaker}[{line_type}] rejected ({qc_reason} | median_f0_hz={f0_hz:.1f}Hz) -> retrying pure Thai",
@@ -1090,22 +1130,10 @@ def synthesize_shot_voice(
                     return p2, d2, e2
                 last_qc_reason = r2
                 out_wav.unlink(missing_ok=True)
-                if expected_gender == "male" and not used_grounded_retry and (f0_2 > 165.0 or "F0=" in r2):
-                    print(
-                        f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] pure retry median_f0_hz={f0_2:.1f}Hz > 165.0Hz -> retrying grounded male voice ({grounded_male_voice})",
-                        flush=True,
-                    )
-                    att3 = _run_gem_attempt(force_pure=True, voice_override=grounded_male_voice)
-                    if att3 is not None:
-                        p3, d3, e3, ok3, r3, f0_3 = att3
-                        if ok3:
-                            print(
-                                f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({grounded_male_voice}) | {d3:.2f}s | median_f0_hz={f0_3:.1f}Hz | QC=OK",
-                                flush=True,
-                            )
-                            return p3, d3, e3
-                        last_qc_reason = r3
-                        out_wav.unlink(missing_ok=True)
+                if expected_gender == "male" and (f0_2 > male_f0_ceiling or "F0=" in r2):
+                    rescued = _retry_grounded_male_voices(f0_2, f"{primary_voice} pure")
+                    if rescued is not None:
+                        return rescued
                 print(
                     f"  ⚠️ [Mode 12 Audio QC] {eff_speaker}[{line_type}] rejected ({last_qc_reason})",
                     flush=True,
@@ -1133,8 +1161,13 @@ def synthesize_shot_voice(
                     _write_wav_mono(out_wav, proc_samples, sr=SAMPLE_RATE)
                     proc_dur = len(proc_samples) / float(SAMPLE_RATE)
                 tmp_mp3.unlink(missing_ok=True)
-                f0_edge = _estimate_mode12_wav_f0(out_wav)
-                ok_qc, qc_reason, _ = _check_mode12_wav_qc(out_wav, clean, expected_gender=expected_gender)
+                f0_edge = _estimate_mode12_wav_f0(out_wav, expected_gender=expected_gender)
+                ok_qc, qc_reason, _ = _check_mode12_wav_qc(
+                    out_wav,
+                    clean,
+                    expected_gender=expected_gender,
+                    male_f0_max_hz=male_f0_ceiling,
+                )
                 if ok_qc:
                     print(
                         f"  ⚠️ [Mode 12 TTS Fallback] Edge-TTS ({edge_voice_name}) used for {eff_speaker}[{line_type}] ({proc_dur:.2f}s | median_f0_hz={f0_edge:.1f}Hz | QC=OK)",

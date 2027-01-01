@@ -31,9 +31,15 @@ from gemini_client import (  # noqa: E402
 )
 
 
-def estimate_median_f0_hz(wav_path: Path, fmin_hz: float = 75.0, fmax_hz: float = 350.0) -> float:
+def estimate_median_f0_hz(
+    wav_path: Path,
+    fmin_hz: float = 75.0,
+    fmax_hz: float = 350.0,
+    expected_gender: str = "",
+) -> float:
     """
-    Pure-numpy voiced-frame autocorrelation fundamental frequency (F0) estimator (75–350 Hz).
+    Pure-numpy voiced-frame NSDF (Normalized Square Difference Function / McLeod Pitch Method)
+    fundamental frequency (F0) estimator (75–350 Hz) with 2x/3x octave-doubling harmonic rejection.
     Returns the median F0 in Hz across voiced frames, or 0.0 if unvoiced/unreadable.
     """
     p = Path(wav_path)
@@ -54,7 +60,7 @@ def estimate_median_f0_hz(wav_path: Path, fmin_hz: float = 75.0, fmax_hz: float 
         if len(samples) < int(sr * 0.12):
             return 0.0
 
-        # Anti-aliased block-average decimation to ~8 kHz for fast, accurate 75-350 Hz ACF
+        # Anti-aliased block-average decimation to ~8 kHz for fast, accurate 75-350 Hz NSDF
         step = max(1, int(round(sr / 8000.0)))
         if step > 1:
             usable = (len(samples) // step) * step
@@ -70,7 +76,8 @@ def estimate_median_f0_hz(wav_path: Path, fmin_hz: float = 75.0, fmax_hz: float 
         if rms_global < 1e-4:
             return 0.0
 
-        win = max(64, int(round(eff_sr * 0.040)))
+        # 45 ms window ensures >3 full periods even at 75 Hz so sub-harmonic lags stay well-resolved
+        win = max(64, int(round(eff_sr * 0.045)))
         hop = max(32, int(round(eff_sr * 0.020)))
         if len(x) < win:
             return 0.0
@@ -84,23 +91,72 @@ def estimate_median_f0_hz(wav_path: Path, fmin_hz: float = 75.0, fmax_hz: float 
         frame_stride = max(1, total_frames // 120)
         energy_thr = (rms_global * 0.35) ** 2
         n_fft = 1 << (2 * win - 1).bit_length()
+        lags = np.arange(max_lag + 1, dtype=np.int32)
+        exp_gender = str(expected_gender or "").strip().lower()
         f0s: List[float] = []
 
         for fi in range(0, total_frames, frame_stride):
             i0 = fi * hop
             frame = x[i0 : i0 + win]
             zf = frame - float(np.mean(frame))
-            e0 = float(np.dot(zf, zf))
+            sq = zf * zf
+            e0 = float(np.sum(sq))
             if e0 < energy_thr * win:
                 continue
+
+            # Unbiased Normalized Square Difference Function: nsdf[tau] = 2*r[tau] / (E_left + E_right)
+            # Eliminates the (1 - lag/W) triangle-taper bias that caused 2x octave-doubling on male voices.
             spec = np.fft.rfft(zf, n=n_fft)
             ac = np.fft.irfft(spec * np.conj(spec), n=n_fft)[: max_lag + 1]
-            band = ac[min_lag : max_lag + 1] / (e0 + 1e-12)
-            rel_idx = int(np.argmax(band))
-            best_corr = float(band[rel_idx])
-            if best_corr < 0.32:
+            cs = np.empty(win + 1, dtype=np.float64)
+            cs[0] = 0.0
+            np.cumsum(sq, out=cs[1:])
+            denom_e = cs[win - lags] + (cs[win] - cs[lags])
+            nsdf = (2.0 * ac) / (denom_e + 1e-12)
+
+            band = nsdf[min_lag : max_lag + 1]
+            max_idx = int(np.argmax(band))
+            max_corr = float(band[max_idx])
+            if max_corr < 0.35:
                 continue
-            best_lag = float(min_lag + rel_idx)
+
+            # McLeod Pitch Method: select the first strong local key-maximum >= 0.90 * max_corr
+            key_thr = 0.90 * max_corr
+            rel_idx = max_idx
+            for k in range(1, len(band) - 1):
+                vk = float(band[k])
+                if vk >= key_thr and vk >= float(band[k - 1]) and vk >= float(band[k + 1]):
+                    rel_idx = k
+                    break
+
+            best_corr = float(band[rel_idx])
+            cand_lag = min_lag + rel_idx
+
+            # Octave-doubling harmonic rejection:
+            # For a true periodic voice at `cand_lag`, nsdf[2*cand_lag] <= nsdf[cand_lag].
+            # When a strong 2nd/3rd harmonic fooled the picker at `T0/2` or `T0/3`, the true
+            # fundamental lag at `2*cand_lag` (or `3*cand_lag`) has a STRICTLY higher NSDF peak.
+            for mult in (2, 3):
+                sub_center = cand_lag * mult
+                if sub_center > max_lag:
+                    continue
+                sub_lo = max(min_lag, int(round(sub_center * 0.92)))
+                sub_hi = min(max_lag, int(round(sub_center * 1.08)))
+                if sub_hi <= sub_lo:
+                    continue
+                sub_slice = nsdf[sub_lo : sub_hi + 1]
+                sub_rel = int(np.argmax(sub_slice))
+                sub_corr = float(sub_slice[sub_rel])
+                sub_lag_cand = sub_lo + sub_rel
+                sub_hz_cand = eff_sr / float(sub_lag_cand)
+                # Slightly tighter margin when confirming a male fundamental in 75–185 Hz
+                margin = 0.02 if (exp_gender == "male" and 75.0 <= sub_hz_cand <= 185.0) else 0.03
+                if sub_corr > best_corr + margin:
+                    cand_lag = sub_lag_cand
+                    rel_idx = cand_lag - min_lag
+                    best_corr = sub_corr
+
+            best_lag = float(cand_lag)
             # 3-point parabolic refinement for sub-sample lag accuracy
             if 0 < rel_idx < len(band) - 1:
                 y0 = float(band[rel_idx - 1])
@@ -128,6 +184,7 @@ def _analyze_wav_health(
     text: str,
     qc_profile: str = "",
     expected_gender: str = "",
+    male_f0_max_hz: float = 165.0,
 ) -> Tuple[bool, str, float]:
     if not wav_path.exists() or wav_path.stat().st_size < 2500:
         return False, "ไฟล์เสียงหายหรือเล็กเกินไป", 0.0
@@ -201,11 +258,12 @@ def _analyze_wav_health(
 
         exp_gender = str(expected_gender or "").strip().lower()
         if exp_gender in ("male", "female"):
-            med_f0 = estimate_median_f0_hz(wav_path)
-            if exp_gender == "male" and med_f0 > 165.0:
+            eff_male_max = float(male_f0_max_hz or 165.0)
+            med_f0 = estimate_median_f0_hz(wav_path, expected_gender=exp_gender)
+            if exp_gender == "male" and med_f0 > eff_male_max:
                 return (
                     False,
-                    f"เสียงชายหลุดสูงเป็นหญิง (median F0={med_f0:.1f}Hz > 165.0Hz)",
+                    f"เสียงชายหลุดสูงเป็นหญิง (median F0={med_f0:.1f}Hz > {eff_male_max:.1f}Hz)",
                     dur,
                 )
             if exp_gender == "female" and med_f0 > 0.0 and med_f0 < 155.0:

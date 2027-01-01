@@ -146,6 +146,17 @@ function handleDownloadVisualBankImage_(data) {
   var fileId = String(data.file_id || '').trim();
   if (!fileId) return { ok: false, error: 'missing_file_id' };
   var f = DriveApp.getFileById(fileId);
+  var mime = String(f.getMimeType() || '');
+  if (mime === 'application/vnd.google-apps.document') {
+    var docText = DocumentApp.openById(fileId).getBody().getText();
+    return {
+      ok: true,
+      file_id: f.getId(),
+      name: f.getName(),
+      mime_type: 'text/plain',
+      base64: Utilities.base64Encode(Utilities.newBlob(docText, 'text/plain', f.getName()).getBytes())
+    };
+  }
   var blob = f.getBlob();
   return {
     ok: true,
@@ -476,17 +487,24 @@ function handleMode12QueuePop_(data) {
   var sheetId = String(data.spreadsheet_id || '').trim();
   if (!sheetId) return { ok: false, error: 'missing_spreadsheet_id' };
   var tabName = String(data.sheet_name || 'Story_Queue').trim();
+  var targetEp = String(data.episode_id || '').trim().toUpperCase();
   var ss = SpreadsheetApp.openById(sheetId);
   var sheet = ss.getSheetByName(tabName) || ss.getSheets()[0];
   var values = sheet.getDataRange().getValues();
   if (!values || values.length < 2) return { ok: false, error: 'empty_queue' };
   var headers = values[0].map(function(h) { return String(h || '').trim(); });
+  var epIdx = headers.indexOf('EP_ID');
   var statusIdx = headers.indexOf('Status');
   var linkIdx = headers.indexOf('Script_Link');
   if (statusIdx < 0) return { ok: false, error: 'missing_status_column' };
   for (var r = 1; r < values.length; r++) {
-    var st = String(values[r][statusIdx] || '').trim().toUpperCase();
-    if (st !== 'SCRIPT_READY') continue;
+    if (targetEp) {
+      var epVal = epIdx >= 0 ? String(values[r][epIdx] || '').trim().toUpperCase() : '';
+      if (epVal !== targetEp) continue;
+    } else {
+      var st = String(values[r][statusIdx] || '').trim().toUpperCase();
+      if (st !== 'SCRIPT_READY') continue;
+    }
     var rowObj = { row_index: r + 1 };
     for (var c = 0; c < headers.length; c++) {
       if (headers[c]) rowObj[headers[c]] = values[r][c];
@@ -504,7 +522,7 @@ function handleMode12QueuePop_(data) {
     }
     return { ok: true, row: rowObj, script_md: scriptMd };
   }
-  return { ok: false, error: 'no_script_ready_rows' };
+  return { ok: false, error: targetEp ? ('episode_not_found:' + targetEp) : 'no_script_ready_rows' };
 }
 
 function handleMode12QueueUpdate_(data) {

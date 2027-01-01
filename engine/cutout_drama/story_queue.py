@@ -113,69 +113,132 @@ def _normalize_queue_entry(raw_row: Dict[str, Any], script_md: str, *, source: s
     }
 
 
+_SHOT_HEADER_RE = re.compile(r"(?im)^###\s+SHOT\b")
+
+
+def _has_shot_headers(script_md: str) -> bool:
+    return bool(_SHOT_HEADER_RE.search(str(script_md or "")))
+
+
+def _download_public_gdoc_txt(doc_id: str, timeout: int = 30) -> Optional[str]:
+    """Fallback plain-text export for link-shared Google Docs when GAS getBlob returns PDF."""
+    if not doc_id or requests is None:
+        return None
+    try:
+        url = f"https://docs.google.com/document/d/{doc_id}/export?format=txt"
+        r = requests.get(url, timeout=(10, timeout))
+        if r.status_code != 200:
+            return None
+        ctype = str(r.headers.get("content-type") or "").lower()
+        txt = r.text.lstrip("\ufeff")
+        if "text/html" in ctype or txt.lstrip().startswith("<!DOCTYPE") or "<html" in txt[:300].lower():
+            return None
+        return txt
+    except Exception:
+        return None
+
+
 def _gas_download_text(gas_url: str, file_id: str, timeout: int = 45) -> Optional[str]:
     if not gas_url or not file_id or requests is None:
         return None
-    try:
-        r = requests.post(
-            gas_url,
-            json={"action": "download_visual_bank_image", "file_id": file_id},
-            timeout=(15, timeout),
-        )
-        if r.status_code != 200:
-            return None
-        j = r.json()
-        if not isinstance(j, dict) or not j.get("ok") or not j.get("base64"):
-            return None
-        mime = str(j.get("mime_type") or "").lower()
-        raw = base64.b64decode(str(j["base64"]))
-        if raw.startswith(b"%PDF") or "pdf" in mime:
-            return None
-        return raw.decode("utf-8", errors="replace").lstrip("\ufeff")
-    except Exception:
-        return None
+    last_err = ""
+    for attempt in range(2):
+        try:
+            r = requests.post(
+                gas_url,
+                json={"action": "download_visual_bank_image", "file_id": file_id},
+                timeout=(15, timeout),
+            )
+            if r.status_code != 200:
+                last_err = f"HTTP {r.status_code}"
+                continue
+            j = r.json()
+            if not isinstance(j, dict) or not j.get("ok") or not j.get("base64"):
+                last_err = f"gas_err={j.get('error') if isinstance(j, dict) else 'non_dict'}"
+                break
+            mime = str(j.get("mime_type") or "").lower()
+            raw = base64.b64decode(str(j["base64"]))
+            if raw.startswith(b"%PDF") or "pdf" in mime:
+                last_err = f"returned_pdf(mime={mime})"
+                break
+            return raw.decode("utf-8", errors="replace").lstrip("\ufeff")
+        except Exception as ex:
+            last_err = str(ex)[:90]
+    if last_err:
+        print(f"  ⚠️ [Mode 12 Story Queue] GAS download file_id={file_id[:16]}... failed: {last_err}", flush=True)
+    return None
 
 
-def _gas_list_mode12_scripts(gas_url: str, timeout: int = 25) -> List[Dict[str, Any]]:
+def _gas_list_mode12_scripts(gas_url: str, timeout: int = 30, mode: str = VISUAL_BANK_SCRIPTS_MODE) -> List[Dict[str, Any]]:
     if not gas_url or requests is None:
         return []
-    try:
-        r = requests.post(
-            gas_url,
-            json={"action": "list_visual_bank_images", "mode": VISUAL_BANK_SCRIPTS_MODE},
-            timeout=(15, timeout),
-        )
-        if r.status_code != 200:
-            return []
-        j = r.json()
-        if isinstance(j, dict) and j.get("ok") and isinstance(j.get("files"), list):
-            return [it for it in j["files"] if isinstance(it, dict)]
-    except Exception:
-        pass
+    last_err = ""
+    for attempt in range(2):
+        try:
+            r = requests.post(
+                gas_url,
+                json={"action": "list_visual_bank_images", "mode": mode},
+                timeout=(15, timeout),
+            )
+            if r.status_code != 200:
+                last_err = f"HTTP {r.status_code}"
+                continue
+            j = r.json()
+            if isinstance(j, dict) and j.get("ok") and isinstance(j.get("files"), list):
+                return [it for it in j["files"] if isinstance(it, dict)]
+            last_err = f"gas_err={j.get('error') if isinstance(j, dict) else 'non_dict'}"
+            break
+        except Exception as ex:
+            last_err = str(ex)[:90]
+    if last_err:
+        print(f"  ⚠️ [Mode 12 Story Queue] GAS list Visual Bank mode='{mode}' failed: {last_err}", flush=True)
     return []
 
 
-def _try_fetch_via_gas_native(gas_url: str, spreadsheet_id: str, sheet_name: str, timeout: int = 35) -> Optional[Dict[str, Any]]:
+def _try_fetch_via_gas_native(
+    gas_url: str,
+    spreadsheet_id: str,
+    sheet_name: str,
+    timeout: int = 35,
+    *,
+    episode_id: str = "",
+) -> Optional[Dict[str, Any]]:
     if not gas_url or requests is None:
         return None
+    target_ep = str(episode_id or "").strip().upper()
     try:
-        r = requests.post(
-            gas_url,
-            json={
-                "action": "mode12_story_queue_pop",
-                "spreadsheet_id": spreadsheet_id,
-                "sheet_name": sheet_name,
-            },
-            timeout=(15, timeout),
-        )
+        payload: Dict[str, Any] = {
+            "action": "mode12_story_queue_pop",
+            "spreadsheet_id": spreadsheet_id,
+            "sheet_name": sheet_name,
+        }
+        if target_ep:
+            payload["episode_id"] = target_ep
+        r = requests.post(gas_url, json=payload, timeout=(15, timeout))
         if r.status_code != 200:
+            print(f"  ℹ️ [Mode 12 Story Queue] GAS native pop HTTP {r.status_code}", flush=True)
             return None
         j = r.json()
         if not isinstance(j, dict) or not j.get("ok"):
+            err = j.get("error") if isinstance(j, dict) else "non_dict"
+            if target_ep:
+                print(f"  ℹ️ [Mode 12 Story Queue] GAS native pop ({target_ep}) returned ok=false: {err}", flush=True)
             return None
         row = j.get("row") or j
+        got_ep = str(row.get("EP_ID") or row.get("ep_id") or "").strip().upper()
+        if target_ep and got_ep and got_ep != target_ep:
+            print(
+                f"  ℹ️ [Mode 12 Story Queue] GAS native pop returned '{got_ep}' (requested '{target_ep}') -> falling through to Drive bridge",
+                flush=True,
+            )
+            return None
         script_md = str(j.get("script_md") or "").lstrip("\ufeff").strip()
-        if not script_md or "### SHOT" not in script_md:
+        if not script_md or not _has_shot_headers(script_md):
+            if target_ep:
+                print(
+                    f"  ⚠️ [Mode 12 Story Queue] GAS native pop ({target_ep}) script missing '### SHOT' headers (len={len(script_md)})",
+                    flush=True,
+                )
             return None
         return _normalize_queue_entry(
             row,
@@ -184,7 +247,9 @@ def _try_fetch_via_gas_native(gas_url: str, spreadsheet_id: str, sheet_name: str
             spreadsheet_id=spreadsheet_id,
             sheet_name=sheet_name,
         )
-    except Exception:
+    except Exception as ex:
+        if target_ep:
+            print(f"  ℹ️ [Mode 12 Story Queue] GAS native pop ({target_ep}) error: {str(ex)[:90]}", flush=True)
         return None
 
 
@@ -204,6 +269,54 @@ def find_story_row(rows: List[Dict[str, Any]], episode_id: str = "") -> Optional
     return find_first_script_ready(rows)
 
 
+def _match_episode_script_file(
+    files: List[Dict[str, Any]],
+    ep_id: str,
+    ready_row: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Match `<EP_ID>_script.md` in a Drive file list (exact first, then normalized prefix/token match)."""
+    if not files or not ep_id:
+        return None
+    by_name = {str(f.get("name") or "").strip().lower(): f for f in files if f.get("id")}
+    ep_low = str(ep_id).strip().lower()
+    row = ready_row or {}
+    cand_names = [
+        f"{ep_low}_script.md",
+        f"{ep_low}.md",
+        f"{ep_low}_script.txt",
+        f"{ep_low}.txt",
+        f"{ep_low}_script",
+        str(row.get("script_filename") or "").strip().lower(),
+        str(row.get("filename") or "").strip().lower(),
+    ]
+    for nm in cand_names:
+        if nm and nm in by_name:
+            return by_name[nm]
+
+    # Secondary flexible match: e.g. `S01_DAY02_Day2_script.md`, `S01_DAY02 - Title.md`, `S01_DAY02_script.md.txt`
+    ep_token_re = re.compile(rf"^{re.escape(ep_low)}(?:[\s._-]|$)", re.IGNORECASE)
+    scored: List[tuple[int, Dict[str, Any]]] = []
+    for f in files:
+        if not f.get("id"):
+            continue
+        nm = str(f.get("name") or "").strip().lower()
+        if not nm or nm.endswith(".json") or nm.endswith((".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mp3", ".wav")):
+            continue
+        if ep_token_re.match(nm):
+            score = 0
+            if "script" in nm:
+                score += 4
+            if nm.endswith(".md"):
+                score += 3
+            elif nm.endswith(".txt"):
+                score += 2
+            scored.append((score, f))
+    if scored:
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return scored[0][1]
+    return None
+
+
 def _try_fetch_via_gas_visual_bank(
     gas_url: str,
     spreadsheet_id: str,
@@ -212,38 +325,94 @@ def _try_fetch_via_gas_visual_bank(
     episode_id: str = "",
 ) -> Optional[Dict[str, Any]]:
     """Read `AFS_Visual_Bank/01_mode12_scripts/story_queue.json` & `<EP_ID>_script.md` via deployed GAS V7.6."""
-    files = _gas_list_mode12_scripts(gas_url)
+    files = _gas_list_mode12_scripts(gas_url, mode=VISUAL_BANK_SCRIPTS_MODE)
     if not files:
-        return None
+        print(
+            f"  ⚠️ [Mode 12 Story Queue] Visual Bank '{VISUAL_BANK_SCRIPTS_MODE}' returned 0 files",
+            flush=True,
+        )
+        if not episode_id:
+            return None
+
     by_name = {str(f.get("name") or "").strip().lower(): f for f in files if f.get("id")}
     q_file = by_name.get(VISUAL_BANK_QUEUE_FILENAME) or by_name.get("mode12_story_queue.json")
     ready_row: Optional[Dict[str, Any]] = None
+    seen_queue_eps: List[str] = []
     if q_file:
         q_txt = _gas_download_text(gas_url, str(q_file["id"]))
         if q_txt:
             try:
                 q_data = json.loads(q_txt)
                 rows = q_data.get("rows") if isinstance(q_data, dict) else (q_data if isinstance(q_data, list) else [])
+                seen_queue_eps = [
+                    f"{str(r.get('EP_ID') or r.get('ep_id') or '?').strip()}:{str(r.get('Status') or r.get('status') or '?').strip()}"
+                    for r in rows
+                    if isinstance(r, dict)
+                ]
                 ready_row = find_story_row(rows, episode_id=episode_id)
-            except Exception:
+            except Exception as ex:
+                print(f"  ⚠️ [Mode 12 Story Queue] Failed to parse {VISUAL_BANK_QUEUE_FILENAME}: {str(ex)[:90]}", flush=True)
                 ready_row = None
+
     if not ready_row:
         if episode_id:
             ready_row = {"EP_ID": str(episode_id).strip(), "Status": "SCRIPT_READY", "Target_Minutes": 8, "row_index": 2}
         else:
+            if seen_queue_eps:
+                print(
+                    f"  ℹ️ [Mode 12 Story Queue] No SCRIPT_READY row in {VISUAL_BANK_QUEUE_FILENAME} (rows: {', '.join(seen_queue_eps[:10])})",
+                    flush=True,
+                )
             return None
+
     ep_id = str(ready_row.get("EP_ID") or ready_row.get("ep_id") or episode_id or "").strip()
-    cand_names = [
-        f"{ep_id}_script.md".lower(),
-        f"{ep_id}.md".lower(),
-        str(ready_row.get("script_filename") or "").strip().lower(),
-    ]
-    script_file = next((by_name[nm] for nm in cand_names if nm and nm in by_name), None)
-    if not script_file:
+    script_file = _match_episode_script_file(files, ep_id, ready_row=ready_row)
+
+    # Secondary scan across root AFS_Visual_Bank in case script was uploaded into a sibling folder
+    if not script_file and ep_id:
+        all_bank_files = _gas_list_mode12_scripts(gas_url, mode="")
+        if all_bank_files:
+            script_file = _match_episode_script_file(all_bank_files, ep_id, ready_row=ready_row)
+            if script_file:
+                print(
+                    f"  📋 [Mode 12 Story Queue] Found '{script_file.get('rel_path') or script_file.get('name')}' outside '{VISUAL_BANK_SCRIPTS_MODE}'",
+                    flush=True,
+                )
+
+    script_md: Optional[str] = None
+    script_file_id = ""
+    if script_file:
+        script_file_id = str(script_file["id"])
+        script_md = _gas_download_text(gas_url, script_file_id)
+        if not script_md:
+            script_md = _download_public_gdoc_txt(script_file_id)
+
+    # Fallback: if row has a Google Docs / Drive `Script_Link`, try downloading that ID directly
+    if not script_md:
+        link_doc_id = extract_google_doc_id(str(ready_row.get("Script_Link") or ready_row.get("script_link") or ""))
+        if link_doc_id and link_doc_id != script_file_id:
+            script_md = _gas_download_text(gas_url, link_doc_id) or _download_public_gdoc_txt(link_doc_id)
+            if script_md:
+                script_file_id = link_doc_id
+
+    if not script_md:
+        sample_names = [str(f.get("name") or "") for f in files[:20]]
+        print(
+            f"  ⚠️ [Mode 12 Story Queue] Script for '{ep_id}' NOT found/readable in Drive Visual Bank "
+            f"('{VISUAL_BANK_SCRIPTS_MODE}' has {len(files)} files: {sample_names}; "
+            f"queue rows: {seen_queue_eps[:10]})",
+            flush=True,
+        )
         return None
-    script_md = _gas_download_text(gas_url, str(script_file["id"]))
-    if not script_md or "### SHOT" not in script_md:
+
+    if not _has_shot_headers(script_md):
+        preview = script_md[:120].replace("\n", " ")
+        print(
+            f"  ⚠️ [Mode 12 Story Queue] Downloaded script for '{ep_id}' (len={len(script_md)}) has NO '### SHOT' headers! Preview: {preview!r}",
+            flush=True,
+        )
         return None
+
     entry = _normalize_queue_entry(
         ready_row,
         script_md,
@@ -253,7 +422,8 @@ def _try_fetch_via_gas_visual_bank(
     )
     if q_file:
         entry["queue_file_id"] = str(q_file["id"])
-    entry["script_file_id"] = str(script_file["id"])
+    if script_file_id:
+        entry["script_file_id"] = script_file_id
     return entry
 
 
@@ -295,7 +465,7 @@ def _try_fetch_via_gdrive_cli(
             if r2.returncode != 0 or not md_p.is_file():
                 return None
             script_md = md_p.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")
-            if "### SHOT" not in script_md:
+            if not _has_shot_headers(script_md):
                 return None
             return _normalize_queue_entry(
                 ready,
@@ -330,16 +500,26 @@ def fetch_next_ready_story(
     eff_gas = str(gas_url or "").strip() or os.getenv("DHARMA_GAS_URL", "").strip()
     eff_ep = str(episode_id or os.getenv("MODE12_EPISODE_ID", "")).strip()
 
+    if eff_ep:
+        print(
+            f"🔎 [Mode 12 Story Queue] Fetching explicit episode_id='{eff_ep}' (gas_url={'SET' if eff_gas else 'EMPTY'}, sheet={eff_sheet_id[:12]}...)",
+            flush=True,
+        )
+
     if eff_gas:
-        if not eff_ep:
-            hit = _try_fetch_via_gas_native(eff_gas, eff_sheet_id, eff_tab)
-            if hit:
-                print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via GAS native bridge: {hit['topic']}", flush=True)
-                return hit
+        hit = _try_fetch_via_gas_native(eff_gas, eff_sheet_id, eff_tab, episode_id=eff_ep)
+        if hit:
+            print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via GAS native bridge: {hit['topic']}", flush=True)
+            return hit
         hit = _try_fetch_via_gas_visual_bank(eff_gas, eff_sheet_id, eff_tab, episode_id=eff_ep)
         if hit:
             print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via GAS Drive bridge: {hit['topic']}", flush=True)
             return hit
+    elif eff_ep:
+        print(
+            f"  ⚠️ [Mode 12 Story Queue] DHARMA_GAS_URL is NOT set; cannot query GAS Drive bridge for '{eff_ep}'",
+            flush=True,
+        )
 
     if allow_gdrive_cli:
         hit = _try_fetch_via_gdrive_cli(eff_sheet_id, eff_tab, episode_id=eff_ep)
@@ -347,6 +527,11 @@ def fetch_next_ready_story(
             print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via gdrive CLI: {hit['topic']}", flush=True)
             return hit
 
+    if eff_ep:
+        print(
+            f"❌ [Mode 12 Story Queue] Could not fetch episode_id='{eff_ep}' from GAS native, Drive Visual Bank ('{VISUAL_BANK_SCRIPTS_MODE}'), or gdrive CLI.",
+            flush=True,
+        )
     return None
 
 

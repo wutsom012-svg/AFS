@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -145,8 +146,9 @@ def run_pipeline(
         bible = load_script_or_bible(candidate, manifest_path=m_path)
         bible_path, md_path = write_story_artifacts(bible, out)
     else:
+        eff_episode_id = str(episode_id or os.getenv("MODE12_EPISODE_ID", "")).strip()
         if mode == "auto_full" and use_queue and not str(script_path or "").strip():
-            queue_entry = fetch_next_ready_story(episode_id=episode_id)
+            queue_entry = fetch_next_ready_story(episode_id=eff_episode_id)
         if queue_entry and queue_entry.get("script_md"):
             bible = parse_script_markdown(queue_entry["script_md"], manifest=manifest)
             if queue_entry.get("ep_id"):
@@ -159,6 +161,12 @@ def run_pipeline(
                 f"🎬 [Mode 12 Queue Render] Using REAL Drive script {queue_entry['ep_id']} "
                 f"({bible['title']} | {bible['total_chapters']} ch | {bible['total_shots']} shots | {bible['total_thai_chars']} chars)",
                 flush=True,
+            )
+        elif eff_episode_id and mode == "auto_full" and use_queue and not str(script_path or "").strip():
+            raise RuntimeError(
+                f"❌ [Mode 12 Story Queue] Requested episode_id='{eff_episode_id}' could not be loaded from Google Drive/Sheet "
+                f"(check `AFS_Visual_Bank/01_mode12_scripts/{eff_episode_id}_script.md`, `story_queue.json`, or `Mode12_Story_Queue`). "
+                f"Refusing to fall back to StoryWriter."
             )
         else:
             bible = generate_story_bible(topic=topic, target_minutes=target_minutes, manifest_path=m_path)

@@ -114,6 +114,174 @@ def _get_rembg_anime_session():
     return _REMBG_ANIME_SESSION
 
 
+def within_distance_to_false(mask: np.ndarray, radius: float) -> np.ndarray:
+    """
+    Return boolean mask of True pixels in `mask` whose Euclidean distance to the nearest
+    False pixel is `<= radius` (exact equivalent of `scipy.ndimage.distance_transform_edt(mask) <= radius`).
+    Uses `scipy.ndimage` when available, with a fast exact pure-NumPy circular-disk fallback.
+    """
+    m = np.asarray(mask, dtype=bool)
+    if not m.any():
+        return np.zeros_like(m, dtype=bool)
+    bg = ~m
+    if not bg.any():
+        return np.zeros_like(m, dtype=bool)
+    try:
+        from scipy.ndimage import distance_transform_edt
+
+        return m & (distance_transform_edt(m) <= float(radius))
+    except ImportError:
+        pass
+
+    import math
+
+    h, w = m.shape
+    r_ceil = int(math.ceil(float(radius)))
+    r_sq = float(radius) * float(radius)
+    bg_pad = np.pad(bg, ((r_ceil, r_ceil), (r_ceil, r_ceil)), mode="constant", constant_values=False)
+    near_bg = np.zeros((h, w), dtype=bool)
+    for dy in range(-r_ceil, r_ceil + 1):
+        dy2 = dy * dy
+        y0 = r_ceil + dy
+        for dx in range(-r_ceil, r_ceil + 1):
+            if dy2 + dx * dx <= r_sq:
+                x0 = r_ceil + dx
+                near_bg |= bg_pad[y0 : y0 + h, x0 : x0 + w]
+    return m & near_bg
+
+
+def connected_components_4(mask: np.ndarray) -> tuple[np.ndarray, int]:
+    """
+    4-connected component labeling for a 2D boolean array (equivalent to `scipy.ndimage.label(mask)`).
+    Uses `scipy.ndimage.label` when installed, else fast exact pure-NumPy row-span union-find.
+    """
+    m = np.asarray(mask, dtype=bool)
+    h, w = m.shape
+    if not m.any():
+        return np.zeros((h, w), dtype=np.int32), 0
+    try:
+        from scipy.ndimage import label as _scipy_label
+
+        lbl, n_comp = _scipy_label(m)
+        return lbl.astype(np.int32, copy=False), int(n_comp)
+    except ImportError:
+        pass
+
+    parent: list[int] = []
+
+    def _find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    row_runs: list[list[tuple[int, int, int]]] = []
+    prev_runs: list[tuple[int, int, int]] = []
+    for y in range(h):
+        row = m[y]
+        if not row.any():
+            row_runs.append([])
+            prev_runs = []
+            continue
+        padded = np.empty(w + 2, dtype=bool)
+        padded[0] = False
+        padded[1:-1] = row
+        padded[-1] = False
+        changes = np.flatnonzero(padded[1:] != padded[:-1])
+        cur_runs: list[tuple[int, int, int]] = []
+        for idx in range(0, len(changes), 2):
+            s = int(changes[idx])
+            e = int(changes[idx + 1])
+            rid = len(parent)
+            parent.append(rid)
+            cur_runs.append((s, e, rid))
+        # Two-pointer overlap sweep against previous row
+        i = 0
+        j = 0
+        n_prev = len(prev_runs)
+        n_cur = len(cur_runs)
+        while i < n_prev and j < n_cur:
+            ps, pe, prid = prev_runs[i]
+            cs, ce, crid = cur_runs[j]
+            if cs < pe and ps < ce:
+                _union(prid, crid)
+            if pe < ce:
+                i += 1
+            else:
+                j += 1
+        row_runs.append(cur_runs)
+        prev_runs = cur_runs
+
+    root_to_id: dict[int, int] = {}
+    labels = np.zeros((h, w), dtype=np.int32)
+    next_id = 0
+    for y, cur_runs in enumerate(row_runs):
+        for s, e, rid in cur_runs:
+            root = _find(rid)
+            cid = root_to_id.get(root)
+            if cid is None:
+                next_id += 1
+                cid = next_id
+                root_to_id[root] = cid
+            labels[y, s:e] = cid
+    return labels, next_id
+
+
+def decontaminate_semi_alpha_rgb(
+    out: np.ndarray,
+    opaque_mask: np.ndarray,
+    semi_mask: np.ndarray,
+    max_passes: int = 8,
+) -> None:
+    """
+    Replace RGB of semi-transparent edge pixels (`semi_mask`) with the nearest opaque
+    interior pixel (`opaque_mask`) in-place. Uses `scipy.ndimage` when available,
+    otherwise iterative pure-NumPy 8-neighbor RGB propagation.
+    """
+    if not opaque_mask.any() or not semi_mask.any():
+        return
+    try:
+        from scipy.ndimage import distance_transform_edt
+
+        _, inds = distance_transform_edt(~opaque_mask, return_indices=True)
+        out[semi_mask, :3] = out[inds[0][semi_mask], inds[1][semi_mask], :3]
+        return
+    except ImportError:
+        pass
+
+    h, w = opaque_mask.shape
+    filled = opaque_mask.copy()
+    rgb = out[:, :, :3].copy()
+    remaining = semi_mask & (~filled)
+    offsets = ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1))
+    for _ in range(max_passes):
+        if not remaining.any():
+            break
+        src_pad = np.pad(filled, ((1, 1), (1, 1)), mode="constant", constant_values=False)
+        rgb_pad = np.pad(rgb, ((1, 1), (1, 1), (0, 0)), mode="edge")
+        newly_filled = np.zeros((h, w), dtype=bool)
+        for dy, dx in offsets:
+            y0 = 1 + dy
+            x0 = 1 + dx
+            cand = remaining & (~newly_filled) & src_pad[y0 : y0 + h, x0 : x0 + w]
+            if cand.any():
+                rgb[cand] = rgb_pad[y0 : y0 + h, x0 : x0 + w][cand]
+                newly_filled |= cand
+        if not newly_filled.any():
+            break
+        filled |= newly_filled
+        remaining &= ~newly_filled
+    out[semi_mask, :3] = rgb[semi_mask]
+
+
 def clean_borderless_cutout_rgba(
     im: Image.Image,
     *,
@@ -128,9 +296,8 @@ def clean_borderless_cutout_rgba(
        arms, torso, hair, and legs), removing verified flat-white interior background holes.
     3) Performs 1–2px bright-fringe edge erosion and RGB decontamination toward nearest opaque
        interior ink pixel so zero white chunks or halos remain over dark backgrounds.
+    Works cleanly with or without `scipy` installed (pure-NumPy/Pillow fallbacks).
     """
-    from scipy.ndimage import distance_transform_edt, label as _cc_label
-
     rgba = im.convert("RGBA")
     arr = np.array(rgba)
     h, w = arr.shape[:2]
@@ -161,8 +328,8 @@ def clean_borderless_cutout_rgba(
     # Step 1: Strip exterior white / warm-cream sticker border up to dark ink contour
     white_px = (r >= 242) & (g >= 238) & (b >= 230) & (sat <= 16)
     if rem_a_slate is not None:
-        dist_to_orig_bg = distance_transform_edt(a >= 210)
-        is_ext_white = (a < 210) | (white_px & ((dist_to_orig_bg <= 3.8) | (rem_a_slate < 150)))
+        near_orig_bg = within_distance_to_false(a >= 210, 3.8)
+        is_ext_white = (a < 210) | (white_px & (near_orig_bg | (rem_a_slate < 150)))
     else:
         is_ext_white = (a < 210) | white_px
     vis = np.zeros((h, w), dtype=bool)
@@ -208,7 +375,7 @@ def clean_borderless_cutout_rgba(
             rem_a_white = None
 
     flat_bg_white = (out[:, :, 3] > 180) & (r >= 244) & (g >= 240) & (b >= 232) & (sat <= 16)
-    lbl, n_comp = _cc_label(flat_bg_white)
+    lbl, n_comp = connected_components_4(flat_bg_white)
     for cid in range(1, n_comp + 1):
         comp = lbl == cid
         area = int(comp.sum())
@@ -241,19 +408,18 @@ def clean_borderless_cutout_rgba(
     # Step 3: 1–2px bright-white edge erosion + RGB decontamination
     fg = out[:, :, 3] > 128
     if fg.any():
-        dist_to_bg = distance_transform_edt(fg)
-        fringe_white = fg & (dist_to_bg <= 2.2) & (r >= 205) & (g >= 198) & (b >= 188) & (sat <= 28)
+        near_bg = within_distance_to_false(fg, 2.2)
+        fringe_white = near_bg & (r >= 205) & (g >= 198) & (b >= 188) & (sat <= 28)
         out[fringe_white, 3] = 0
 
     fg2 = out[:, :, 3] > 180
     if fg2.any():
-        _, inds = distance_transform_edt(~fg2, return_indices=True)
         semi = (out[:, :, 3] > 0) & (out[:, :, 3] <= 180)
         if semi.any():
             out[semi & (out[:, :, 3] < 45), 3] = 0
             rem_semi = (out[:, :, 3] >= 45) & (out[:, :, 3] <= 180)
             if rem_semi.any():
-                out[rem_semi, :3] = out[inds[0][rem_semi], inds[1][rem_semi], :3]
+                decontaminate_semi_alpha_rgb(out, fg2, rem_semi)
 
     cleaned = Image.fromarray(out, "RGBA")
     bbox = cleaned.getbbox()

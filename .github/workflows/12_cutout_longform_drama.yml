@@ -120,10 +120,12 @@ jobs:
           if [ -n "$INPUT_SCRIPT_PATH" ]; then
             SCRIPT_ARGS=(--script_path "$INPUT_SCRIPT_PATH")
           fi
+          MODE12_EPISODE_ID="$(echo "${MODE12_EPISODE_ID:-}" | xargs)"
           EP_ARGS=()
           if [ -n "$MODE12_EPISODE_ID" ]; then
             EP_ARGS=(--episode_id "$MODE12_EPISODE_ID")
           fi
+          echo "🎯 [Mode 12 Dispatch] mode=${INPUT_MODE} episode_id='${MODE12_EPISODE_ID}' target_minutes=${INPUT_MINUTES} use_paid_image=${USE_PAID_IMAGE} deliver=${INPUT_SEND_DELIVERY}"
           python -m engine.cutout_drama.run_mode12 \
             --mode "$INPUT_MODE" \
             --topic "$INPUT_TOPIC" \

@@ -170,8 +170,6 @@ class TestMode12AudioConsistencyAndPronunciation(unittest.TestCase):
 
 class TestMode12CutoutCleanup(unittest.TestCase):
     def test_all_m12_sprites_have_zero_white_sticker_border_and_clean_holes(self) -> None:
-        from scipy.ndimage import distance_transform_edt, label as cc_label
-
         sprites = sorted((ROOT / "assets" / "sprites" / "m12").glob("*/*.png"))
         self.assertGreaterEqual(len(sprites), 22)
 
@@ -186,8 +184,7 @@ class TestMode12CutoutCleanup(unittest.TestCase):
             # 2) Outer 2px rim of silhouette must NOT be a bright warm-white sticker border
             # (Old sticker PNGs had >85% bright-white rim; white-shirt back poses sit around ~10%)
             fg = arr[:, :, 3] > 180
-            dist = distance_transform_edt(fg)
-            rim = fg & (dist <= 2.0)
+            rim = diecut.within_distance_to_false(fg, 2.0)
             r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
             sat = np.maximum(np.maximum(r, g), b).astype(np.int16) - np.minimum(np.minimum(r, g), b).astype(np.int16)
             bright_rim = rim & (r >= 242) & (g >= 238) & (b >= 230) & (sat <= 16)
@@ -200,7 +197,7 @@ class TestMode12CutoutCleanup(unittest.TestCase):
 
             # 3) No huge flat pure-white background chunks (>= 2500 px) in mid-torso background gaps
             flat_pure = fg & (r >= 252) & (g >= 250) & (b >= 248) & (sat <= 6)
-            lbl, n_c = cc_label(flat_pure)
+            lbl, n_c = diecut.connected_components_4(flat_pure)
             for cid in range(1, n_c + 1):
                 comp = lbl == cid
                 area = int(comp.sum())
@@ -635,6 +632,169 @@ class TestGoldStandardAllModesAndGlobalDelivery(unittest.TestCase):
             self.assertTrue(out_png.is_file())
             with Image.open(out_png) as im_out:
                 self.assertEqual(im_out.getpixel((0, 0))[3], 0)
+
+
+class TestCI97AndMode12Run11Fixes(unittest.TestCase):
+    def test_diecut_clean_borderless_works_without_scipy(self) -> None:
+        im = Image.new("RGBA", (200, 300), (252, 248, 240, 255))
+        dr = ImageDraw.Draw(im)
+        dr.rounded_rectangle((40, 40, 160, 260), radius=24, fill=(45, 72, 128, 255), outline=(22, 24, 34, 255), width=6)
+        dr.rectangle((65, 130, 95, 175), fill=(255, 255, 255, 255))
+
+        with mock.patch.dict(sys.modules, {"scipy": None, "scipy.ndimage": None}):
+            cleaned = diecut.clean_borderless_cutout_rgba(im, use_rembg=False)
+            arr = np.array(cleaned)
+            self.assertEqual(int(arr[0, 0, 3]), 0)
+            ch, cw = arr.shape[:2]
+            hole_region = arr[int(ch * 0.42) : int(ch * 0.58), int(cw * 0.22) : int(cw * 0.42), 3]
+            self.assertGreater(int((hole_region == 0).sum()), 200)
+            rim = diecut.within_distance_to_false(arr[:, :, 3] > 180, 2.0)
+            self.assertGreater(int(rim.sum()), 100)
+            lbl, n_c = diecut.connected_components_4(arr[:, :, 3] > 180)
+            self.assertGreaterEqual(n_c, 1)
+            self.assertEqual(lbl.shape, arr.shape[:2])
+
+    def test_f0_estimator_rejects_male_octave_doubling_and_preserves_female(self) -> None:
+        import math as _math
+        import wave as _wave
+        import audiobook_qc_agent as qc
+
+        def _write_wav(p: Path, sig: np.ndarray, sr: int = 48000) -> None:
+            pcm = (np.clip(sig * 0.30, -0.95, 0.95) * 32767.0).astype("<i2")
+            with _wave.open(str(p), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(pcm.tobytes())
+
+        sr = 48000
+        t = np.linspace(0.0, 2.0, sr * 2, dtype=np.float32)
+        # Male 128.5 Hz with dominant 2nd harmonic (257.0 Hz) — classic octave-doubling trap!
+        male_2h = (
+            0.35 * np.sin(2.0 * _math.pi * 128.5 * t)
+            + 1.00 * np.sin(2.0 * _math.pi * 257.0 * t)
+            + 0.25 * np.sin(2.0 * _math.pi * 385.5 * t)
+        )
+        # Genuine female 220 Hz voice (must NOT be falsely halved to 110 Hz)
+        female_true = (
+            0.65 * np.sin(2.0 * _math.pi * 220.0 * t)
+            + 0.25 * np.sin(2.0 * _math.pi * 440.0 * t)
+            + 0.10 * np.sin(2.0 * _math.pi * 660.0 * t)
+        )
+        with tempfile.TemporaryDirectory() as td:
+            p_m = Path(td) / "male_2h.wav"
+            p_f = Path(td) / "female_220.wav"
+            _write_wav(p_m, male_2h, sr=sr)
+            _write_wav(p_f, female_true, sr=sr)
+
+            f0_m = qc.estimate_median_f0_hz(p_m, expected_gender="male")
+            f0_f = qc.estimate_median_f0_hz(p_f, expected_gender="male")
+            self.assertAlmostEqual(f0_m, 128.5, delta=4.0)
+            self.assertAlmostEqual(f0_f, 220.0, delta=4.0)
+
+    def test_mode12_pete_teen_ceiling_185hz_and_two_grounded_male_retries(self) -> None:
+        import math as _math
+        import shutil as _shutil
+        import wave as _wave
+
+        sr = am12.SAMPLE_RATE
+        t = np.linspace(0.0, 1.8, int(sr * 1.8), dtype=np.float32)
+        teen_174 = (0.3 * np.sin(2.0 * _math.pi * 174.0 * t)).astype(np.float32)
+        high_220 = (0.3 * np.sin(2.0 * _math.pi * 220.0 * t)).astype(np.float32)
+        deep_122 = (0.3 * np.sin(2.0 * _math.pi * 122.0 * t)).astype(np.float32)
+
+        def fake_postproc(raw_src: Path, out_wav: Path, **kw):
+            _shutil.copyfile(raw_src, out_wav)
+            with _wave.open(str(out_wav), "rb") as wf:
+                arr = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+            return arr, len(arr) / float(sr)
+
+        # 1) Excited teen-male `pete` at 174 Hz PASSES immediately on attempt 1 (ceiling 185 Hz)
+        with tempfile.TemporaryDirectory() as td:
+            out1 = Path(td) / "pete_174.wav"
+            with (
+                mock.patch.object(am12, "_synthesize_gemini_tts_shot", return_value=(teen_174, f"gemini_tts:{am12.GEMINI_TTS_MODEL}")) as m_gem,
+                mock.patch.object(am12, "_postprocess_mode12_tts_wav", side_effect=fake_postproc),
+            ):
+                _, dur, eng = am12.synthesize_shot_voice(
+                    "เห้ย ไม่จริงน่า นี่มันย้อนเวลากลับมาจริงๆ เหรอ",
+                    speaker="pete",
+                    out_wav=out1,
+                    allow_offline_fallback=False,
+                    allow_edge_fallback=False,
+                    line_type="dialogue",
+                )
+            self.assertGreater(dur, 1.0)
+            self.assertEqual(eng, f"gemini_tts:{am12.GEMINI_TTS_MODEL}")
+            self.assertEqual(m_gem.call_count, 1)
+
+        # 2) If Attempt 1 (Puck) and Retry 1 (Charon) both fail pitch, Retry 2 (Fenrir @ speed=1.0) rescues without RuntimeError
+        voices_seen: list[str | None] = []
+        speeds_seen: list[float] = []
+
+        def fake_gem_two_retries(clean_text: str, **kwargs):
+            vo = kwargs.get("voice_override")
+            voices_seen.append(vo)
+            if vo == "Fenrir":
+                return deep_122, f"gemini_tts:{am12.GEMINI_TTS_MODEL}"
+            return high_220, f"gemini_tts:{am12.GEMINI_TTS_MODEL}"
+
+        def fake_postproc_track(raw_src: Path, out_wav: Path, **kw):
+            speeds_seen.append(float(kw.get("speed", 1.08)))
+            return fake_postproc(raw_src, out_wav, **kw)
+
+        with tempfile.TemporaryDirectory() as td:
+            out2 = Path(td) / "pete_2retry.wav"
+            with (
+                mock.patch.object(am12, "_synthesize_gemini_tts_shot", side_effect=fake_gem_two_retries),
+                mock.patch.object(am12, "_postprocess_mode12_tts_wav", side_effect=fake_postproc_track),
+            ):
+                _, dur2, eng2 = am12.synthesize_shot_voice(
+                    "เราต้องรอดไปด้วยกันให้ได้",
+                    speaker="pete",
+                    out_wav=out2,
+                    allow_offline_fallback=False,
+                    allow_edge_fallback=False,
+                    line_type="dialogue",
+                )
+            self.assertGreater(dur2, 1.0)
+            self.assertEqual(eng2, f"gemini_tts:{am12.GEMINI_TTS_MODEL}")
+            self.assertEqual(voices_seen, [None, "Charon", "Fenrir"])
+            self.assertEqual(speeds_seen, [1.08, 1.0, 1.0])
+
+    def test_mode12_explicit_episode_id_refuses_storywriter_fallback_and_matches_drive_variants(self) -> None:
+        from engine.cutout_drama import run_mode12 as rm12
+        from engine.cutout_drama import story_queue as sq
+
+        # 1) Flexible Drive filename matching for S01_DAY02 variants
+        drive_files = [
+            {"id": "f1", "name": "S01_DAY01_script.md"},
+            {"id": "f2", "name": "S01_DAY02_Day2_Rival_script.md"},
+            {"id": "f3", "name": "story_queue.json"},
+        ]
+        hit = sq._match_episode_script_file(drive_files, "S01_DAY02")
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit["id"], "f2")
+
+        # 2) Case-insensitive ### Shot header detection
+        self.assertTrue(sq._has_shot_headers("# Day 2\n## Chapter 1: Test\n### Shot [id=ch01_s01 | bg=classroom_day]\n"))
+
+        # 3) Explicit episode_id MUST raise RuntimeError instead of silently running StoryWriter
+        with tempfile.TemporaryDirectory() as td:
+            with (
+                mock.patch.object(rm12, "fetch_next_ready_story", return_value=None),
+                mock.patch.object(rm12, "generate_story_bible") as m_gen,
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    rm12.run_pipeline(
+                        mode="auto_full",
+                        output_dir=td,
+                        deliver=False,
+                        use_queue=True,
+                        episode_id="S01_DAY02",
+                    )
+                self.assertIn("S01_DAY02", str(ctx.exception))
+                m_gen.assert_not_called()
 
 
 if __name__ == "__main__":
