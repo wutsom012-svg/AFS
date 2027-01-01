@@ -6,6 +6,7 @@
 !assets/bgm/**
 !assets/broll/**
 !assets/sfx/**
+!assets/audio/**
 episodes/*/audio/
 episodes/*/qa_frames/
 node_modules/
