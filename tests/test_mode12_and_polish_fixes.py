@@ -909,6 +909,7 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
     def test_mode12_workflow_ipad_dropdown_yaml_schema_and_input_wiring(self) -> None:
         import yaml
         from engine.cutout_drama import run_mode12 as rm12
+        from engine.cutout_drama import story_queue as sq
 
         wf_path = ROOT / ".github" / "workflows" / "12_cutout_longform_drama.yml"
         wf_text = wf_path.read_text(encoding="utf-8")
@@ -917,18 +918,18 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
         # YAML 1.1 parses `on:` as boolean True
         on_block = data.get("on") or data.get(True)
         inputs = on_block["workflow_dispatch"]["inputs"]
-        self.assertLessEqual(len(inputs), 10)
+        self.assertEqual(len(inputs), 10)
         self.assertEqual(
             list(inputs.keys()),
             [
                 "mode",
-                "episode_id",
+                "series_slot",
+                "ep_no",
                 "custom_episode_id",
                 "topic",
                 "target_minutes",
                 "watermark_handle",
                 "drive_subfolder",
-                "script_path",
                 "use_paid_image",
                 "send_delivery",
             ],
@@ -941,10 +942,17 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
             ["auto_full", "idea_intake", "custom_topic", "script_only", "render_from_script"],
         )
 
-        expected_eps = ["AUTO_NEXT"] + [f"S01_DAY{i:02d}" for i in range(1, 31)]
-        self.assertEqual(inputs["episode_id"]["type"], "choice")
-        self.assertEqual(inputs["episode_id"]["default"], "AUTO_NEXT")
-        self.assertEqual(inputs["episode_id"]["options"], expected_eps)
+        self.assertEqual(inputs["series_slot"]["type"], "choice")
+        self.assertEqual(inputs["series_slot"]["default"], "AUTO_NEXT")
+        self.assertEqual(
+            inputs["series_slot"]["options"],
+            ["AUTO_NEXT", "S01", "S02", "S03", "S04", "S05", "ONESHOT"],
+        )
+
+        expected_ep_nos = ["AUTO_NEXT"] + [str(i) for i in range(1, 31)]
+        self.assertEqual(inputs["ep_no"]["type"], "choice")
+        self.assertEqual(inputs["ep_no"]["default"], "AUTO_NEXT")
+        self.assertEqual(inputs["ep_no"]["options"], expected_ep_nos)
 
         self.assertEqual(inputs["custom_episode_id"]["type"], "string")
         self.assertEqual(inputs["custom_episode_id"]["default"], "")
@@ -966,8 +974,6 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
         self.assertEqual(inputs["drive_subfolder"]["default"], "12_ละครยาว_25D")
         self.assertEqual(inputs["drive_subfolder"]["options"], ["12_ละครยาว_25D"])
 
-        self.assertEqual(inputs["script_path"]["type"], "string")
-        self.assertEqual(inputs["script_path"]["default"], "")
         self.assertEqual(inputs["use_paid_image"]["type"], "boolean")
         self.assertIs(inputs["use_paid_image"]["default"], False)
         self.assertEqual(inputs["send_delivery"]["type"], "boolean")
@@ -979,29 +985,111 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
         self.assertEqual(job_env["DHARMA_GAS_URL"], "${{ secrets.MODE12_GAS_URL || secrets.DHARMA_GAS_URL }}")
         self.assertNotIn("HF_TOKEN", wf_text)
 
-        # Effective episode_id & target_minutes resolution rules
+        # Candidate ID resolution rules (S01+1 -> S01_DAY01, S02+1 -> S02_DAY01/S02_EP01, ONESHOT+1 -> OS01_EP01)
+        self.assertEqual(sq.build_episode_id_candidates("S01", "1"), ["S01_DAY01", "S01_EP01"])
+        self.assertEqual(sq.build_episode_id_candidates("S02", "1"), ["S02_DAY01", "S02_EP01"])
+        self.assertEqual(
+            sq.build_episode_id_candidates("ONESHOT", "1")[:2],
+            ["OS01_EP01", "ONESHOT_01"],
+        )
+        self.assertEqual(sq.build_episode_id_candidates("AUTO_NEXT", "3"), ["S01_DAY03", "S01_EP03"])
+        self.assertEqual(sq.build_episode_id_candidates("AUTO_NEXT", "AUTO_NEXT"), [])
+        self.assertEqual(sq.build_episode_id_candidates("S02", "AUTO_NEXT"), [])
+
+        # Effective episode selection rules (including .md/.json custom_episode_id -> script_path)
+        sel_s01 = rm12.resolve_episode_selection(series_slot="S01", ep_no="1", env_episode_id="")
+        self.assertEqual(sel_s01["episode_id"], "S01_DAY01")
+        self.assertEqual(sel_s01["candidate_episode_ids"], ["S01_DAY01", "S01_EP01"])
+        self.assertTrue(sel_s01["is_explicit"])
+
+        sel_os = rm12.resolve_episode_selection(series_slot="ONESHOT", ep_no="1", env_episode_id="")
+        self.assertEqual(sel_os["episode_id"], "OS01_EP01")
+        self.assertEqual(sel_os["candidate_episode_ids"][:2], ["OS01_EP01", "ONESHOT_01"])
+
+        sel_slot_auto = rm12.resolve_episode_selection(series_slot="S02", ep_no="AUTO_NEXT", env_episode_id="")
+        self.assertEqual(sel_slot_auto["series_slot"], "S02")
+        self.assertEqual(sel_slot_auto["candidate_episode_ids"], [])
+        self.assertTrue(sel_slot_auto["is_explicit"])
+
+        sel_path = rm12.resolve_episode_selection(
+            series_slot="S01",
+            ep_no="1",
+            custom_episode_id="output/custom/ep_script.md",
+            env_episode_id="",
+        )
+        self.assertEqual(sel_path["script_path"], "output/custom/ep_script.md")
+        self.assertEqual(sel_path["episode_id"], "")
+
         self.assertEqual(rm12.resolve_effective_episode_id("AUTO_NEXT", "", env_episode_id=""), "")
         self.assertEqual(rm12.resolve_effective_episode_id("S01_DAY02", "", env_episode_id=""), "S01_DAY02")
         self.assertEqual(rm12.resolve_effective_episode_id("S01_DAY02", "S02_DAY01", env_episode_id=""), "S02_DAY01")
         self.assertEqual(rm12.resolve_effective_episode_id("AUTO_NEXT", "S02_DAY05", env_episode_id=""), "S02_DAY05")
+
+        # Live queue candidate probing (S02 + 1 -> tries S02_DAY01, falls through to S02_EP01)
+        probed_eps: list[str] = []
+        sample_script_md = (
+            "# S02 EP01\n## Chapter 1: เปิดเรื่อง [bgm=tense_clock]\n"
+            "### SHOT [id=ch01_s01 | template=two_shot_dialogue | bg=classroom_day | speaker=pete | chars=pete:neutral@left]\n"
+            "[pete|dialogue|neutral] ทดสอบตอนหนึ่ง\n"
+        )
+
+        def _fake_gas_pop(gas_url, sheet_id, tab, timeout=35, *, episode_id="", series_slot=""):
+            probed_eps.append(episode_id)
+            if episode_id == "S02_EP01":
+                return sq._normalize_queue_entry(
+                    {"EP_ID": "S02_EP01", "Status": "SCRIPT_READY", "Target_Minutes": 15, "Topic": "S02 Test"},
+                    sample_script_md,
+                    source="gas_native",
+                    spreadsheet_id=sheet_id,
+                    sheet_name=tab,
+                )
+            return None
+
+        with (
+            mock.patch.object(sq, "_try_fetch_via_gas_native", side_effect=_fake_gas_pop),
+            mock.patch.object(sq, "_try_fetch_via_gas_visual_bank", return_value=None),
+        ):
+            hit = sq.fetch_next_ready_story(
+                gas_url="https://gas.example/exec",
+                allow_gdrive_cli=False,
+                series_slot="S02",
+                ep_no="1",
+            )
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit["ep_id"], "S02_EP01")
+        self.assertEqual(hit["target_minutes"], 15)
+        self.assertEqual(probed_eps, ["S02_DAY01", "S02_EP01"])
+
+        # Series-slot filtering for `S02` + `AUTO_NEXT` picks first SCRIPT_READY row in S02
+        mixed_rows = [
+            {"EP_ID": "S01_DAY01", "Status": "SCRIPT_READY", "Series_Group": "S01"},
+            {"EP_ID": "S02_EP01", "Status": "RENDERED", "Series_Group": "S02"},
+            {"EP_ID": "S02_EP02", "Status": "SCRIPT_READY", "Series_Group": "S02"},
+            {"EP_ID": "OS01_EP01", "Status": "SCRIPT_READY", "Story_Mode": "ONESHOT"},
+        ]
+        self.assertEqual(sq.find_story_row(mixed_rows, series_slot="S02")["EP_ID"], "S02_EP02")
+        self.assertEqual(sq.find_story_row(mixed_rows, series_slot="ONESHOT")["EP_ID"], "OS01_EP01")
+        self.assertEqual(sq.find_story_row(mixed_rows, series_slot="AUTO_NEXT")["EP_ID"], "S01_DAY01")
 
         self.assertEqual(rm12.resolve_target_minutes("AUTO_FROM_SHEET", mode="auto_full", queue_target_minutes=12), 12)
         self.assertEqual(rm12.resolve_target_minutes("AUTO_FROM_SHEET", mode="auto_full", queue_target_minutes=None), 8)
         self.assertEqual(rm12.resolve_target_minutes("AUTO_FROM_SHEET", mode="custom_topic"), 25)
         self.assertEqual(rm12.resolve_target_minutes("15", mode="auto_full", queue_target_minutes=8), 15)
 
-        # CLI parser accepts all 5 modes + AUTO_FROM_SHEET + custom_episode_id
+        # CLI parser accepts all 5 modes + --series_slot + --ep_no + AUTO_FROM_SHEET + custom_episode_id
         args = rm12.build_arg_parser().parse_args(
             [
                 "--mode", "idea_intake",
-                "--episode_id", "AUTO_NEXT",
-                "--custom_episode_id", "S02_DAY01",
+                "--series_slot", "S02",
+                "--ep_no", "1",
+                "--custom_episode_id", "",
                 "--target_minutes", "AUTO_FROM_SHEET",
                 "--topic", "",
             ]
         )
         self.assertEqual(args.mode, "idea_intake")
-        self.assertEqual(args.custom_episode_id, "S02_DAY01")
+        self.assertEqual(args.series_slot, "S02")
+        self.assertEqual(args.ep_no, "1")
         self.assertEqual(args.target_minutes, "AUTO_FROM_SHEET")
 
         # idea_intake mode stages story_bible + script.md cleanly without triggering full MP4 render
@@ -1019,6 +1107,128 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
             self.assertEqual(summary["intake_source"], "custom_idea")
             self.assertTrue(Path(summary["script_md"]).is_file())
             m_render.assert_not_called()
+
+    def test_mode12_sentence_boundary_grouping_max220_and_read_timeout_split_fallback(self) -> None:
+        import base64
+        import requests
+
+        # 1) group_consecutive_shot_lines caps at max_chars=220 strictly at complete line boundaries
+        l1 = "เสียงกริ่งโรงเรียนดังลั่นปลุกผมตื่นกลางห้องเรียนม.6 ทั้งที่เมื่อกี้ผมเพิ่งสอบตกทีแคสจนหมดอนาคต"
+        l2 = "ผมรีบคว้ามือถือขึ้นมาเช็กปฏิทิน ตัวเลขสีแดงย้ำชัดว่าผมย้อนเวลากลับมาก่อนสอบจริงสามสิบวันเป๊ะ"
+        l3 = "ชาติก่อนผมพังเพราะอ่านหนังสือแบบไร้ทิศทาง แต่รอบนี้ผมจำจุดออกข้อสอบโหดทุกชุดได้ขึ้นใจหมดแล้ว"
+        l4 = "คืนนี้ผมจะเริ่มวางแผนติวเข้มใหม่ตั้งแต่บทแรกแบบไม่ยอมเสียเวลาแม้แต่นาทีเดียว"
+        lines = [
+            {"speaker": "narrator", "text": t, "emotion": "determined", "type": "narration", "voice_id": "Puck"}
+            for t in (l1, l2, l3, l4)
+        ]
+        groups = am12.group_consecutive_shot_lines(lines, max_chars=220)
+        self.assertGreaterEqual(len(groups), 2)
+        for grp in groups:
+            merged = " ".join(ln["text"] for _, ln in grp)
+            if len(grp) > 1:
+                self.assertLessEqual(len(merged), 220)
+            # Every group preserves exact locked speaker & voice_id
+            for _, ln in grp:
+                self.assertEqual(ln["speaker"], "narrator")
+                self.assertEqual(ln["voice_id"], "Puck")
+        # Every original line is preserved 100% intact (never cut mid-sentence)
+        flattened = [ln["text"] for grp in groups for _, ln in grp]
+        self.assertEqual(flattened, [l1, l2, l3, l4])
+
+        # Single line > 220 chars still stays intact in its own group (never sliced mid-sentence)
+        long_single = l1 + " " + l2 + " " + l3
+        self.assertGreater(len(long_single), 220)
+        single_groups = am12.group_consecutive_shot_lines(
+            [{"speaker": "narrator", "text": long_single, "emotion": "serious", "type": "narration", "voice_id": "Puck"}],
+            max_chars=220,
+        )
+        self.assertEqual(len(single_groups), 1)
+        self.assertEqual(single_groups[0][0][1]["text"], long_single)
+
+        # 2) _synthesize_gemini_tts_shot uses (15, 120) timeout and splits strictly at sentence boundary after 2 consecutive ReadTimeouts
+        multi_sentence = f"{l1}\n{l2}\n{l3}"
+        self.assertGreater(len(multi_sentence), 160)
+
+        t_arr = np.linspace(0.0, 1.0, 24000, endpoint=False, dtype=np.float32)
+        pcm_1s = (np.sin(2.0 * np.pi * 150.0 * t_arr) * 10000.0).astype("<i2")
+        b64_pcm = base64.b64encode(pcm_1s.tobytes()).decode("ascii")
+
+        timeouts_seen: list = []
+        voices_seen: list[str] = []
+        prompts_seen: list[str] = []
+
+        class _FakeOkResp:
+            status_code = 200
+
+            def json(self):
+                return {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"inlineData": {"mimeType": "audio/L16;rate=24000", "data": b64_pcm}}
+                                ]
+                            }
+                        }
+                    ]
+                }
+
+        def _fake_post(url, json=None, timeout=None):
+            timeouts_seen.append(timeout)
+            voice_name = (
+                ((json or {}).get("generationConfig") or {})
+                .get("speechConfig", {})
+                .get("voiceConfig", {})
+                .get("prebuiltVoiceConfig", {})
+                .get("voiceName", "")
+            )
+            prompt_txt = ((((json or {}).get("contents") or [{}])[0].get("parts") or [{}])[0]).get("text", "")
+            voices_seen.append(voice_name)
+            prompts_seen.append(prompt_txt)
+            # First 2 calls on the full multi-sentence block hit ReadTimeout
+            if len(timeouts_seen) <= 2:
+                raise requests.ReadTimeout("HTTPSConnectionPool: Read timed out. (read timeout=120)")
+            return _FakeOkResp()
+
+        with (
+            mock.patch.dict(am12._KEY_COOLDOWN_UNTIL, {}, clear=True),
+            mock.patch.dict(am12._KEY_LAST_USED_AT, {}, clear=True),
+            mock.patch.object(am12.requests, "post", side_effect=_fake_post),
+            mock.patch.object(am12.time, "sleep"),
+        ):
+            res = am12._synthesize_gemini_tts_shot(
+                multi_sentence,
+                speaker="narrator",
+                mood="tense_clock",
+                emotion="determined",
+                line_type="narration",
+                keys=["KEY_1", "KEY_2", "KEY_3", "KEY_4"],
+                max_rounds=2,
+            )
+
+        self.assertIsNotNone(res)
+        joined_samples, engine = res
+        self.assertEqual(engine, f"gemini_tts:{am12.GEMINI_TTS_MODEL}")
+        # Every request used the upgraded (15, 120) timeout
+        self.assertTrue(all(to == (15, 120) for to in timeouts_seen), f"Expected (15, 120), got {timeouts_seen}")
+        # 2 timed-out full-block calls + 2 successful split-half calls (no burning all 4 keys x 2 rounds!)
+        self.assertEqual(len(timeouts_seen), 4)
+        # Voice and style directive prefix stayed 100% locked across all calls
+        self.assertEqual(set(voices_seen), {"Puck"})
+        style_prefixes = {p.splitlines()[0] for p in prompts_seen}
+        self.assertEqual(len(style_prefixes), 1, f"Style directive drifted across split halves: {style_prefixes}")
+        # Joined duration includes both ~1.0s halves + 0.22s natural sentence pause (~2.22s)
+        joined_dur = len(joined_samples) / float(am12.SAMPLE_RATE)
+        self.assertGreaterEqual(joined_dur, 2.15)
+        self.assertLessEqual(joined_dur, 2.35)
+        # Verify the 2 split halves broke cleanly at complete line/sentence boundaries (never mid-sentence)
+        half1_body = prompts_seen[2].splitlines()[-1]
+        half2_body = prompts_seen[3].splitlines()[-1]
+        self.assertIn("ทีแคส", half1_body)
+        self.assertIn("ข้อสอบโหดทุกชุด", half2_body)
+
+        # 3) Unbreakable single-clause text with no sentence boundary returns None (never cuts mid-sentence)
+        self.assertIsNone(am12.split_text_at_sentence_boundary("ก" * 200))
 
 
 if __name__ == "__main__":

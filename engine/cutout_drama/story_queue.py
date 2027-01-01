@@ -73,13 +73,69 @@ def parse_tsv_queue_rows(tsv_text: str) -> List[Dict[str, Any]]:
     return rows
 
 
-def find_first_script_ready(rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Return the first row whose `Status` is `SCRIPT_READY` (case-insensitive)."""
+def build_episode_id_candidates(
+    series_slot: str = "AUTO_NEXT",
+    ep_no: str = "AUTO_NEXT",
+) -> List[str]:
+    """
+    Build ordered candidate Episode IDs for `(series_slot, ep_no)` against the live GAS/Drive queue:
+    - `AUTO_NEXT` + `AUTO_NEXT` -> `[]` (pop next `SCRIPT_READY` row)
+    - Specific `series_slot` + `AUTO_NEXT` -> `[]` (pop next `SCRIPT_READY` row matching `series_slot`)
+    - `AUTO_NEXT` + specific `ep_no` -> defaults slot to `S01` -> `['S01_DAY{n:02d}', 'S01_EP{n:02d}']`
+    - Specific `series_slot` + `ep_no`:
+      - `ONESHOT` -> `['OS{n:02d}_EP01', 'ONESHOT_{n:02d}', 'ONESHOT_DAY{n:02d}', 'ONESHOT_EP{n:02d}']`
+      - Other slot (e.g. `S01`..`S05`) -> `[f'{slot}_DAY{n:02d}', f'{slot}_EP{n:02d}']`
+    """
+    slot = str(series_slot or "").strip().upper()
+    ep_raw = str(ep_no or "").strip().upper()
+    if not ep_raw or ep_raw == "AUTO_NEXT":
+        return []
+    m = re.search(r"(\d+)", ep_raw)
+    if not m:
+        return []
+    n = int(m.group(1))
+    if n <= 0:
+        return []
+    if not slot or slot == "AUTO_NEXT":
+        slot = "S01"
+    if slot == "ONESHOT":
+        return [
+            f"OS{n:02d}_EP01",
+            f"ONESHOT_{n:02d}",
+            f"ONESHOT_DAY{n:02d}",
+            f"ONESHOT_EP{n:02d}",
+        ]
+    return [f"{slot}_DAY{n:02d}", f"{slot}_EP{n:02d}"]
+
+
+def row_matches_series_slot(row: Dict[str, Any], series_slot: str) -> bool:
+    """Return True if a `Story_Queue` row belongs to `series_slot` (or if `series_slot` is empty/AUTO_NEXT)."""
+    slot = str(series_slot or "").strip().upper()
+    if not slot or slot == "AUTO_NEXT":
+        return True
+    if not isinstance(row, dict):
+        return False
+    ep = str(row.get("EP_ID") or row.get("ep_id") or "").strip().upper()
+    sg = str(row.get("Series_Group") or row.get("series_group") or "").strip().upper()
+    sm = str(row.get("Story_Mode") or row.get("story_mode") or "").strip().upper()
+    if slot == "ONESHOT":
+        return (
+            ep.startswith(("OS", "ONESHOT"))
+            or sg in ("ONESHOT", "ONE_SHOT")
+            or sg.startswith(("ONESHOT", "OS"))
+            or sm in ("ONESHOT", "ONE_SHOT")
+        )
+    prefix_re = re.compile(rf"^{re.escape(slot)}(?:[_\-\s]|$)")
+    return bool(prefix_re.match(ep) or prefix_re.match(sg))
+
+
+def find_first_script_ready(rows: List[Dict[str, Any]], series_slot: str = "") -> Optional[Dict[str, Any]]:
+    """Return the first row whose `Status` is `SCRIPT_READY` (optionally filtered by `series_slot`)."""
     for idx, row in enumerate(rows or [], start=2):
         if not isinstance(row, dict):
             continue
         status = str(row.get("Status") or row.get("status") or "").strip().upper()
-        if status == "SCRIPT_READY":
+        if status == "SCRIPT_READY" and row_matches_series_slot(row, series_slot):
             out = dict(row)
             out.setdefault("row_index", idx)
             return out
@@ -202,10 +258,14 @@ def _try_fetch_via_gas_native(
     timeout: int = 35,
     *,
     episode_id: str = "",
+    series_slot: str = "",
 ) -> Optional[Dict[str, Any]]:
     if not gas_url or requests is None:
         return None
     target_ep = str(episode_id or "").strip().upper()
+    target_slot = str(series_slot or "").strip().upper()
+    if target_slot == "AUTO_NEXT":
+        target_slot = ""
     try:
         payload: Dict[str, Any] = {
             "action": "mode12_story_queue_pop",
@@ -214,6 +274,8 @@ def _try_fetch_via_gas_native(
         }
         if target_ep:
             payload["episode_id"] = target_ep
+        if target_slot:
+            payload["series_slot"] = target_slot
         r = requests.post(gas_url, json=payload, timeout=(15, timeout))
         if r.status_code != 200:
             print(f"  ℹ️ [Mode 12 Story Queue] GAS native pop HTTP {r.status_code}", flush=True)
@@ -229,6 +291,12 @@ def _try_fetch_via_gas_native(
         if target_ep and got_ep and got_ep != target_ep:
             print(
                 f"  ℹ️ [Mode 12 Story Queue] GAS native pop returned '{got_ep}' (requested '{target_ep}') -> falling through to Drive bridge",
+                flush=True,
+            )
+            return None
+        if not target_ep and target_slot and not row_matches_series_slot(row, target_slot):
+            print(
+                f"  ℹ️ [Mode 12 Story Queue] GAS native pop returned '{got_ep}' (requested slot '{target_slot}') -> falling through to Drive bridge",
                 flush=True,
             )
             return None
@@ -253,8 +321,12 @@ def _try_fetch_via_gas_native(
         return None
 
 
-def find_story_row(rows: List[Dict[str, Any]], episode_id: str = "") -> Optional[Dict[str, Any]]:
-    """Find a specific `EP_ID` row when `episode_id` is provided, else the first `SCRIPT_READY` row."""
+def find_story_row(
+    rows: List[Dict[str, Any]],
+    episode_id: str = "",
+    series_slot: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Find a specific `EP_ID` row when `episode_id` is provided, else the first `SCRIPT_READY` row (optionally matching `series_slot`)."""
     target = str(episode_id or "").strip().upper()
     if target:
         for idx, row in enumerate(rows or [], start=2):
@@ -266,7 +338,7 @@ def find_story_row(rows: List[Dict[str, Any]], episode_id: str = "") -> Optional
                 out.setdefault("row_index", idx)
                 return out
         return None
-    return find_first_script_ready(rows)
+    return find_first_script_ready(rows, series_slot=series_slot)
 
 
 def _match_episode_script_file(
@@ -323,9 +395,16 @@ def _try_fetch_via_gas_visual_bank(
     sheet_name: str,
     *,
     episode_id: str = "",
+    series_slot: str = "",
+    _list_cache: Optional[Dict[str, List[Dict[str, Any]]]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Read `AFS_Visual_Bank/01_mode12_scripts/story_queue.json` & `<EP_ID>_script.md` via deployed GAS V7.6."""
-    files = _gas_list_mode12_scripts(gas_url, mode=VISUAL_BANK_SCRIPTS_MODE)
+    if _list_cache is not None and VISUAL_BANK_SCRIPTS_MODE in _list_cache:
+        files = _list_cache[VISUAL_BANK_SCRIPTS_MODE]
+    else:
+        files = _gas_list_mode12_scripts(gas_url, mode=VISUAL_BANK_SCRIPTS_MODE)
+        if _list_cache is not None:
+            _list_cache[VISUAL_BANK_SCRIPTS_MODE] = files
     if not files:
         print(
             f"  ⚠️ [Mode 12 Story Queue] Visual Bank '{VISUAL_BANK_SCRIPTS_MODE}' returned 0 files",
@@ -349,7 +428,7 @@ def _try_fetch_via_gas_visual_bank(
                     for r in rows
                     if isinstance(r, dict)
                 ]
-                ready_row = find_story_row(rows, episode_id=episode_id)
+                ready_row = find_story_row(rows, episode_id=episode_id, series_slot=series_slot)
             except Exception as ex:
                 print(f"  ⚠️ [Mode 12 Story Queue] Failed to parse {VISUAL_BANK_QUEUE_FILENAME}: {str(ex)[:90]}", flush=True)
                 ready_row = None
@@ -359,8 +438,9 @@ def _try_fetch_via_gas_visual_bank(
             ready_row = {"EP_ID": str(episode_id).strip(), "Status": "SCRIPT_READY", "Target_Minutes": 8, "row_index": 2}
         else:
             if seen_queue_eps:
+                slot_note = f" matching slot '{series_slot}'" if series_slot and series_slot.upper() != "AUTO_NEXT" else ""
                 print(
-                    f"  ℹ️ [Mode 12 Story Queue] No SCRIPT_READY row in {VISUAL_BANK_QUEUE_FILENAME} (rows: {', '.join(seen_queue_eps[:10])})",
+                    f"  ℹ️ [Mode 12 Story Queue] No SCRIPT_READY row{slot_note} in {VISUAL_BANK_QUEUE_FILENAME} (rows: {', '.join(seen_queue_eps[:10])})",
                     flush=True,
                 )
             return None
@@ -370,7 +450,12 @@ def _try_fetch_via_gas_visual_bank(
 
     # Secondary scan across root AFS_Visual_Bank in case script was uploaded into a sibling folder
     if not script_file and ep_id:
-        all_bank_files = _gas_list_mode12_scripts(gas_url, mode="")
+        if _list_cache is not None and "" in _list_cache:
+            all_bank_files = _list_cache[""]
+        else:
+            all_bank_files = _gas_list_mode12_scripts(gas_url, mode="")
+            if _list_cache is not None:
+                _list_cache[""] = all_bank_files
         if all_bank_files:
             script_file = _match_episode_script_file(all_bank_files, ep_id, ready_row=ready_row)
             if script_file:
@@ -432,6 +517,7 @@ def _try_fetch_via_gdrive_cli(
     sheet_name: str,
     *,
     episode_id: str = "",
+    series_slot: str = "",
 ) -> Optional[Dict[str, Any]]:
     """Fallback using local `gdrive` CLI when authenticated in environment."""
     if not spreadsheet_id or not shutil.which("gdrive"):
@@ -449,7 +535,7 @@ def _try_fetch_via_gdrive_cli(
             if r1.returncode != 0 or not tsv_p.is_file():
                 return None
             rows = parse_tsv_queue_rows(tsv_p.read_text(encoding="utf-8", errors="replace"))
-            ready = find_story_row(rows, episode_id=episode_id)
+            ready = find_story_row(rows, episode_id=episode_id, series_slot=series_slot)
             if not ready:
                 return None
             doc_id = extract_google_doc_id(str(ready.get("Script_Link") or ""))
@@ -485,10 +571,17 @@ def fetch_next_ready_story(
     gas_url: str = "",
     allow_gdrive_cli: bool = True,
     episode_id: str = "",
+    series_slot: str = "",
+    ep_no: str = "",
+    candidate_episode_ids: Optional[List[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
-    Fetch the requested `episode_id` (if given) or the first `Status = SCRIPT_READY` row
-    from `Mode12_Story_Queue` -> `Story_Queue` and download its `*_script.md` from Google Drive.
+    Fetch the requested episode from `Mode12_Story_Queue` -> `Story_Queue` directly against the
+    already-deployed live `MODE12_GAS_URL` (zero GAS redeploy needed):
+    - Explicit `episode_id` or `candidate_episode_ids` (or derived from `series_slot` + `ep_no`):
+      probes candidate IDs in exact order until found.
+    - Specific `series_slot` + `AUTO_NEXT`: pops next `SCRIPT_READY` row matching that `series_slot`.
+    - `AUTO_NEXT` + `AUTO_NEXT`: pops next `SCRIPT_READY` row from `Story_Queue`.
     Returns `None` gracefully if no queue credentials/items are available.
     """
     eff_sheet_id = (
@@ -497,42 +590,107 @@ def fetch_next_ready_story(
         or DEFAULT_MODE12_QUEUE_SHEET_ID
     )
     eff_tab = str(sheet_name or DEFAULT_MODE12_QUEUE_TAB).strip() or DEFAULT_MODE12_QUEUE_TAB
-    eff_gas = str(gas_url or "").strip() or os.getenv("DHARMA_GAS_URL", "").strip()
-    eff_ep = str(episode_id or os.getenv("MODE12_EPISODE_ID", "")).strip()
+    eff_gas = (
+        str(gas_url or "").strip()
+        or os.getenv("MODE12_GAS_URL", "").strip()
+        or os.getenv("DHARMA_GAS_URL", "").strip()
+    )
+    eff_slot = str(series_slot or "").strip().upper()
+    if eff_slot == "AUTO_NEXT":
+        eff_slot = ""
+    eff_ep_no = str(ep_no or "").strip().upper()
+    if eff_ep_no == "AUTO_NEXT":
+        eff_ep_no = ""
 
-    if eff_ep:
+    raw_ep = str(episode_id or os.getenv("MODE12_EPISODE_ID", "")).strip()
+    if raw_ep.upper() == "AUTO_NEXT":
+        raw_ep = ""
+
+    probe_ids: List[str] = []
+    if candidate_episode_ids:
+        for cid in candidate_episode_ids:
+            c = str(cid or "").strip()
+            if c and c.upper() != "AUTO_NEXT" and c not in probe_ids:
+                probe_ids.append(c)
+    elif raw_ep:
+        probe_ids = [raw_ep]
+    elif eff_ep_no:
+        probe_ids = build_episode_id_candidates(eff_slot or "AUTO_NEXT", eff_ep_no)
+
+    vb_cache: Dict[str, List[Dict[str, Any]]] = {}
+
+    def _fetch_one(target_ep: str, target_slot: str) -> Optional[Dict[str, Any]]:
+        if eff_gas:
+            hit = _try_fetch_via_gas_native(
+                eff_gas,
+                eff_sheet_id,
+                eff_tab,
+                episode_id=target_ep,
+                series_slot=target_slot,
+            )
+            if hit:
+                print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via GAS native bridge: {hit['topic']}", flush=True)
+                return hit
+            hit = _try_fetch_via_gas_visual_bank(
+                eff_gas,
+                eff_sheet_id,
+                eff_tab,
+                episode_id=target_ep,
+                series_slot=target_slot,
+                _list_cache=vb_cache,
+            )
+            if hit:
+                print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via GAS Drive bridge: {hit['topic']}", flush=True)
+                return hit
+        elif target_ep or target_slot:
+            label = target_ep or f"slot={target_slot}"
+            print(
+                f"  ⚠️ [Mode 12 Story Queue] DHARMA_GAS_URL is NOT set; cannot query GAS Drive bridge for '{label}'",
+                flush=True,
+            )
+
+        if allow_gdrive_cli:
+            hit = _try_fetch_via_gdrive_cli(
+                eff_sheet_id,
+                eff_tab,
+                episode_id=target_ep,
+                series_slot=target_slot,
+            )
+            if hit:
+                print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via gdrive CLI: {hit['topic']}", flush=True)
+                return hit
+        return None
+
+    if probe_ids:
         print(
-            f"🔎 [Mode 12 Story Queue] Fetching explicit episode_id='{eff_ep}' (gas_url={'SET' if eff_gas else 'EMPTY'}, sheet={eff_sheet_id[:12]}...)",
+            f"🔎 [Mode 12 Story Queue] Probing candidate episode ID(s) {probe_ids} "
+            f"(gas_url={'SET' if eff_gas else 'EMPTY'}, sheet={eff_sheet_id[:12]}...)",
             flush=True,
         )
-
-    if eff_gas:
-        hit = _try_fetch_via_gas_native(eff_gas, eff_sheet_id, eff_tab, episode_id=eff_ep)
-        if hit:
-            print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via GAS native bridge: {hit['topic']}", flush=True)
-            return hit
-        hit = _try_fetch_via_gas_visual_bank(eff_gas, eff_sheet_id, eff_tab, episode_id=eff_ep)
-        if hit:
-            print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via GAS Drive bridge: {hit['topic']}", flush=True)
-            return hit
-    elif eff_ep:
+        for cand_ep in probe_ids:
+            hit = _fetch_one(cand_ep, "")
+            if hit:
+                return hit
         print(
-            f"  ⚠️ [Mode 12 Story Queue] DHARMA_GAS_URL is NOT set; cannot query GAS Drive bridge for '{eff_ep}'",
+            f"❌ [Mode 12 Story Queue] Could not fetch any candidate in {probe_ids} from GAS native, "
+            f"Drive Visual Bank ('{VISUAL_BANK_SCRIPTS_MODE}'), or gdrive CLI.",
             flush=True,
         )
+        return None
 
-    if allow_gdrive_cli:
-        hit = _try_fetch_via_gdrive_cli(eff_sheet_id, eff_tab, episode_id=eff_ep)
-        if hit:
-            print(f"📋 [Mode 12 Story Queue] Loaded {hit['ep_id']} via gdrive CLI: {hit['topic']}", flush=True)
-            return hit
-
-    if eff_ep:
+    if eff_slot:
         print(
-            f"❌ [Mode 12 Story Queue] Could not fetch episode_id='{eff_ep}' from GAS native, Drive Visual Bank ('{VISUAL_BANK_SCRIPTS_MODE}'), or gdrive CLI.",
+            f"🔎 [Mode 12 Story Queue] Popping next SCRIPT_READY row for series_slot='{eff_slot}' "
+            f"(gas_url={'SET' if eff_gas else 'EMPTY'}, sheet={eff_sheet_id[:12]}...)",
             flush=True,
         )
-    return None
+    hit = _fetch_one("", eff_slot)
+    if not hit and eff_slot:
+        print(
+            f"❌ [Mode 12 Story Queue] No SCRIPT_READY episode found for series_slot='{eff_slot}'.",
+            flush=True,
+        )
+    return hit
 
 
 def mark_story_rendered(

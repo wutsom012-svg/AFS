@@ -30,7 +30,11 @@ from engine.cutout_drama.audio_mixer import (
 )
 from engine.cutout_drama.delivery import DRIVE_SUBFOLDER_DEFAULT, deliver_mode12_outputs
 from engine.cutout_drama.scene_renderer import FPS, _emotion_rel_path, render_all_chapters
-from engine.cutout_drama.story_queue import fetch_next_ready_story, mark_story_rendered
+from engine.cutout_drama.story_queue import (
+    build_episode_id_candidates,
+    fetch_next_ready_story,
+    mark_story_rendered,
+)
 from engine.cutout_drama.story_writer import (
     DEFAULT_TOPIC,
     _infer_dynamic_cast_spec,
@@ -54,26 +58,124 @@ def make_safe_slug(topic: str) -> str:
     return f"mode12_{ascii_part[:42]}"
 
 
+def resolve_episode_selection(
+    *,
+    series_slot: str = "AUTO_NEXT",
+    ep_no: str = "AUTO_NEXT",
+    episode_id: str = "",
+    custom_episode_id: str = "",
+    script_path: str = "",
+    env_episode_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Resolve Mode 12 episode selection from the 2-dropdown (`series_slot`, `ep_no`) + `custom_episode_id`:
+    1. `custom_episode_id` non-empty:
+       - If ending with `.md` or `.json`, treat directly as `script_path`.
+       - Otherwise use directly as explicit `episode_id`.
+    2. Legacy explicit `episode_id` (or `MODE12_EPISODE_ID` env when not `AUTO_NEXT`) -> explicit `episode_id`.
+    3. `AUTO_NEXT` + `AUTO_NEXT` -> pop next `SCRIPT_READY` row from `Story_Queue`.
+    4. Specific `series_slot` + `ep_no` -> probe ordered candidate IDs (`{slot}_DAY{n:02d}`, `{slot}_EP{n:02d}`,
+       and for `ONESHOT`: `OS{n:02d}_EP01`, `ONESHOT_{n:02d}`, ...).
+    5. Specific `series_slot` + `AUTO_NEXT` -> pop next `SCRIPT_READY` row matching that `series_slot`.
+    6. `AUTO_NEXT` + specific `ep_no` -> default slot to `S01` and probe `S01_DAY{n:02d}` / `S01_EP{n:02d}`.
+    """
+    eff_script_path = str(script_path or "").strip()
+    custom = str(custom_episode_id or "").strip()
+    if custom:
+        if custom.lower().endswith((".md", ".json")):
+            return {
+                "episode_id": "",
+                "candidate_episode_ids": [],
+                "series_slot": "",
+                "ep_no": "",
+                "script_path": custom,
+                "is_explicit": False,
+            }
+        return {
+            "episode_id": custom,
+            "candidate_episode_ids": [custom],
+            "series_slot": "",
+            "ep_no": "",
+            "script_path": eff_script_path,
+            "is_explicit": True,
+        }
+
+    ep = str(episode_id or "").strip()
+    if not ep:
+        ep = str(os.getenv("MODE12_EPISODE_ID", "") if env_episode_id is None else env_episode_id).strip()
+    if ep and ep.upper() != "AUTO_NEXT":
+        return {
+            "episode_id": ep,
+            "candidate_episode_ids": [ep],
+            "series_slot": "",
+            "ep_no": "",
+            "script_path": eff_script_path,
+            "is_explicit": True,
+        }
+
+    slot = str(series_slot or "").strip().upper()
+    if slot == "AUTO_NEXT":
+        slot = ""
+    ep_n = str(ep_no or "").strip().upper()
+    if ep_n == "AUTO_NEXT":
+        ep_n = ""
+
+    if ep_n:
+        cands = build_episode_id_candidates(slot or "AUTO_NEXT", ep_n)
+        eff_slot = slot or "S01"
+        return {
+            "episode_id": cands[0] if cands else "",
+            "candidate_episode_ids": cands,
+            "series_slot": eff_slot,
+            "ep_no": ep_n,
+            "script_path": eff_script_path,
+            "is_explicit": bool(cands),
+        }
+
+    if slot:
+        return {
+            "episode_id": "",
+            "candidate_episode_ids": [],
+            "series_slot": slot,
+            "ep_no": "",
+            "script_path": eff_script_path,
+            "is_explicit": True,
+        }
+
+    return {
+        "episode_id": "",
+        "candidate_episode_ids": [],
+        "series_slot": "",
+        "ep_no": "",
+        "script_path": eff_script_path,
+        "is_explicit": False,
+    }
+
+
 def resolve_effective_episode_id(
     episode_id: str = "",
     custom_episode_id: str = "",
     env_episode_id: Optional[str] = None,
+    *,
+    series_slot: str = "AUTO_NEXT",
+    ep_no: str = "AUTO_NEXT",
 ) -> str:
     """
-    Resolve effective Mode 12 episode ID with precedence:
-      1. `custom_episode_id` (if non-empty)
-      2. `''` if `episode_id` is `'AUTO_NEXT'` (case-insensitive) or empty
-      3. `episode_id` (or `MODE12_EPISODE_ID` env when both args omitted)
+    Resolve effective Mode 12 primary episode ID with precedence:
+      1. `custom_episode_id` (if non-empty and not a `.md`/`.json` script path)
+      2. Explicit `episode_id` (or `MODE12_EPISODE_ID` env when not `AUTO_NEXT`)
+      3. First candidate from `(series_slot, ep_no)` when `ep_no` is specified
+      4. `''` for `AUTO_NEXT`
     """
-    custom = str(custom_episode_id or "").strip()
-    if custom:
-        return custom
-    ep = str(episode_id or "").strip()
-    if not ep:
-        ep = str(os.getenv("MODE12_EPISODE_ID", "") if env_episode_id is None else env_episode_id).strip()
-    if not ep or ep.upper() == "AUTO_NEXT":
-        return ""
-    return ep
+    return str(
+        resolve_episode_selection(
+            series_slot=series_slot,
+            ep_no=ep_no,
+            episode_id=episode_id,
+            custom_episode_id=custom_episode_id,
+            env_episode_id=env_episode_id,
+        )["episode_id"]
+    )
 
 
 def resolve_target_minutes(
@@ -395,6 +497,8 @@ def run_pipeline(
     use_queue: bool = True,
     episode_id: str = "",
     custom_episode_id: str = "",
+    series_slot: str = "AUTO_NEXT",
+    ep_no: str = "AUTO_NEXT",
 ) -> Dict[str, Any]:
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -405,11 +509,46 @@ def run_pipeline(
     eff_mode = str(mode or "auto_full").strip().lower()
     raw_topic = str(topic or "").strip()
     eff_topic = raw_topic or DEFAULT_TOPIC
-    eff_episode_id = resolve_effective_episode_id(episode_id=episode_id, custom_episode_id=custom_episode_id)
+    selection = resolve_episode_selection(
+        series_slot=series_slot,
+        ep_no=ep_no,
+        episode_id=episode_id,
+        custom_episode_id=custom_episode_id,
+        script_path=script_path,
+    )
+    eff_script_path = str(selection["script_path"] or "").strip()
+    eff_episode_id = str(selection["episode_id"] or "").strip()
+    eff_candidates: List[str] = list(selection["candidate_episode_ids"] or [])
+    eff_slot = str(selection["series_slot"] or "").strip()
+    eff_ep_no = str(selection["ep_no"] or "").strip()
+    is_explicit_target = bool(selection["is_explicit"])
     resolved_minutes = resolve_target_minutes(target_minutes, mode=eff_mode)
 
+    def _fetch_selected_story() -> Optional[Dict[str, Any]]:
+        if eff_candidates:
+            return fetch_next_ready_story(
+                episode_id=eff_candidates[0] if len(eff_candidates) == 1 else "",
+                series_slot=eff_slot,
+                ep_no=eff_ep_no,
+                candidate_episode_ids=eff_candidates,
+            )
+        return fetch_next_ready_story(
+            episode_id=eff_episode_id,
+            series_slot=eff_slot,
+            ep_no=eff_ep_no,
+        )
+
+    def _target_label() -> str:
+        if eff_candidates:
+            return ", ".join(eff_candidates)
+        if eff_episode_id:
+            return eff_episode_id
+        if eff_slot:
+            return f"series_slot={eff_slot}"
+        return "AUTO_NEXT"
+
     if eff_mode == "render_from_script":
-        candidate = Path(script_path) if script_path else (out / "script.md")
+        candidate = Path(eff_script_path) if eff_script_path else (out / "script.md")
         if not candidate.exists():
             alt = out / "story_bible.json"
             if alt.exists():
@@ -434,9 +573,15 @@ def run_pipeline(
         if raw_topic:
             resolved_minutes = resolve_target_minutes(target_minutes, mode="idea_intake")
             bible = generate_story_bible(topic=raw_topic, target_minutes=resolved_minutes, manifest_path=m_path)
+        elif eff_script_path:
+            intake_source = "local_script"
+            bible = load_script_or_bible(Path(eff_script_path), manifest_path=m_path)
+            if str(target_minutes or "").strip().upper() in ("", "AUTO_FROM_SHEET") and bible.get("target_minutes"):
+                resolved_minutes = max(1, int(bible["target_minutes"]))
+            bible["target_minutes"] = resolved_minutes
         else:
-            if use_queue and not str(script_path or "").strip():
-                queue_entry = fetch_next_ready_story(episode_id=eff_episode_id)
+            if use_queue:
+                queue_entry = _fetch_selected_story()
             if queue_entry and queue_entry.get("script_md"):
                 intake_source = "drive_queue"
                 bible = parse_script_markdown(queue_entry["script_md"], manifest=manifest)
@@ -448,9 +593,9 @@ def run_pipeline(
                     queue_target_minutes=queue_entry.get("target_minutes"),
                 )
                 bible["target_minutes"] = resolved_minutes
-            elif eff_episode_id and use_queue:
+            elif is_explicit_target and use_queue:
                 raise RuntimeError(
-                    f"❌ [Mode 12 Idea Intake] Requested episode_id='{eff_episode_id}' could not be loaded from Google Drive/Sheet."
+                    f"❌ [Mode 12 Idea Intake] Requested target ({_target_label()}) could not be loaded from Google Drive/Sheet."
                 )
             else:
                 intake_source = "default_draft"
@@ -489,35 +634,42 @@ def run_pipeline(
         (out / "run_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return summary
     else:
-        if eff_mode == "auto_full" and use_queue and not str(script_path or "").strip():
-            queue_entry = fetch_next_ready_story(episode_id=eff_episode_id)
-        if queue_entry and queue_entry.get("script_md"):
-            bible = parse_script_markdown(queue_entry["script_md"], manifest=manifest)
-            if queue_entry.get("ep_id"):
-                bible["episode_id"] = queue_entry["ep_id"]
-            resolved_minutes = resolve_target_minutes(
-                target_minutes,
-                mode=eff_mode,
-                queue_target_minutes=queue_entry.get("target_minutes"),
-            )
+        if eff_script_path and Path(eff_script_path).exists():
+            bible = load_script_or_bible(Path(eff_script_path), manifest_path=m_path)
+            if str(target_minutes or "").strip().upper() in ("", "AUTO_FROM_SHEET") and bible.get("target_minutes"):
+                resolved_minutes = max(1, int(bible["target_minutes"]))
             bible["target_minutes"] = resolved_minutes
             bible_path, md_path = write_story_artifacts(bible, out)
-            print(
-                f"🎬 [Mode 12 Queue Render] Using REAL Drive script {queue_entry['ep_id']} "
-                f"({bible['title']} | {resolved_minutes} min | {bible['total_chapters']} ch | "
-                f"{bible['total_shots']} shots | {bible['total_thai_chars']} chars)",
-                flush=True,
-            )
-        elif eff_episode_id and eff_mode == "auto_full" and use_queue and not str(script_path or "").strip():
-            raise RuntimeError(
-                f"❌ [Mode 12 Story Queue] Requested episode_id='{eff_episode_id}' could not be loaded from Google Drive/Sheet "
-                f"(check `AFS_Visual_Bank/01_mode12_scripts/{eff_episode_id}_script.md`, `story_queue.json`, or `Mode12_Story_Queue`). "
-                f"Refusing to fall back to StoryWriter."
-            )
         else:
-            resolved_minutes = resolve_target_minutes(target_minutes, mode=eff_mode)
-            bible = generate_story_bible(topic=eff_topic, target_minutes=resolved_minutes, manifest_path=m_path)
-            bible_path, md_path = write_story_artifacts(bible, out)
+            if eff_mode == "auto_full" and use_queue and not eff_script_path:
+                queue_entry = _fetch_selected_story()
+            if queue_entry and queue_entry.get("script_md"):
+                bible = parse_script_markdown(queue_entry["script_md"], manifest=manifest)
+                if queue_entry.get("ep_id"):
+                    bible["episode_id"] = queue_entry["ep_id"]
+                resolved_minutes = resolve_target_minutes(
+                    target_minutes,
+                    mode=eff_mode,
+                    queue_target_minutes=queue_entry.get("target_minutes"),
+                )
+                bible["target_minutes"] = resolved_minutes
+                bible_path, md_path = write_story_artifacts(bible, out)
+                print(
+                    f"🎬 [Mode 12 Queue Render] Using REAL Drive script {queue_entry['ep_id']} "
+                    f"({bible['title']} | {resolved_minutes} min | {bible['total_chapters']} ch | "
+                    f"{bible['total_shots']} shots | {bible['total_thai_chars']} chars)",
+                    flush=True,
+                )
+            elif is_explicit_target and eff_mode == "auto_full" and use_queue and not eff_script_path:
+                raise RuntimeError(
+                    f"❌ [Mode 12 Story Queue] Requested target ({_target_label()}) could not be loaded from Google Drive/Sheet "
+                    f"(check `AFS_Visual_Bank/01_mode12_scripts/`, `story_queue.json`, or `Mode12_Story_Queue`). "
+                    f"Refusing to fall back to StoryWriter."
+                )
+            else:
+                resolved_minutes = resolve_target_minutes(target_minutes, mode=eff_mode)
+                bible = generate_story_bible(topic=eff_topic, target_minutes=resolved_minutes, manifest_path=m_path)
+                bible_path, md_path = write_story_artifacts(bible, out)
 
     slug_seed = f"{queue_entry['ep_id']}_{bible['title']}" if (queue_entry and queue_entry.get("ep_id")) else bible["title"]
     slug = make_safe_slug(slug_seed)
@@ -639,8 +791,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--drive_subfolder", default=DRIVE_SUBFOLDER_DEFAULT, help="Google Drive destination subfolder")
     p.add_argument("--fps", type=int, default=FPS, help="Render FPS (default 24)")
     p.add_argument("--no_queue", action="store_true", help="Skip Mode12_Story_Queue lookup in auto_full mode")
-    p.add_argument("--episode_id", default="AUTO_NEXT", help="Episode ID dropdown ('AUTO_NEXT' or e.g. 'S01_DAY02')")
-    p.add_argument("--custom_episode_id", default="", help="Optional override Episode ID (e.g. 'S02_DAY01')")
+    p.add_argument("--series_slot", default="AUTO_NEXT", help="Series slot dropdown ('AUTO_NEXT' | 'S01'..'S05' | 'ONESHOT')")
+    p.add_argument("--ep_no", default="AUTO_NEXT", help="Episode number dropdown ('AUTO_NEXT' or '1'..'30')")
+    p.add_argument("--episode_id", default="AUTO_NEXT", help="Legacy Episode ID ('AUTO_NEXT' or e.g. 'S01_DAY02')")
+    p.add_argument("--custom_episode_id", default="", help="Optional override Episode ID or .md/.json script path")
     return p
 
 
@@ -660,6 +814,8 @@ def main(argv: List[str] | None = None) -> int:
         use_queue=(not args.no_queue),
         episode_id=args.episode_id,
         custom_episode_id=args.custom_episode_id,
+        series_slot=args.series_slot,
+        ep_no=args.ep_no,
     )
     return 0
 

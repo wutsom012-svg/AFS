@@ -262,6 +262,10 @@ GEMINI_TTS_MAX_ROUNDS: int = 3
 GEMINI_TTS_BACKOFF_BASE_SEC: float = 8.0
 GEMINI_TTS_INTER_CALL_COOLDOWN_SEC: float = 6.5
 GEMINI_TTS_PER_KEY_MIN_INTERVAL_SEC: float = 22.0
+GEMINI_TTS_TIMEOUT: Tuple[int, int] = (15, 120)
+GEMINI_TTS_MAX_GROUP_CHARS: int = 220
+GEMINI_TTS_SENTENCE_SPLIT_MIN_CHARS: int = 160
+GEMINI_TTS_SENTENCE_JOIN_PAUSE_SEC: float = 0.22
 
 
 def resolve_line_speaker_and_voice(
@@ -514,6 +518,136 @@ def _should_pace_gemini_calls(pool: List[str]) -> bool:
     return any(str(k or "").startswith("AIza") for k in pool)
 
 
+_SENTENCE_BAD_END_WORDS = (
+    "กำลังจะ", "แล้วก็", "ตั้งแต่", "เพื่อที่จะ",
+    "ของ", "ที่", "และ", "กับ", "จาก", "ใน", "เป็น", "จะ", "ว่า", "ให้",
+    "เพื่อ", "แต่", "เพราะ", "หรือ", "ซึ่ง", "ก็", "ยัง", "ไม่", "ได้",
+    "เมื่อ", "ถ้า", "จน", "ส่วน", "โดย", "ตาม", "ก่อน", "หลัง", "คือ",
+    "วันที่", "ข้อที่", "บทที่", "ตอนที่", "หน้า", "โต๊ะ", "ห้อง", "เรื่อง",
+)
+_SENTENCE_BAD_START_WORDS = (
+    "ครับ", "ค่ะ", "นะ", "นะครับ", "นะคะ", "เลย", "ด้วย", "กัน", "สิ",
+    "เถอะ", "นี่หว่า", "เหรอ", "ไหม", "มั้ย", "ด้วยซ้ำ", "เอง", "เท่านั้น",
+    "วัน", "นาที", "ชั่วโมง", "ข้อ", "ชุด", "คน", "คะแนน", "บาท", "เปอร์เซ็นต์",
+    "ของ", "ที่", "กับ", "ใน", "เพื่อ", "ให้", "ว่า", "จน", "ซึ่ง", "หรือ", "และ",
+)
+_THAI_ABBREV_END_RE = re.compile(r"(?:^|\s)(?:ม|ป|พ\.ศ|ค\.ศ|ร\.ร|ดร|อ|น|ซ|ถ)\.$")
+
+
+def _balanced_partition_units(units: List[str], joiner: str = " ") -> Optional[Tuple[str, str]]:
+    """Partition >=2 complete sentence/line units into 2 balanced non-empty groups without cutting any unit."""
+    clean_units = [u.strip() for u in units if u and u.strip()]
+    if len(clean_units) < 2:
+        return None
+    best_pair: Optional[Tuple[str, str]] = None
+    best_diff: Optional[int] = None
+    for split_idx in range(1, len(clean_units)):
+        left = joiner.join(clean_units[:split_idx]).strip()
+        right = joiner.join(clean_units[split_idx:]).strip()
+        if not left or not right:
+            continue
+        diff = abs(len(left) - len(right))
+        if best_diff is None or diff < best_diff:
+            best_diff = diff
+            best_pair = (left, right)
+    return best_pair
+
+
+def _is_safe_thai_sentence_split(left: str, right: str) -> bool:
+    """Verify a space boundary separates two complete Thai sentences (never mid-clause or mid-word)."""
+    l_clean = left.strip()
+    r_clean = right.strip()
+    l_nospace = re.sub(r"\s+", "", l_clean)
+    r_nospace = re.sub(r"\s+", "", r_clean)
+    total_nospace = len(l_nospace) + len(r_nospace)
+    if len(l_nospace) < 24 or len(r_nospace) < 24:
+        return False
+    if total_nospace > 0 and min(len(l_nospace), len(r_nospace)) / float(total_nospace) < 0.20:
+        return False
+    # Never split immediately after a bare number, abbreviation, or Thai connector/orphan word
+    if re.search(r"(?:[0-9]|ม\.\d?)$", l_clean) or _THAI_ABBREV_END_RE.search(l_clean):
+        return False
+    for bad_end in _SENTENCE_BAD_END_WORDS:
+        if l_clean.endswith(bad_end):
+            return False
+    try:
+        _ensure_scripts_on_path()
+        import thai_tts_normalizer as _ttn
+
+        if _ttn.ends_with_thai_orphan_word(l_clean) is not None:
+            return False
+    except Exception:
+        pass
+    # Never split immediately before a trailing particle, unit classifier, or mid-clause preposition
+    for bad_start in _SENTENCE_BAD_START_WORDS:
+        if r_clean == bad_start or r_clean.startswith(bad_start + " ") or (
+            bad_start in ("ครับ", "ค่ะ", "นะ", "นะครับ", "นะคะ", "นี่หว่า", "เหรอ", "ไหม", "มั้ย", "วัน", "นาที", "ข้อ", "ชุด")
+            and r_clean.startswith(bad_start)
+        ):
+            return False
+    return True
+
+
+def split_text_at_sentence_boundary(text: str) -> Optional[Tuple[str, str]]:
+    """
+    Split a multi-sentence block strictly at a complete sentence/line boundary into 2 balanced groups.
+    Returns `(left, right)` or `None` if no complete sentence boundary exists (NEVER cuts mid-sentence).
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+
+    # 1) Explicit line breaks (e.g. grouped consecutive complete lines)
+    line_units = [ln.strip() for ln in re.split(r"\r?\n+", raw) if ln.strip()]
+    if len(line_units) >= 2:
+        return _balanced_partition_units(line_units, joiner="\n")
+
+    # 2) Explicit sentence-ending punctuation (. ! ? … 。 ！ ？), skipping decimals & Thai abbreviations
+    punct_boundaries: List[int] = []
+    for m in re.finditer(r"([.!?…\u3002\uFF01\uFF1F]+[\"”’')]*)\s+(?=\S)", raw):
+        token = m.group(1)
+        end_pos = m.end(1)
+        prefix = raw[:end_pos].strip()
+        if token.startswith(".") and not token.startswith("..."):
+            # Skip decimal numbers (e.g. 3.5) and Thai abbreviations (e.g. ม.6, พ.ศ., น.)
+            if re.search(r"\d\.$", prefix) or _THAI_ABBREV_END_RE.search(prefix):
+                continue
+        punct_boundaries.append(m.end())
+
+    if punct_boundaries:
+        sentences: List[str] = []
+        prev = 0
+        for pos in punct_boundaries:
+            seg = raw[prev:pos].strip()
+            if seg:
+                sentences.append(seg)
+            prev = pos
+        tail = raw[prev:].strip()
+        if tail:
+            sentences.append(tail)
+        if len(sentences) >= 2:
+            return _balanced_partition_units(sentences, joiner=" ")
+
+    # 3) Thai space-delimited complete sentence boundaries (Thai prose omits periods between sentences)
+    segs = [s.strip() for s in re.split(r"\s+", raw) if s.strip()]
+    if len(segs) >= 2:
+        best_pair: Optional[Tuple[str, str]] = None
+        best_diff: Optional[int] = None
+        for split_idx in range(1, len(segs)):
+            left = " ".join(segs[:split_idx]).strip()
+            right = " ".join(segs[split_idx:]).strip()
+            if not _is_safe_thai_sentence_split(left, right):
+                continue
+            diff = abs(len(left) - len(right))
+            if best_diff is None or diff < best_diff:
+                best_diff = diff
+                best_pair = (left, right)
+        if best_pair is not None:
+            return best_pair
+
+    return None
+
+
 def _synthesize_gemini_tts_shot(
     clean_text: str,
     speaker: str,
@@ -523,17 +657,22 @@ def _synthesize_gemini_tts_shot(
     template: str = "",
     line_type: str = "narration",
     keys: Optional[List[str]] = None,
-    timeout: int = 36,
+    timeout: Any = GEMINI_TTS_TIMEOUT,
     force_pure_thai: bool = False,
     voice_override: Optional[str] = None,
     max_rounds: int = GEMINI_TTS_MAX_ROUNDS,
     backoff_base_sec: float = GEMINI_TTS_BACKOFF_BASE_SEC,
+    _split_depth: int = 0,
 ) -> Optional[Tuple[np.ndarray, str]]:
     """
     Call Gemini TTS (`gemini-2.5-flash-preview-tts`) with full key-pool rotation,
-    proactive per-key spacing, and exponential backoff/cooldown across up to `max_rounds` (default 3).
-    Only falls back to pure Thai transcript when a 200 OK response trips the prompt-leak duration guard
-    (never double-hammering all keys after HTTP 429).
+    proactive per-key spacing, `(15, 120)` connect/read timeout, and exponential backoff/cooldown
+    across up to `max_rounds` (default 3).
+    - If 2 consecutive keys hit `ReadTimeout` on a multi-sentence block (`len(text) > 160`), splits
+      strictly at a complete sentence boundary into 2 balanced sentence groups, synthesizes each with
+      the exact same locked voice + style directive, and joins them with a natural 0.22s pause.
+    - Only falls back to pure Thai transcript when a 200 OK response trips the prompt-leak duration guard
+      (never double-hammering all keys after HTTP 429).
     Returns (48kHz mono float32 array, engine_label) on success, or None if all rounds exhaust.
     """
     global _KEY_RR_INDEX, _LAST_GEMINI_CALL_AT
@@ -543,9 +682,10 @@ def _synthesize_gemini_tts_shot(
     if not pool:
         return None
 
+    raw_input_text = str(clean_text or "").strip()
     eff_speaker, default_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
     voice_name = str(voice_override or "").strip() or default_voice
-    tts_text = normalize_mode12_tts_text(clean_text) or clean_text
+    tts_text = normalize_mode12_tts_text(raw_input_text) or raw_input_text
     styled_prompt = build_gemini_tts_prompt(
         tts_text,
         speaker=eff_speaker,
@@ -565,6 +705,8 @@ def _synthesize_gemini_tts_shot(
     # Start with styled prompt (unless pure Thai forced); switch to pure Thai ONLY on duration guard trip
     active_prompt = tts_text if force_pure_thai else styled_prompt
     pure_thai_retry_pending = False
+    consecutive_read_timeouts = 0
+    req_read_timeout_cls = getattr(requests, "ReadTimeout", ()) if requests is not None else ()
 
     for round_idx in range(1, total_rounds + 1):
         now_t = time.time()
@@ -623,6 +765,7 @@ def _synthesize_gemini_tts_shot(
             _LAST_GEMINI_CALL_AT = _KEY_LAST_USED_AT[key]
             try:
                 resp = requests.post(url, json=payload, timeout=timeout)
+                consecutive_read_timeouts = 0
                 if resp.status_code == 429:
                     saw_retryable_error = True
                     _KEY_COOLDOWN_UNTIL[key] = time.time() + 60.0
@@ -682,6 +825,73 @@ def _synthesize_gemini_tts_shot(
                 saw_retryable_error = True
                 safe_err = re.sub(r"AIza[0-9A-Za-z_-]+", "***", str(ex))[:80]
                 print(f"  ⚠️ [Mode 12 Gemini TTS {k_tag}] {safe_err}", flush=True)
+                is_read_timeout = (
+                    (bool(req_read_timeout_cls) and isinstance(ex, req_read_timeout_cls))
+                    or isinstance(ex, TimeoutError)
+                    or "read timed out" in str(ex).lower()
+                    or "readtimeout" in type(ex).__name__.lower()
+                )
+                if is_read_timeout:
+                    consecutive_read_timeouts += 1
+                    if (
+                        consecutive_read_timeouts >= 2
+                        and _split_depth < 2
+                        and max(len(raw_input_text), len(tts_text)) > GEMINI_TTS_SENTENCE_SPLIT_MIN_CHARS
+                    ):
+                        split_pair = split_text_at_sentence_boundary(raw_input_text)
+                        if split_pair is None and tts_text != raw_input_text:
+                            split_pair = split_text_at_sentence_boundary(tts_text)
+                        if split_pair is not None:
+                            left_text, right_text = split_pair
+                            print(
+                                f"  ✂️ [Mode 12 Gemini TTS] {consecutive_read_timeouts} consecutive ReadTimeouts on "
+                                f"{len(tts_text)}-char block -> splitting at sentence boundary "
+                                f"({len(left_text)} + {len(right_text)} chars) with locked voice '{voice_name}'",
+                                flush=True,
+                            )
+                            sub_force_pure = force_pure_thai or (active_prompt == tts_text)
+                            left_res = _synthesize_gemini_tts_shot(
+                                left_text,
+                                speaker=eff_speaker,
+                                mood=mood,
+                                emotion=emotion,
+                                template=template,
+                                line_type=line_type,
+                                keys=pool,
+                                timeout=timeout,
+                                force_pure_thai=sub_force_pure,
+                                voice_override=voice_name,
+                                max_rounds=max_rounds,
+                                backoff_base_sec=backoff_base_sec,
+                                _split_depth=_split_depth + 1,
+                            )
+                            if left_res is None:
+                                return None
+                            right_res = _synthesize_gemini_tts_shot(
+                                right_text,
+                                speaker=eff_speaker,
+                                mood=mood,
+                                emotion=emotion,
+                                template=template,
+                                line_type=line_type,
+                                keys=pool,
+                                timeout=timeout,
+                                force_pure_thai=sub_force_pure,
+                                voice_override=voice_name,
+                                max_rounds=max_rounds,
+                                backoff_base_sec=backoff_base_sec,
+                                _split_depth=_split_depth + 1,
+                            )
+                            if right_res is None:
+                                return None
+                            pause_arr = np.zeros(
+                                int(round(SAMPLE_RATE * GEMINI_TTS_SENTENCE_JOIN_PAUSE_SEC)),
+                                dtype=np.float32,
+                            )
+                            joined = np.concatenate([left_res[0], pause_arr, right_res[0]]).astype(np.float32)
+                            return joined, left_res[1]
+                else:
+                    consecutive_read_timeouts = 0
                 continue
 
         if pure_thai_retry_pending:
@@ -1018,7 +1228,10 @@ def synthesize_shot_voice(
     3) Hard QC block when `allow_offline_fallback=False` (live/delivery runs) so broken/gender-drifted/mixed audio
        is NEVER delivered to Telegram.
     """
+    raw_line_parts = [sanitize_thai_narration(p) for p in re.split(r"\r?\n+", str(text or ""))]
+    raw_line_parts = [p for p in raw_line_parts if p]
     clean = sanitize_thai_narration(text)
+    clean_with_breaks = "\n".join(raw_line_parts) if len(raw_line_parts) >= 2 else clean
     eff_speaker, primary_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
     expected_gender = _resolve_mode12_expected_gender(eff_speaker)
     male_f0_ceiling = _resolve_mode12_male_f0_ceiling(eff_speaker)
@@ -1040,7 +1253,7 @@ def synthesize_shot_voice(
         }
         if voice_override:
             gem_kwargs["voice_override"] = voice_override
-        gem_res = _synthesize_gemini_tts_shot(clean, **gem_kwargs)
+        gem_res = _synthesize_gemini_tts_shot(clean_with_breaks, **gem_kwargs)
         if gem_res is None:
             return None
         trimmed, engine_lbl = gem_res
@@ -1412,14 +1625,20 @@ def assert_episode_voice_consistency(chapter_timelines: List[Dict[str, Any]]) ->
 
 def group_consecutive_shot_lines(
     bound_lines: List[Dict[str, Any]],
+    max_chars: int = GEMINI_TTS_MAX_GROUP_CHARS,
 ) -> List[List[Tuple[int, Dict[str, Any]]]]:
     """
     Group consecutive lines inside a shot that share the same `(speaker, type, voice_id)`
-    so back-to-back lines by the same speaker render in one Gemini TTS request.
+    while capping each group at `max_chars` (default 220) and breaking STRICTLY at complete
+    line/sentence boundaries (never cutting mid-sentence or mid-clause).
+    Every group keeps the exact same locked voice_id for uniform prosody across the episode.
     """
+    cap = int(max_chars) if max_chars is not None else 0
     groups: List[List[Tuple[int, Dict[str, Any]]]] = []
+    group_char_lens: List[int] = []
     for idx, ln in enumerate(bound_lines):
         key = (str(ln.get("speaker") or ""), str(ln.get("type") or ""), str(ln.get("voice_id") or ""))
+        ln_len = len(str(ln.get("text") or "").strip())
         if groups:
             prev_ln = groups[-1][-1][1]
             prev_key = (
@@ -1428,9 +1647,14 @@ def group_consecutive_shot_lines(
                 str(prev_ln.get("voice_id") or ""),
             )
             if key == prev_key:
-                groups[-1].append((idx, ln))
-                continue
+                cur_len = group_char_lens[-1]
+                next_len = cur_len + (1 if cur_len > 0 and ln_len > 0 else 0) + ln_len
+                if cap <= 0 or next_len <= cap:
+                    groups[-1].append((idx, ln))
+                    group_char_lens[-1] = next_len
+                    continue
         groups.append([(idx, ln)])
+        group_char_lens.append(ln_len)
     return groups
 
 
@@ -1576,7 +1800,7 @@ def mix_chapter_audio(
         # Explicitly reset and bind speaker/voice state for EVERY single line (zero voice bleed)
         bound_lines = [bind_line_voice_state(raw_ln, fallback_emotion=fallback_emo) for raw_ln in raw_lines]
         groups = (
-            group_consecutive_shot_lines(bound_lines)
+            group_consecutive_shot_lines(bound_lines, max_chars=GEMINI_TTS_MAX_GROUP_CHARS)
             if group_consecutive_same_speaker
             else [[(i, b)] for i, b in enumerate(bound_lines)]
         )
@@ -1636,9 +1860,9 @@ def mix_chapter_audio(
                     )
                 resolved_audio[li] = (samples, v_dur, eng, False, line_wav)
             else:
-                # Grouped consecutive same-speaker call (1 Gemini TTS request for multiple back-to-back lines)
+                # Grouped consecutive same-speaker call (1 Gemini TTS request for multiple back-to-back lines <= 220 chars)
                 first_li, first_b = grp[0]
-                merged_text = " ".join(b["text"] for _, b in grp)
+                merged_text = "\n".join(b["text"] for _, b in grp)
                 grp_wav = ch_dir / f"{shot_id}_g{first_li:02d}_{first_b['speaker']}.wav"
                 cache_misses += len(grp)
                 grp_samples, _grp_dur, eng = synthesize_shot_voice(

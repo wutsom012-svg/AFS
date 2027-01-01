@@ -14,55 +14,68 @@ on:
           - 'custom_topic'
           - 'script_only'
           - 'render_from_script'
-      episode_id:
-        description: '2. เลือกรหัสตอนจากคิว Drive (AUTO_NEXT = หยิบ SCRIPT_READY ถัดไปอัตโนมัติ)'
+      series_slot:
+        description: '2. เลือกซีรีส์ / สล็อตเรื่อง (AUTO_NEXT = หยิบ SCRIPT_READY ถัดไปอัตโนมัติ)'
         required: false
         type: choice
         default: 'AUTO_NEXT'
         options:
           - 'AUTO_NEXT'
-          - 'S01_DAY01'
-          - 'S01_DAY02'
-          - 'S01_DAY03'
-          - 'S01_DAY04'
-          - 'S01_DAY05'
-          - 'S01_DAY06'
-          - 'S01_DAY07'
-          - 'S01_DAY08'
-          - 'S01_DAY09'
-          - 'S01_DAY10'
-          - 'S01_DAY11'
-          - 'S01_DAY12'
-          - 'S01_DAY13'
-          - 'S01_DAY14'
-          - 'S01_DAY15'
-          - 'S01_DAY16'
-          - 'S01_DAY17'
-          - 'S01_DAY18'
-          - 'S01_DAY19'
-          - 'S01_DAY20'
-          - 'S01_DAY21'
-          - 'S01_DAY22'
-          - 'S01_DAY23'
-          - 'S01_DAY24'
-          - 'S01_DAY25'
-          - 'S01_DAY26'
-          - 'S01_DAY27'
-          - 'S01_DAY28'
-          - 'S01_DAY29'
-          - 'S01_DAY30'
+          - 'S01'
+          - 'S02'
+          - 'S03'
+          - 'S04'
+          - 'S05'
+          - 'ONESHOT'
+      ep_no:
+        description: '3. เลือกเลขตอน 1–30 (AUTO_NEXT = หยิบตอน SCRIPT_READY ถัดไปของซีรีส์ที่เลือก)'
+        required: false
+        type: choice
+        default: 'AUTO_NEXT'
+        options:
+          - 'AUTO_NEXT'
+          - '1'
+          - '2'
+          - '3'
+          - '4'
+          - '5'
+          - '6'
+          - '7'
+          - '8'
+          - '9'
+          - '10'
+          - '11'
+          - '12'
+          - '13'
+          - '14'
+          - '15'
+          - '16'
+          - '17'
+          - '18'
+          - '19'
+          - '20'
+          - '21'
+          - '22'
+          - '23'
+          - '24'
+          - '25'
+          - '26'
+          - '27'
+          - '28'
+          - '29'
+          - '30'
       custom_episode_id:
-        description: '3. ช่องกรอกรหัสตอนเสริม (เว้นว่างไว้ถ้าเลือกจาก dropdown ด้านบน เช่น S02_DAY01)'
+        description: '4. ช่องกรอกรหัสตอนเองหรือพาธไฟล์บท (เว้นว่างถ้าใช้ Dropdown ด้านบน)'
         required: false
         type: string
         default: ''
       topic:
-        description: '4. หัวข้อเรื่อง (ปล่อยว่างเปล่าไว้เป็นเทมเพลตเปล่า ใช้เฉพาะเมื่อเลือกโหมด custom_topic)'
+        description: '5. หัวข้อเรื่อง (ปล่อยว่างเปล่า ใช้เฉพาะโหมด custom_topic)'
         required: false
         type: string
         default: ''
       target_minutes:
-        description: '5. ความยาวเป้าหมาย (AUTO_FROM_SHEET = อิงตามชีต / 1 = พรีวิวทดสอบ)'
+        description: '6. ความยาวเป้าหมาย (AUTO_FROM_SHEET = อิงตามชีต / 1 = พรีวิวทดสอบ)'
         required: false
         type: choice
         default: 'AUTO_FROM_SHEET'
@@ -74,7 +87,7 @@ on:
           - '25'
           - '40'
       watermark_handle:
-        description: '6. ลายน้ำมุมขวาบน'
+        description: '7. ลายน้ำมุมขวาบน'
         required: false
         type: choice
         default: '@mititamnan'
@@ -85,17 +98,12 @@ on:
           - '@wureqphysics'
           - '@lukthammaetob'
       drive_subfolder:
-        description: '7. โฟลเดอร์ปลายทางบน Google Drive'
+        description: '8. โฟลเดอร์ปลายทางบน Google Drive'
         required: false
         type: choice
         default: '12_ละครยาว_25D'
         options:
           - '12_ละครยาว_25D'
-      script_path:
-        description: '8. พาธไฟล์บท (เฉพาะ render_from_script)'
-        required: false
-        type: string
-        default: ''
       use_paid_image:
         description: '9. ใช้คีย์จ่ายเงินสร้างภาพ (ล็อกปิด = 100% Free Stack)'
         required: false
@@ -158,11 +166,11 @@ jobs:
       - name: Run Mode 12 Cutout Long-form Drama Engine
         env:
           INPUT_MODE: ${{ inputs.mode || 'auto_full' }}
-          INPUT_EPISODE_ID: ${{ inputs.episode_id || 'AUTO_NEXT' }}
+          INPUT_SERIES_SLOT: ${{ inputs.series_slot || 'AUTO_NEXT' }}
+          INPUT_EP_NO: ${{ inputs.ep_no || 'AUTO_NEXT' }}
           INPUT_CUSTOM_EPISODE_ID: ${{ inputs.custom_episode_id || '' }}
           INPUT_TOPIC: ${{ inputs.topic || '' }}
           INPUT_MINUTES: ${{ inputs.target_minutes || 'AUTO_FROM_SHEET' }}
-          INPUT_SCRIPT_PATH: ${{ inputs.script_path || '' }}
           INPUT_WATERMARK: ${{ inputs.watermark_handle || '@mititamnan' }}
           INPUT_DRIVE_SUBFOLDER: ${{ inputs.drive_subfolder || '12_ละครยาว_25D' }}
           INPUT_SEND_DELIVERY: ${{ inputs.send_delivery }}
@@ -171,23 +179,20 @@ jobs:
           if [ "$INPUT_SEND_DELIVERY" = "true" ]; then
             DELIVER_FLAG="--deliver"
           fi
-          SCRIPT_ARGS=()
-          if [ -n "$INPUT_SCRIPT_PATH" ]; then
-            SCRIPT_ARGS=(--script_path "$INPUT_SCRIPT_PATH")
-          fi
-          EP_ID_CLEAN="$(echo "${INPUT_EPISODE_ID:-AUTO_NEXT}" | xargs)"
+          SLOT_CLEAN="$(echo "${INPUT_SERIES_SLOT:-AUTO_NEXT}" | xargs)"
+          EP_NO_CLEAN="$(echo "${INPUT_EP_NO:-AUTO_NEXT}" | xargs)"
           CUSTOM_EP_CLEAN="$(echo "${INPUT_CUSTOM_EPISODE_ID:-}" | xargs)"
-          echo "🎯 [Mode 12 Dispatch] mode=${INPUT_MODE} episode_id='${EP_ID_CLEAN}' custom_episode_id='${CUSTOM_EP_CLEAN}' target_minutes=${INPUT_MINUTES} watermark=${INPUT_WATERMARK} use_paid_image=${USE_PAID_IMAGE} deliver=${INPUT_SEND_DELIVERY}"
+          echo "🎯 [Mode 12 Dispatch] mode=${INPUT_MODE} series_slot='${SLOT_CLEAN}' ep_no='${EP_NO_CLEAN}' custom_episode_id='${CUSTOM_EP_CLEAN}' target_minutes=${INPUT_MINUTES} watermark=${INPUT_WATERMARK} use_paid_image=${USE_PAID_IMAGE} deliver=${INPUT_SEND_DELIVERY}"
           python -m engine.cutout_drama.run_mode12 \
             --mode "$INPUT_MODE" \
             --topic "$INPUT_TOPIC" \
             --target_minutes "$INPUT_MINUTES" \
             --watermark_handle "$INPUT_WATERMARK" \
             --drive_subfolder "$INPUT_DRIVE_SUBFOLDER" \
-            --episode_id "$EP_ID_CLEAN" \
+            --series_slot "$SLOT_CLEAN" \
+            --ep_no "$EP_NO_CLEAN" \
             --custom_episode_id "$CUSTOM_EP_CLEAN" \
             --output_dir output/mode12_run \
-            "${SCRIPT_ARGS[@]}" \
             $DELIVER_FLAG
 
       - name: Upload Mode 12 Output Pack Artifact (7d)
