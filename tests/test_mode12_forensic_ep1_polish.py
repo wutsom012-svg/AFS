@@ -144,6 +144,10 @@ class TestMode12ForensicEp1Polish(unittest.TestCase):
         self.assertIn("mint", out_ids)
         self.assertNotIn("news_anchor", out_ids)
 
+        # template.html must also render both actors in motion_stat_card when stat card is placeholder/absent
+        tpl = sr12.TEMPLATE_PATH.read_text(encoding="utf-8")
+        self.assertIn("if (isPlaceholderStat && chars.length >= 2)", tpl)
+
     def test_fix5_template_base_and_listener_emotion_guards(self) -> None:
         tpl = sr12.TEMPLATE_PATH.read_text(encoding="utf-8")
         self.assertIn("baseEmotions[ch.id] = explicitOnFirstCue || 'neutral';", tpl)

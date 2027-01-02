@@ -2485,33 +2485,60 @@
       dom.fluxImg.style.transform = `scale(${lerp(1.0, 1.09, easeInOutSine(prog)).toFixed(4)})`;
     } else if (tpl === 'motion_stat_card') {
       // Safe-zone Hero Left + Animated Counter / Clock / Metric Card Right
-      dom.camRig.style.transformOrigin = '50% 44%';
-      dom.camRig.style.transform = `scale(${lerp(1.01, 1.05, easeInOutSine(prog)).toFixed(4)})`;
-      dom.bgImg.style.transform = `scale(${lerp(1.04, 1.09, prog).toFixed(4)})`;
-      dom.bgImg.style.filter = 'blur(4.2px) brightness(0.76)';
-
-      if (chars[0] && STATE.charMap[chars[0].id]) {
-        const el = dom.heroChars[0];
-        const fH = speakerState.getCharFocus(chars[0].id);
-        const br = computeOrganicBreathing(localT, 0.5);
-        const cW = estimateCharWidth(el, 910);
-        setImgSrc(el, resolveChar(chars[0].id, fH.emotion));
-        const safeL = clampCharSafeZoneLeft(360, cW);
-        el.style.left = `${safeL.toFixed(1)}px`;
-        el.style.bottom = '-115px';
-        el.style.height = '910px';
-        el.style.opacity = (clamp01(localT / 0.25) * fH.exitOpacity).toFixed(3);
-        el.style.filter = `brightness(${fH.brightness.toFixed(3)}) saturate(${fH.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(18, 12, 8, 0.34))`;
-        el.style.transform = `translate3d(0px, ${(-br.dy).toFixed(2)}px, 0) scale(${fH.focusScale.toFixed(4)}, ${(fH.focusScale * br.scaleY).toFixed(4)})`;
-        charAnchors[chars[0].id] = { x: safeL + cW * 0.5, y: 235 };
-      }
-
+      // When no valid stat card is shown and 2+ characters are in the shot, render BOTH actors
+      // so speaking characters (e.g. mint) are never invisible on the right half.
       const scSpec = (speakerState.activeCue && speakerState.activeCue.stat_card) || shot.stat_card || null;
       const isPlaceholderStat = !scSpec || (
         !String(scSpec.value || '').trim() &&
         (String(scSpec.to ?? '').trim() === '' ||
          (String(scSpec.from ?? '0').trim() === '0' && String(scSpec.to ?? '').trim() === '100' && String(scSpec.unit || '').trim() === '%'))
       ) || String(scSpec.value || '').replace(/\s+/g, '') === '100%';
+
+      dom.camRig.style.transformOrigin = '50% 44%';
+      dom.camRig.style.transform = `scale(${lerp(1.01, 1.05, easeInOutSine(prog)).toFixed(4)})`;
+      dom.bgImg.style.transform = `scale(${lerp(1.04, 1.09, prog).toFixed(4)})`;
+      dom.bgImg.style.filter = isPlaceholderStat ? 'blur(2.0px) brightness(0.92)' : 'blur(4.2px) brightness(0.76)';
+
+      if (isPlaceholderStat && chars.length >= 2) {
+        chars.slice(0, 2).forEach((ch, idx) => {
+          if (!ch || !STATE.charMap[ch.id]) return;
+          const el = dom.heroChars[idx];
+          const fC = speakerState.getCharFocus(ch.id);
+          const br = computeOrganicBreathing(localT, idx * 1.3);
+          const hPx = 900;
+          const cW = estimateCharWidth(el, hPx);
+          setImgSrc(el, resolveChar(ch.id, fC.emotion));
+          const slotRatio = idx === 0 ? 0.30 : 0.70;
+          const safeLeft = clampCharSafeZoneLeft(1920 * slotRatio - cW * 0.5, cW);
+          const scX = fC.focusScale * fC.popScale;
+          el.style.left = `${safeLeft.toFixed(1)}px`;
+          el.style.bottom = '-115px';
+          el.style.height = `${hPx}px`;
+          el.style.zIndex = fC.isDialogueSpeaker ? '32' : '30';
+          el.style.opacity = (clamp01(localT / 0.25) * fC.exitOpacity).toFixed(3);
+          el.style.filter = `brightness(${fC.brightness.toFixed(3)}) saturate(${fC.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(18, 12, 8, 0.34))`;
+          el.style.transform = `translate3d(${fC.exitDx.toFixed(2)}px, ${(-br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${(scX * br.scaleY).toFixed(4)})`;
+          charAnchors[ch.id] = { x: safeLeft + cW * 0.5, y: 235 };
+        });
+      } else {
+        const activeChar = chars.find((c) => c && c.id === speakerState.activeSpeaker && STATE.charMap[c.id]) || chars[0];
+        if (activeChar && STATE.charMap[activeChar.id]) {
+          const el = dom.heroChars[0];
+          const fH = speakerState.getCharFocus(activeChar.id);
+          const br = computeOrganicBreathing(localT, 0.5);
+          const cW = estimateCharWidth(el, 910);
+          setImgSrc(el, resolveChar(activeChar.id, fH.emotion));
+          const safeL = clampCharSafeZoneLeft(360, cW);
+          el.style.left = `${safeL.toFixed(1)}px`;
+          el.style.bottom = '-115px';
+          el.style.height = '910px';
+          el.style.opacity = (clamp01(localT / 0.25) * fH.exitOpacity).toFixed(3);
+          el.style.filter = `brightness(${fH.brightness.toFixed(3)}) saturate(${fH.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(18, 12, 8, 0.34))`;
+          el.style.transform = `translate3d(0px, ${(-br.dy).toFixed(2)}px, 0) scale(${fH.focusScale.toFixed(4)}, ${(fH.focusScale * br.scaleY).toFixed(4)})`;
+          charAnchors[activeChar.id] = { x: safeL + cW * 0.5, y: 235 };
+        }
+      }
+
       if (!isPlaceholderStat) {
         const animP = easeOutCubic(clamp01((localT - 0.12) / Math.min(2.2, dur * 0.72)));
         let dispVal = String(scSpec.value || '').trim();
