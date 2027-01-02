@@ -161,10 +161,11 @@ class TestModes01To04AuditFixes(unittest.TestCase):
             "03": "history_longform.yml",
             "04": "english_dialogue_ab.yml",
         }
+        stale_bgm_ref = "/".join(("assets", "audio", "bgm")) + "/"
         for code, fname in wf_map.items():
             wf_path = ROOT / ".github" / "workflows" / fname
             raw = wf_path.read_text(encoding="utf-8")
-            self.assertNotIn("assets/audio/bgm/", raw, f"Broken BGM ref in {fname}")
+            self.assertNotIn(stale_bgm_ref, raw, f"Broken BGM ref in {fname}")
             doc = yaml.safe_load(raw)
             self.assertIsInstance(doc, dict)
             on_block = doc.get("on") or doc.get(True) or {}
