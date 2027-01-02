@@ -206,6 +206,49 @@ class TestHybridLhoplaySharedVoiceAndSub(unittest.TestCase):
             self.assertEqual(seen_overrides, [None, "Charon", "Orus"])
             self.assertNotIn("Fenrir", seen_overrides)
 
+        # 3) If all Gemini male voices have male median (<=170Hz) with Thai tone P90 spikes (202-222Hz),
+        # keep the lowest-P90 Gemini take instead of switching to Edge-TTS mid-episode.
+        t_long = np.linspace(0.0, 2.0, int(sr * 2.0), dtype=np.float32)
+        n_low = int(len(t_long) * 0.80)
+
+        def _make_spiky_male(med_hz: float, spike_hz: float) -> np.ndarray:
+            arr = np.empty_like(t_long)
+            arr[:n_low] = 0.3 * np.sin(2.0 * math.pi * med_hz * t_long[:n_low])
+            arr[n_low:] = 0.3 * np.sin(2.0 * math.pi * spike_hz * t_long[n_low:])
+            return arr
+
+        spiky_215 = _make_spiky_male(132.0, 215.0)
+        spiky_202 = _make_spiky_male(128.0, 202.0)
+        spiky_210 = _make_spiky_male(145.0, 210.0)
+
+        def fake_all_spiky(clean_text: str, **kwargs):
+            vo = kwargs.get("voice_override")
+            if vo == "Charon":
+                return spiky_202, "gemini_tts:charon"
+            if vo == "Orus":
+                return spiky_210, "gemini_tts:orus"
+            return spiky_215, "gemini_tts:primary"
+
+        with tempfile.TemporaryDirectory() as td:
+            out3 = Path(td) / "narrator_spiky.wav"
+            with (
+                mock.patch.object(am12, "_synthesize_gemini_tts_shot", side_effect=fake_all_spiky),
+                mock.patch.object(am12, "_postprocess_mode12_tts_wav", side_effect=fake_postproc),
+                mock.patch.object(am12, "_edge_tts_save") as m_edge,
+            ):
+                _, dur3, eng3 = am12.synthesize_shot_voice(
+                    "ต้นเดินเข้ามาในห้องสอบด้วยใจที่นิ่งสนิทและพร้อมสู้เต็มที่",
+                    speaker="narrator",
+                    out_wav=out3,
+                    allow_offline_fallback=False,
+                    allow_edge_fallback=True,
+                    line_type="narration",
+                )
+            self.assertGreater(dur3, 1.5)
+            self.assertEqual(eng3, "gemini_tts:charon")
+            self.assertTrue(out3.is_file() and out3.stat().st_size > 1000)
+            m_edge.assert_not_called()
+
     def test_thai_word_boundary_subtitles_never_split_preorder_and_non_truncating_titles(self) -> None:
         sample = "วันนี้ยอดพรีออเดอร์สินค้าทะลุเป้าหมายเกินหนึ่งพันกล่องภายในสามชั่วโมงแรก"
 

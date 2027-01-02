@@ -1587,6 +1587,28 @@ def synthesize_shot_voice(
         )
         return proc_samples, proc_dur, engine_lbl, ok_qc, qc_reason, p90_f0_hz, med_f0_hz
 
+    best_grounded_male: Optional[Tuple[float, float, np.ndarray, float, str, str]] = None
+
+    def _consider_grounded_male_candidate(
+        samples: np.ndarray,
+        dur: float,
+        eng_lbl: str,
+        qc_reason_str: str,
+        p90_val: float,
+        med_val: float,
+        voice_lbl: str,
+    ) -> None:
+        nonlocal best_grounded_male
+        if expected_gender != "male":
+            return
+        # Only consider takes rejected SOLELY by the male P90 ceiling whose median F0 is unmistakably male.
+        if "P90 F0=" not in str(qc_reason_str or "") and "เสียงชายมีช่วงแหลมสูง" not in str(qc_reason_str or ""):
+            return
+        if not (0.0 < med_val <= 170.0 and 0.0 < p90_val <= 235.0):
+            return
+        if best_grounded_male is None or (p90_val, med_val) < (best_grounded_male[0], best_grounded_male[1]):
+            best_grounded_male = (p90_val, med_val, samples.copy(), float(dur), str(eng_lbl), str(voice_lbl))
+
     def _retry_grounded_male_voices(initial_f0: float, trigger_voice: str) -> Optional[Tuple[np.ndarray, float, str]]:
         nonlocal last_qc_reason
         prev_f0 = initial_f0
@@ -1606,6 +1628,7 @@ def synthesize_shot_voice(
                     flush=True,
                 )
                 return pg, dg, eg
+            _consider_grounded_male_candidate(pg, dg, eg, rg, p90_g, med_g, g_voice)
             last_qc_reason = rg
             prev_f0 = p90_g
             prev_voice = g_voice
@@ -1614,6 +1637,14 @@ def synthesize_shot_voice(
                 f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] grounded retry {idx}/{len(grounded_male_voices)} ({g_voice}) rejected ({rg} | p90_f0_hz={p90_g:.1f}Hz | median_f0_hz={med_g:.1f}Hz)",
                 flush=True,
             )
+        if best_grounded_male is not None:
+            b_p90, b_med, b_samples, b_dur, b_eng, b_voice = best_grounded_male
+            _write_wav_mono(out_wav, b_samples, sr=SAMPLE_RATE)
+            print(
+                f"  ⚠️ [Mode 12 Pitch Gate] Keeping lowest-P90 grounded male Gemini take for {eff_speaker}[{line_type}] ({b_voice} | {b_dur:.2f}s | p90_f0_hz={b_p90:.1f}Hz | median_f0_hz={b_med:.1f}Hz) to preserve single-engine voice consistency",
+                flush=True,
+            )
+            return b_samples, b_dur, b_eng
         return None
 
     def _retry_female_fallback_voices(initial_f0: float, trigger_voice: str) -> Optional[Tuple[np.ndarray, float, str]]:
@@ -1651,6 +1682,7 @@ def synthesize_shot_voice(
                 flush=True,
             )
             return proc_samples, proc_dur, engine_lbl
+        _consider_grounded_male_candidate(proc_samples, proc_dur, engine_lbl, qc_reason, f0_hz, med_f0_hz, primary_voice)
         last_qc_reason = qc_reason
         out_wav.unlink(missing_ok=True)
         is_male_pitch_fail = expected_gender == "male" and (f0_hz > male_f0_ceiling or "F0=" in qc_reason)
@@ -1672,6 +1704,7 @@ def synthesize_shot_voice(
                         flush=True,
                     )
                     return p2, d2, e2
+                _consider_grounded_male_candidate(p2, d2, e2, r2, f0_2, med_2, f"{primary_voice} pure")
                 last_qc_reason = r2
                 out_wav.unlink(missing_ok=True)
                 if expected_gender == "male" and (f0_2 > male_f0_ceiling or "F0=" in r2):
