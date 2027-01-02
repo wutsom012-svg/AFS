@@ -401,20 +401,42 @@ GEMINI_TTS_SENTENCE_SPLIT_MIN_CHARS: int = 160
 GEMINI_TTS_SENTENCE_JOIN_PAUSE_SEC: float = 0.22
 
 
+NEWS_ANCHOR_ALIASES = frozenset({"news_anchor", "anchor", "news", "reporter", "ผู้ประกาศข่าว"})
+_THAI_FEMALE_POLITE_END_RE = re.compile(r"(?:สวัสดีค่ะ|นะคะ|ค่ะ)[\s!?.…\"'”’\)]*$")
+
+
+def _is_news_anchor_alias_or_female_narration(
+    speaker: str,
+    line_type: str = "narration",
+    text: str = "",
+) -> bool:
+    s_low = str(speaker or "").strip().lower()
+    if s_low in NEWS_ANCHOR_ALIASES:
+        return True
+    t_low = str(line_type or "narration").strip().lower()
+    txt = str(text or "").strip()
+    if txt and (t_low == "narration" or s_low in ("", "narrator")):
+        if _THAI_FEMALE_POLITE_END_RE.search(txt):
+            return True
+    return False
+
+
 def resolve_line_speaker_and_voice(
     speaker: str,
     line_type: str = "narration",
+    text: str = "",
 ) -> Tuple[str, str]:
     """
     Enforce strict narrator vs. dialogue voice mapping:
-    - `news_anchor` ALWAYS resolves to female voice `Kore` (fallback `Aoede`), even on opening
-      lines tagged `narration`, so lines like `"สวัสดีค่ะ"` never fall back to a male narrator.
+    - `news_anchor` aliases (`news_anchor`, `anchor`, `news`, `reporter`, `ผู้ประกาศข่าว`)
+      AND any `narration` line ending with Thai female polite particles (`สวัสดีค่ะ`, `ค่ะ`, `นะคะ`)
+      ALWAYS resolve to female voice `Kore` (fallback `Aoede`), NEVER male `Puck`.
     - Any other `narration` line ALWAYS maps to `speaker="narrator"` (`Puck`).
     - Character voices (`Aoede`, `Fenrir`, `Charon`, `Leda`, `Kore`, `Orus`) are used for `dialogue`.
     """
     t_low = str(line_type or "narration").strip().lower()
     s_low = str(speaker or "narrator").strip().lower()
-    if s_low == "news_anchor":
+    if _is_news_anchor_alias_or_female_narration(s_low, line_type=t_low, text=text):
         return "news_anchor", GEMINI_VOICE_CAST["news_anchor"]["voice"]
     if t_low == "narration" or s_low == "narrator" or s_low not in GEMINI_VOICE_CAST:
         return "narrator", GEMINI_VOICE_CAST["narrator"]["voice"]
@@ -507,19 +529,24 @@ def bind_line_voice_state(
         }
         eff_valid = {cid: set(default_emos) for cid in GEMINI_VOICE_CAST}
     raw_spk = str(raw_d.get("speaker") or "").strip().lower()
+    raw_txt = str(raw_d.get("display_text") or raw_d.get("text") or "").strip()
+    raw_type = str(raw_d.get("type") or "narration").strip().lower()
     enforced = enforce_narrator_speaker_rule(raw_d, valid_chars=eff_valid)
     ln_type = str(enforced["type"]).strip().lower()
-    if raw_spk == "news_anchor":
-        ln_speaker, voice_id = resolve_line_speaker_and_voice("news_anchor", line_type=ln_type)
+    display_text = sanitize_thai_narration(str(raw_d.get("display_text") or enforced["text"])) or str(enforced["text"])
+    if _is_news_anchor_alias_or_female_narration(raw_spk, line_type=raw_type, text=raw_txt or display_text):
+        ln_speaker, voice_id = resolve_line_speaker_and_voice("news_anchor", line_type=ln_type, text=raw_txt or display_text)
     else:
-        ln_speaker, voice_id = resolve_line_speaker_and_voice(enforced["speaker"], line_type=ln_type)
+        ln_speaker, voice_id = resolve_line_speaker_and_voice(enforced["speaker"], line_type=ln_type, text=display_text)
     cast_cfg = GEMINI_VOICE_CAST.get(ln_speaker, GEMINI_VOICE_CAST["narrator"])
     edge_cfg = VOICE_CAST.get(ln_speaker, VOICE_CAST["narrator"])
     gender = str(cast_cfg.get("gender") or "male").strip().lower()
     if ln_speaker == "narrator":
         gender = "male"
         voice_id = GEMINI_VOICE_CAST["narrator"]["voice"]
-    display_text = sanitize_thai_narration(str(raw_d.get("display_text") or enforced["text"])) or str(enforced["text"])
+    elif ln_speaker == "news_anchor":
+        gender = "female"
+        voice_id = GEMINI_VOICE_CAST["news_anchor"]["voice"]
     tts_text = str(raw_d.get("tts_text") or "").strip() or (prepare_mode12_tts_speech_text(display_text) or display_text)
     return {
         "speaker": ln_speaker,
@@ -899,7 +926,7 @@ def _synthesize_gemini_tts_shot(
         return None
 
     raw_input_text = str(clean_text or "").strip()
-    eff_speaker, default_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
+    eff_speaker, default_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type, text=raw_input_text)
     voice_name = str(voice_override or "").strip() or default_voice
     tts_text = prepare_mode12_tts_speech_text(raw_input_text) or raw_input_text
     styled_prompt = build_gemini_tts_prompt(
@@ -1532,7 +1559,7 @@ def synthesize_shot_voice(
     clean = sanitize_thai_narration(raw_str)
     joiner = BLOCK_CUE_BREAK if (has_double_break and len(raw_line_parts) >= 2) else "\n"
     clean_with_breaks = joiner.join(raw_line_parts) if len(raw_line_parts) >= 2 else clean
-    eff_speaker, primary_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
+    eff_speaker, primary_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type, text=clean)
     expected_gender = _resolve_mode12_expected_gender(eff_speaker)
     male_f0_ceiling = _resolve_mode12_male_f0_ceiling(eff_speaker)
     grounded_male_voices = _resolve_grounded_male_retry_voices(primary_voice, speaker=eff_speaker)

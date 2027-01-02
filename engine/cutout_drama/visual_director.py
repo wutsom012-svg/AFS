@@ -1059,38 +1059,64 @@ _RECURRING_FACE_STRIP_RE = re.compile(
     r"human|humans|person|people|man|men|woman|women|boy|girl|student|ceo|boss|anchor|reporter|"
     r"character|characters|figure|crowd|body|head|eyes|smile|smiling|"
     r"portrait|face|faces|headshot|selfie|close-?up\s+face|"
-    r"chinese|hanzi|kanji|neon\s+sign|shop\s+sign|signboard|billboard|banner|menu\s+board|chinese\s+text|asian\s+sign)\b",
+    r"chinese|hanzi|kanji|neon\s+sign|shop\s+sign|signboard|billboard|banner|menu\s+board|storefront|poster|"
+    r"chinese\s+text|asian\s+sign|text|letters|caption|label|logo|watermark|signature)\b",
     re.IGNORECASE,
 )
+
+# Beats referencing phone balances, numbers, contracts, bills, screens, or signage
+# tend to hallucinate garbled text / "$5.50" / Chinese signs in FLUX-schnell.
+# Downgrade these cleanly to camera motion on the real scene background.
+_FLUX_TEXT_CORRUPT_TRIGGER_RE = re.compile(
+    r"\b(?:smartphone|phone\s+screen|mobile\s+screen|balance|147|contract|signage|sign|bill|receipt|invoice|document|paperwork|screen|monitor|ledger|bank\s+app)\b|"
+    r"(?:ยอดเงิน|ยอดคงเหลือ|สัญญา|ใบเสร็จ|หน้าจอ|มือถือ|สมาร์ทโฟน|ป้าย|ตัวเลข|147)",
+    re.IGNORECASE,
+)
+
+FLUX_BROLL_CACHE_VERSION = "v2"
+
+
+def should_downgrade_flux_broll(prompt: str, shot: Optional[Dict[str, Any]] = None) -> bool:
+    """Return True when a FLUX B-roll beat references text-heavy objects/numbers/signage that corrupt in FLUX-schnell."""
+    haystack_parts = [str(prompt or "")]
+    if isinstance(shot, dict):
+        haystack_parts.append(str(shot.get("narration") or ""))
+        for ln in shot.get("lines") or []:
+            if isinstance(ln, dict):
+                haystack_parts.append(str(ln.get("display_text") or ln.get("text") or ""))
+    haystack = " ".join(haystack_parts)
+    return bool(_FLUX_TEXT_CORRUPT_TRIGGER_RE.search(haystack))
 
 
 def build_safe_flux_broll_prompt(raw_prompt: str, shot: Optional[Dict[str, Any]] = None) -> str:
     """
-    Build a 100% English, AGENTS.md-compliant 16:9 B-roll prompt for Cloudflare FLUX (`flux_insert`):
-    - Strictly inanimate props, hands, low-angle doors/objects, or clean blank-wall environment details.
-    - NEVER depicts human faces/characters and NEVER generates Chinese/East-Asian signage.
-    - Strips Thai & CJK characters and always ends with `, no character faces, no text, no watermark, no letters`.
+    Build a 100% English, positive-phrased 16:9 B-roll prompt for Cloudflare FLUX (`flux_insert`):
+    - Strictly unbranded, blank-surface inanimate objects with soft warm bokeh interior/wood background
+      and clean blank walls.
+    - Intentionally omits negative trigger words ("no Chinese signs", "no Asian signage", "no letters",
+      "no text") to avoid the FLUX-schnell pink-elephant hallucination effect.
+    - Strips Thai & CJK characters and recurring character names.
     """
     cleaned = re.sub(r"[\u0E00-\u0E7F\u3000-\u9FFF\uF900-\uFAFF\uAC00-\uD7AF]+", " ", str(raw_prompt or ""))
     cleaned = _RECURRING_FACE_STRIP_RE.sub(" ", cleaned)
     cleaned = re.sub(r"\b(?:8k|masterpiece|ultra\s*detailed|best\s*quality)\b", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\b(?:no\s+chinese\s+signs?|no\s+asian\s+signage|no\s+letters?|no\s+text|no\s+watermark|no\s+character\s+faces?)\b", " ", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.;:-")
 
     if len(cleaned) < 12:
         bg_words = str((shot or {}).get("bg") or "modern interior").replace("_", " ").strip()
         props_list = [str(p).replace("_", " ").strip() for p in ((shot or {}).get("props") or []) if p]
         subject = (
-            f"close-up of {props_list[0]} resting on a clean wooden surface inside {bg_words}"
+            f"close-up of unbranded blank-surface {props_list[0]} resting on natural warm wood inside a quiet {bg_words}"
             if props_list
-            else f"low-angle cinematic establishing insert of {bg_words}, dramatic doorway light and clean architectural details"
+            else f"low-angle atmospheric establishing insert of {bg_words}, smooth painted blank walls and warm doorway light"
         )
         cleaned = subject
 
     return (
-        f"Korean webtoon 2D painterly cinema 16:9 B-roll insert, {cleaned}, "
-        f"atmospheric depth lighting, inanimate props or clean environment framing only, "
-        f"no humans, no people, no characters, no Chinese signs, no Asian signage, "
-        f"no character faces, no text, no watermark, no letters"
+        f"Korean webtoon 2D painterly cinema 16:9 still-life insert, {cleaned}, "
+        f"strictly unbranded blank-surface physical objects, smooth painted clean blank walls, "
+        f"soft warm bokeh interior wood background, natural cinematic depth lighting, empty quiet room composition"
     )
 
 
@@ -1108,9 +1134,12 @@ def hydrate_flux_insert_broll(
     Generate live 16:9 B-roll images for `flux_insert` beats using ONLY the free Cloudflare FLUX Pool
     (`USE_PAID_IMAGE=false` strictly enforced — zero paid image API calls).
     - Respects `FLUX_Insert_Budget` (from `Story_Queue` col N / `script.md` header / `director_meta`).
-    - On any CF error, missing `CF_ACCOUNTS`, or exhausted budget, gracefully downgrades that beat
-      from `flux_insert` to `prop_badge_side` (scene BG + compact side prop badge) — NEVER crashes.
+    - Downgrades text-heavy beats (phone balance, 147, contract, signage, bills, screens) cleanly to
+      `wide_pan_ltr` / `close_up_punch` on the real scene BG.
+    - Uses versioned cache filename (`_v2_<hash>`) so stale Chinese-sign JPGs in `_flux_broll/` are never reused.
     """
+    import hashlib
+
     if not isinstance(visual_plan, dict) or not isinstance(visual_plan.get("shots"), dict):
         return []
 
@@ -1165,14 +1194,26 @@ def hydrate_flux_insert_broll(
             if isinstance(beat, dict) and str(beat.get("visual_preset") or "").strip().lower() == "flux_insert":
                 targets.append((beat, f"flux_broll_{sid}_b{b_idx:02d}"))
 
-        for target_obj, broll_id in targets:
+        for target_obj, base_broll_id in targets:
+            raw_fp = str(target_obj.get("flux_prompt") or "")
+            if should_downgrade_flux_broll(raw_fp, shot=sh_src):
+                downgrade_preset = "close_up_punch" if len(sh_src.get("characters") or []) >= 1 else "wide_pan_ltr"
+                target_obj["visual_preset"] = downgrade_preset
+                target_obj["flux_fallback"] = downgrade_preset
+                target_obj["prop_position"] = "none"
+                target_obj.pop("flux_broll_id", None)
+                print(f"ℹ️ [Mode 12 FLUX B-Roll] '{base_broll_id}' text-heavy beat -> downgrade to {downgrade_preset}", flush=True)
+                continue
+
+            safe_prompt = build_safe_flux_broll_prompt(raw_fp, shot=sh_src)
+            prompt_hash = hashlib.sha1(safe_prompt.encode("utf-8")).hexdigest()[:8]
+            broll_id = f"{base_broll_id}_{FLUX_BROLL_CACHE_VERSION}_{prompt_hash}"
             dest = broll_dir / f"{broll_id}.jpg"
             ok = False
 
             if dest.is_file() and dest.stat().st_size > 4000:
                 ok = True
             elif used_count < eff_budget and gen_fn is not None:
-                safe_prompt = build_safe_flux_broll_prompt(str(target_obj.get("flux_prompt") or ""), shot=sh_src)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 try:
                     ok = bool(gen_fn(safe_prompt, dest, target_size=(1280, 720)))
@@ -1181,7 +1222,7 @@ def hydrate_flux_insert_broll(
                     else:
                         ok = False
                 except Exception as ex:
-                    print(f"⚠️ [Mode 12 FLUX B-Roll] {broll_id} CF error -> graceful fallback to prop_badge_side: {str(ex)[:80]}", flush=True)
+                    print(f"⚠️ [Mode 12 FLUX B-Roll] {broll_id} CF error -> graceful fallback to wide_pan_ltr: {str(ex)[:80]}", flush=True)
                     ok = False
 
             if ok and dest.is_file():

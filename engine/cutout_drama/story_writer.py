@@ -918,12 +918,96 @@ def _make_line(speaker: str, line_type: str, text: str, emotion: str = "neutral"
     )
 
 
+_NON_VISIBLE_DIALOGUE_SPEAKERS = frozenset(
+    {"", "narrator", "news_anchor", "anchor", "news", "reporter", "ผู้ประกาศข่าว"}
+)
+
+
+def auto_inject_dialogue_speakers(
+    shot: Dict[str, Any],
+    *,
+    valid_chars: Optional[Dict[str, set]] = None,
+    max_actors: int = 2,
+) -> List[Dict[str, Any]]:
+    """
+    Ensure every non-narrator, non-news_anchor dialogue speaker in `shot["lines"]`
+    is present in `shot["characters"]` (capped at `max_actors` visible actors) so
+    a speaking character is never invisible on-screen.
+    """
+    lines = shot.get("lines") or []
+    chars = [dict(c) for c in (shot.get("characters") or []) if isinstance(c, dict) and c.get("id")]
+    existing_ids = {str(c["id"]).strip().lower() for c in chars}
+    used_slots = {str(c.get("slot") or "").strip().lower() for c in chars}
+
+    def _pick_slot() -> str:
+        if not chars:
+            return "left"
+        if "right" not in used_slots:
+            return "right"
+        if "left" not in used_slots:
+            return "left"
+        return "center" if "center" not in used_slots else "right"
+
+    dialogue_speakers: List[Tuple[str, str]] = []
+    for ln in lines:
+        if not isinstance(ln, dict):
+            continue
+        ltype = str(ln.get("type") or "").strip().lower()
+        spk = str(ln.get("speaker") or "").strip().lower()
+        if not spk or spk in _NON_VISIBLE_DIALOGUE_SPEAKERS:
+            continue
+        if ltype and ltype != "dialogue":
+            continue
+        if valid_chars is not None and spk not in valid_chars:
+            continue
+        if spk not in existing_ids and all(s != spk for s, _ in dialogue_speakers):
+            emo = str(ln.get("emotion") or "neutral").strip().lower() or "neutral"
+            if valid_chars is not None and spk in valid_chars and emo not in valid_chars[spk]:
+                emo = "neutral"
+            dialogue_speakers.append((spk, emo))
+
+    for spk, _emo in dialogue_speakers:
+        if len(chars) < max_actors:
+            slot = _pick_slot()
+            chars.append({"id": spk, "emotion": "neutral", "slot": slot})
+            existing_ids.add(spk)
+            used_slots.add(slot)
+        else:
+            # Replace a non-speaking extra character if one exists so the actual speaker is visible
+            active_spk_set = {
+                str(ln.get("speaker") or "").strip().lower()
+                for ln in lines
+                if isinstance(ln, dict) and str(ln.get("type") or "").strip().lower() == "dialogue"
+            }
+            replace_idx = None
+            for i in range(len(chars) - 1, -1, -1):
+                cid = str(chars[i].get("id") or "").strip().lower()
+                if cid not in active_spk_set:
+                    replace_idx = i
+                    break
+            if replace_idx is not None:
+                old_slot = str(chars[replace_idx].get("slot") or "right")
+                old_id = str(chars[replace_idx].get("id") or "").strip().lower()
+                existing_ids.discard(old_id)
+                chars[replace_idx] = {"id": spk, "emotion": "neutral", "slot": old_slot}
+                existing_ids.add(spk)
+
+    shot["characters"] = chars
+    return shot["characters"]
+
+
 def _finalize_shot_lines(shot: Dict[str, Any], manifest: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     lines = normalize_shot_lines(shot, manifest=manifest)
     shot["lines"] = lines
     shot["narration"] = join_lines_text(lines)
     if lines:
         shot["speaker"] = lines[0]["speaker"]
+    valid_chars = (
+        {str(c["id"]).strip().lower(): set((c.get("emotions") or {}).keys()) for c in (manifest.get("characters") or []) if isinstance(c, dict) and c.get("id")}
+        if isinstance(manifest, dict)
+        else None
+    )
+    auto_inject_dialogue_speakers(shot, valid_chars=valid_chars, max_actors=2)
     return shot
 
 

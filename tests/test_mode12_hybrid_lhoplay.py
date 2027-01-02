@@ -431,12 +431,15 @@ class TestUpstreamMetadataVisualPresetsAndRepair(unittest.TestCase):
             self.assertGreaterEqual(dur_b, 2.0)
             self.assertLessEqual(dur_b, 5.5)
 
-        # 3) Safe FLUX B-roll prompt: 100% English, strips character names, ends with required suffix
+        # 3) Safe FLUX B-roll prompt: 100% English, strips character names, positive blank-surface phrasing (no pink-elephant negative triggers)
         safe_p = vd12.build_safe_flux_broll_prompt("pete and may holding a glowing receipt on wooden desk ข้อความไทย")
         self.assertNotIn("pete", safe_p.lower())
         self.assertNotIn("may", safe_p.lower())
         self.assertNotRegex(safe_p, r"[\u0E00-\u0E7F]")
-        self.assertTrue(safe_p.endswith(", no character faces, no text, no watermark, no letters"))
+        self.assertNotIn("no text", safe_p.lower())
+        self.assertNotIn("no letters", safe_p.lower())
+        self.assertNotIn("no chinese signs", safe_p.lower())
+        self.assertIn("unbranded blank-surface", safe_p.lower())
 
         # 4) hydrate_flux_insert_broll gracefully falls back to prop_badge_side on CF FLUX failure (USE_PAID_IMAGE=false)
         plan = {

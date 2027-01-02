@@ -196,14 +196,13 @@ class TestMvpPack1RoomClean(unittest.TestCase):
         raw = "smiling woman face and Chinese neon sign 奶茶店 behind pond_student holding cup ข้อความไทย"
         safe = vd12.build_safe_flux_broll_prompt(raw)
         low = safe.lower()
-        for banned in ("woman", "smiling", "pond_student", "neon sign", "奶茶店"):
+        for banned in ("woman", "smiling", "pond_student", "neon sign", "奶茶店", "no chinese signs", "no asian signage", "no letters", "no text"):
             self.assertNotIn(banned, low)
         self.assertNotRegex(safe, r"[\u0E00-\u0E7F\u3000-\u9FFF]")
-        self.assertIn("no humans", low)
-        self.assertIn("no Chinese signs".lower(), low)
-        self.assertTrue(safe.endswith(", no character faces, no text, no watermark, no letters"))
+        self.assertIn("unbranded blank-surface", low)
+        self.assertIn("clean blank walls", low)
 
-        # Hydrated FLUX B-roll must NEVER populate dynamic_bg behind cutout characters
+        # Hydrated FLUX B-roll must NEVER populate dynamic_bg behind cutout characters and uses _v2_<hash>
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             plan = {
@@ -225,8 +224,9 @@ class TestMvpPack1RoomClean(unittest.TestCase):
             ids = vd12.hydrate_flux_insert_broll(
                 plan, bible, manifest, root, output_dir=root, flux_budget=1, cf_generate_fn=fake_cf
             )
-            self.assertEqual(ids, ["flux_broll_ch01_s01"])
-            self.assertEqual(plan["shots"]["ch01_s01"].get("flux_broll_id"), "flux_broll_ch01_s01")
+            self.assertEqual(len(ids), 1)
+            self.assertTrue(ids[0].startswith("flux_broll_ch01_s01_v2_"))
+            self.assertEqual(plan["shots"]["ch01_s01"].get("flux_broll_id"), ids[0])
             self.assertNotIn("dynamic_bg", plan["shots"]["ch01_s01"])
 
         # template.html also guards dynamic_bg against flux_broll_*

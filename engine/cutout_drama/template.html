@@ -1539,8 +1539,18 @@
       ? shot.speaker_cues
       : (shot.lines || []);
     const baseEmotions = {};
+    const firstCue = cues.length ? cues[0] : null;
+    const firstCueSpk = firstCue ? (firstCue.active_speaker || firstCue.speaker || 'narrator') : '';
+    const firstCueType = firstCue ? (firstCue.type || (firstCueSpk === 'narrator' ? 'narration' : 'dialogue')) : '';
+    const firstCueOverrides = (firstCue && firstCue.emotion_overrides && typeof firstCue.emotion_overrides === 'object')
+      ? firstCue.emotion_overrides
+      : {};
     for (const ch of shot.characters || []) {
-      baseEmotions[ch.id] = ch.emotion || 'neutral';
+      const explicitOnFirstCue =
+        (firstCueType === 'dialogue' && firstCueSpk === ch.id && firstCue.emotion)
+          ? firstCue.emotion
+          : (firstCueOverrides[ch.id] || '');
+      baseEmotions[ch.id] = explicitOnFirstCue || 'neutral';
     }
 
     const currentEmotions = Object.assign({}, baseEmotions);
@@ -1636,9 +1646,17 @@
     }
 
     function getCharFocus(cid) {
-      const emo = currentEmotions[cid] || baseEmotions[cid] || 'neutral';
+      let emo = currentEmotions[cid] || baseEmotions[cid] || 'neutral';
       const isDialogueSpeaker = activeType === 'dialogue' && activeSpeaker === cid && activeDialogueWeight > 0.001;
       const isListening = activeType === 'dialogue' && activeSpeaker !== 'narrator' && activeSpeaker !== cid && activeDialogueWeight > 0.001;
+      if (isListening) {
+        const spkEmo = String((activeCue && activeCue.emotion) || currentEmotions[activeSpeaker] || '').toLowerCase();
+        const listenerEmo = String(emo || '').toLowerCase();
+        if ((spkEmo === 'sad' || spkEmo === 'worried' || spkEmo === 'angry') &&
+            (listenerEmo === 'happy' || listenerEmo === 'laugh' || listenerEmo === 'smirk')) {
+          emo = 'neutral';
+        }
+      }
       const popStart = lastPopTimeByChar[cid];
       const popScale = popStart !== undefined ? computeReactionPop(tGlobal - popStart) : 1.0;
       const exitState = getCharExitState(cid);
@@ -1707,6 +1725,19 @@
   }
 
   function renderComicEmotionPop(shot, speakerState, charAnchors, tGlobal) {
+    const fluxOpacity = dom.fluxLayer ? parseFloat(dom.fluxLayer.style.opacity || '0') : 0;
+    const activeTpl = String((shot && shot.template) || '').toLowerCase();
+    const activePreset = String((shot && shot.visual_preset) || '').toLowerCase();
+    const cuePreset = String((speakerState && speakerState.activeCue && speakerState.activeCue.visual_preset) || '').toLowerCase();
+    if (
+      fluxOpacity > 0.05 ||
+      activeTpl === 'flux_insert' || activeTpl === 'silhouette_mystery' ||
+      activePreset === 'flux_insert' || activePreset === 'silhouette_mystery' ||
+      cuePreset === 'flux_insert' || cuePreset === 'silhouette_mystery'
+    ) {
+      dom.comicFx.style.opacity = '0';
+      return;
+    }
     const cue = speakerState.activeCue;
     if (!cue || speakerState.activeType !== 'dialogue' || speakerState.activeSpeaker === 'narrator') {
       dom.comicFx.style.opacity = '0';
