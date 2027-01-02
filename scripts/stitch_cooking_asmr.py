@@ -261,9 +261,10 @@ def main():
         f"รวมครบ {len(clips)} ช็อตจาก Google Drive ({aspect_label} | ASMR EQ: {'ON' if ASMR_EQ else 'OFF'} | {bgm_tag})\n"
         f"#CozyCooking #ASMR #3DAnimation #CookingASMR"
     )
+    aspect_ratio_tag = "9:16" if is_portrait else "16:9"
     write_gh_env_multiline("COOKING_MP4", str(out_mp4))
     write_gh_env_multiline("COOKING_CAPTION", caption)
-    write_gh_env_multiline("COOKING_ASPECT", aspect_label)
+    write_gh_env_multiline("COOKING_ASPECT", aspect_ratio_tag)
     print(f"✅ รวมคลิปเสร็จสมบูรณ์: {out_mp4} ({size_mb:.1f} MB)", flush=True)
 
 

@@ -437,6 +437,27 @@ class TestMode11ThaiMV(unittest.TestCase):
             )
             self.assertTrue(any("ทับซ้อนเวลา" in x for x in issues_ov), f"Expected overlap error: {issues_ov}")
 
+    def test_mode11_cli_safe_numeric_parsing_and_workflow_secrets(self) -> None:
+        # 1) _parse_sec_value tolerates whitespace, unit suffixes, MM:SS, and invalid strings
+        self.assertEqual(tmr._parse_sec_value("45", 45.0), 45.0)
+        self.assertEqual(tmr._parse_sec_value("45s", 45.0), 45.0)
+        self.assertEqual(tmr._parse_sec_value("35 วิ", 45.0), 35.0)
+        self.assertEqual(tmr._parse_sec_value("1:15", 0.0), 75.0)
+        self.assertEqual(tmr._parse_sec_value("   ", 45.0), 45.0)
+        self.assertEqual(tmr._parse_sec_value("abc", 45.0), 45.0)
+        self.assertEqual(tmr._parse_int_safe("30fps", 30), 30)
+        self.assertEqual(tmr._parse_int_safe("", 30), 30)
+
+        # 2) Workflow wires NVIDIA_API_KEY, Free-Only lock, and zero stale BGM path refs
+        stale_bgm_prefix = "/".join(("assets", "audio", "bgm"))
+        wf_raw = (ROOT / ".github" / "workflows" / "11_thai_mv_shorts.yml").read_text(encoding="utf-8")
+        self.assertNotIn(stale_bgm_prefix, wf_raw)
+        wf = yaml.safe_load(wf_raw)
+        job_env = wf["jobs"]["render_thai_mv_shorts"]["env"]
+        self.assertEqual(job_env.get("USE_PAID_IMAGE"), "false")
+        self.assertEqual(job_env.get("KEY_PRIORITY"), "FREE_ONLY")
+        self.assertEqual(job_env.get("NVIDIA_API_KEY"), "${{ secrets.NVIDIA_API_KEY }}")
+
 
 if __name__ == "__main__":
     unittest.main()

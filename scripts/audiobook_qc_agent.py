@@ -476,18 +476,36 @@ def _vision_inspect_grid(
             f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English cinematic historical documentary realism scene prompt>"}}'
         )
     elif is_luktham_nature or prof == "ENGLISH_DIALOGUE":
-        nar_lbl = "English dialogue" if prof == "ENGLISH_DIALOGUE" else "Thai narration"
+        is_en_prof = prof == "ENGLISH_DIALOGUE" and not is_luktham_nature
+        nar_lbl = "English dialogue" if is_en_prof else "Thai narration"
+        if is_en_prof:
+            style_desc = (
+                "clean modern editorial watercolor and gouache ambient illustration style "
+                "(soft natural daylight, calm everyday atmosphere — quiet park bench, sunlit cafe terrace, misty hills, calm pond, garden path, warm sunset sky)"
+            )
+            style_short = "modern editorial watercolor and gouache ambient illustration"
+            retry_examples = (
+                "quiet sunlit park bench, sunlit cafe terrace, misty morning hills, calm pond, garden path, or warm sunset sky"
+            )
+        else:
+            style_desc = (
+                "oil pastel, soft crayon, and warm oil painting illustration style "
+                "(visible gentle brushstrokes, warm comforting storybook atmosphere, soft natural lighting)"
+            )
+            style_short = "oil pastel, soft crayon, and warm oil painting illustration"
+            retry_examples = (
+                "misty morning hills, sunlight filtering through trees, calm river or lotus pond, wildflowers, golden hour clouds, quiet garden path, or serene empty wooden bench under a tree"
+            )
         style_rule = (
-            "1) STYLE: Must be a clean, peaceful nature/scenery illustration in oil pastel, soft crayon, and warm oil painting illustration style "
-            "(visible gentle brushstrokes, warm comforting storybook atmosphere, soft natural lighting). "
+            f"1) STYLE: Must be a clean, peaceful ambient scenery illustration in {style_desc}. "
             "REJECT if it looks photorealistic, like a real photograph, a harsh 3D render/CGI, glossy digital art, dark horror, harsh neon, or severely distorted.\n"
             "2) ZERO HUMANS & ZERO ANIMALS (HARD RULE): REJECT IMMEDIATELY if ANY human, person, human silhouette, face, hand, "
             "animal, bird, cat, dog, pet, or insect appears anywhere in the image (even tiny or far away). "
-            "PASS clean, peaceful empty nature/landscape scenery — DO NOT fail images for lacking characters or people; pure ambient nature scenery without characters is required.\n"
+            "PASS clean, peaceful empty nature/landscape scenery — DO NOT fail images for lacking characters or people; pure ambient scenery without characters is required.\n"
         )
         retry_hint = (
-            "\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, ultra-calm pure empty nature landscape prompt "
-            "(misty morning hills, sunlight filtering through trees, calm river or lotus pond, wildflowers, golden hour clouds, quiet garden path, or serene empty wooden bench under a tree) "
+            f"\nRETRY ROUND GUIDANCE: These shots failed earlier. For any shot that still fails, write a SIMPLER, ultra-calm pure empty scenery prompt "
+            f"({retry_examples}) "
             "with ZERO humans and ZERO animals.\n"
             if rnd >= 2 else ""
         )
@@ -497,14 +515,14 @@ def _vision_inspect_grid(
             f"{style_rule}"
             f"3) COMPOSITION & DISTORTION: REJECT severely distorted scenery, meaningless/floating blobs, broken perspective, or awkward artifacts.\n"
             f"4) CLEANLINESS: REJECT any readable text, garbled text, gibberish letters, logos, or watermarks.\n"
-            f"5) MOOD HARMONY: PASS peaceful nature/scenery illustrations in oil pastel, crayon, or warm oil painting style that harmonize with the gentle mood of the {nar_lbl} below (NEVER fail an image for lacking characters).\n"
+            f"5) MOOD HARMONY: PASS peaceful scenery illustrations in {style_short} style that harmonize with the gentle mood of the {nar_lbl} below (NEVER fail an image for lacking characters).\n"
             f"{retry_hint}\n"
             f"{nar_lbl} mood reference per shot:\n{ctx_lines}\n\n"
             f"Return ONLY a JSON array for shots that FAILED (return [] ONLY if ALL panels truly pass every rule!).\n"
-            f"IMPORTANT for fix_prompt: Describe ONLY pure peaceful empty nature scenery in English oil pastel, soft crayon, and warm oil painting illustration style. "
+            f"IMPORTANT for fix_prompt: Describe ONLY pure peaceful empty ambient scenery in English {style_short} style. "
             f"NEVER include people, human figures, silhouettes, hands, faces, clothing, animals, birds, pets, or insects in fix_prompt.\n"
             f"Each failed item must be:\n"
-            f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English serene empty nature landscape oil pastel and oil painting illustration prompt>"}}'
+            f'{{"shot": <number>, "reason": "<short Thai/English reason>", "fix_prompt": "<English serene empty ambient scenery {style_short} prompt>"}}'
         )
     else:
         if is_book:

@@ -2045,6 +2045,10 @@ def render_arcade_mode(
     eff_fps = int(fps if fps is not None else FPS)
     eff_w = int(width)
     eff_h = int(height)
+    is_landscape = eff_w > eff_h
+    # Arcade themes use calibrated 9:16 portrait arena coordinates; simulate/render on canonical
+    # 1080x1920 stage and compose onto a blurred 16:9 studio backdrop when landscape is requested.
+    stage_w, stage_h = (1080, 1920) if is_landscape else (eff_w, eff_h)
     tmp_dir.mkdir(parents=True, exist_ok=True)
     raw_mp4 = tmp_dir / "video_only.mp4"
     events_json = tmp_dir / "events.json"
@@ -2055,15 +2059,15 @@ def render_arcade_mode(
         fps=eff_fps,
         seed_base=seed_base,
         max_attempts=64,
-        width=eff_w,
-        height=eff_h,
+        width=stage_w,
+        height=stage_h,
     )
     seed_val = int(plan["seed"])
     params = plan.get("params") or {}
     dur_sec = float(plan["durationSec"])
     total_frames = max(1, int(round(dur_sec * eff_fps)))
     dt = 1.0 / float(eff_fps)
-    dar_str = "16/9" if eff_w >= eff_h else "9/16"
+    dar_str = "16/9" if is_landscape else "9/16"
 
     print(
         f"🎯 [Mode 08 Climax Seed] mode={game_mode} seed={seed_val} attempts={plan.get('searchAttempts')} "
@@ -2086,7 +2090,7 @@ def render_arcade_mode(
     wm_payload = load_mode08_watermark_payload(watermarks_dir=watermarks_dir)
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-        page = browser.new_page(viewport={"width": eff_w, "height": eff_h}, device_scale_factor=1)
+        page = browser.new_page(viewport={"width": stage_w, "height": stage_h}, device_scale_factor=1)
         page.goto(html_file.resolve().as_uri(), wait_until="load")
         page.evaluate("() => (document.fonts && document.fonts.ready) ? document.fonts.ready.then(() => true) : true")
         boot = page.evaluate(
@@ -2094,8 +2098,8 @@ def render_arcade_mode(
             {
                 "mode": game_mode,
                 "seed": seed_val,
-                "width": eff_w,
-                "height": eff_h,
+                "width": stage_w,
+                "height": stage_h,
                 "fps": eff_fps,
                 "params": params,
                 "watermark": wm_payload,
@@ -2107,11 +2111,29 @@ def render_arcade_mode(
         if wm_payload.get("has_logo"):
             page.evaluate("() => window.waitWatermarkReady ? window.waitWatermarkReady() : false")
 
+        if is_landscape:
+            vf_args = [
+                "-filter_complex",
+                (
+                    f"[0:v]split=2[bg][fg];"
+                    f"[bg]scale={eff_w}:{eff_h}:force_original_aspect_ratio=increase,"
+                    f"crop={eff_w}:{eff_h},gblur=sigma=28,eq=brightness=-0.18[b];"
+                    f"[fg]scale=-2:{eff_h}[f];"
+                    f"[b][f]overlay=(W-w)/2:(H-h)/2,scale={eff_w}:{eff_h}:in_range=full:out_range=tv,"
+                    f"format=yuv420p,setsar=1,setdar={dar_str}[vout]"
+                ),
+                "-map", "[vout]",
+            ]
+        else:
+            vf_args = [
+                "-vf", f"scale={eff_w}:{eff_h}:in_range=full:out_range=tv,format=yuv420p,setsar=1,setdar={dar_str}",
+            ]
+
         ff_cmd = [
             "ffmpeg", "-y", "-v", "error",
             "-f", "image2pipe", "-vcodec", "mjpeg", "-r", str(eff_fps),
             "-i", "-",
-            "-vf", f"scale={eff_w}:{eff_h}:in_range=full:out_range=tv,format=yuv420p,setsar=1,setdar={dar_str}",
+            *vf_args,
             "-map_metadata", "-1",
             "-c:v", "libx264", "-preset", "fast", "-crf", "20",
             "-color_range", "tv", "-colorspace", "bt709",
@@ -2147,7 +2169,7 @@ def render_arcade_mode(
     if rc != 0 or not raw_mp4.is_file():
         raise RuntimeError(f"FFmpeg encode error (rc={rc})")
 
-    active_ok, active_reason = _check_physics_frames_active(sample_jpegs, expected_size=(eff_w, eff_h))
+    active_ok, active_reason = _check_physics_frames_active(sample_jpegs, expected_size=(stage_w, stage_h))
     if not active_ok:
         raise RuntimeError(f"Rendered frame check failed: {active_reason}")
 

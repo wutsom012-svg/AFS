@@ -142,7 +142,8 @@ def run_qc(project: Path, char_dir: Optional[Path] = None) -> List[str]:
             errs.append(f"audio missing/empty: {seg.name}")
 
     # Verify per-scene timings audio health (prompt-leak / silent clip guard) when narration metadata is present
-    timings = meta.get("timings") if isinstance(meta.get("timings"), list) else []
+    raw_timings = meta.get("timings") if isinstance(meta.get("timings"), list) else meta.get("scenes")
+    timings = raw_timings if isinstance(raw_timings, list) else []
     if timings:
         try:
             if str(REPO_ROOT / "scripts") not in sys.path:
@@ -157,7 +158,8 @@ def run_qc(project: Path, char_dir: Optional[Path] = None) -> List[str]:
                 narr = str(tm.get("narration") or "").strip()
                 if not rel_a or not narr:
                     continue
-                ap = project / rel_a
+                ap_raw = Path(rel_a)
+                ap = ap_raw if ap_raw.is_absolute() else (project / rel_a)
                 if not ap.exists():
                     errs.append(f"scene audio missing: {rel_a}")
                     continue

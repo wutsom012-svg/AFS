@@ -155,7 +155,7 @@ def _load_mode12_pronunciation_dict() -> Dict[str, str]:
     return merged
 
 
-def normalize_mode12_tts_text(text: str) -> str:
+def normalize_mode12_tts_text(text: str, *, phonetic_pete: bool = False) -> str:
     """
     Normalize Thai drama script text for clean, natural TTS pronunciation via `config/thai_pronunciation.json`
     and Mode 12 exam/slang phonetic rules (never mutating on-screen subtitles, zero mid-word Thai hyphens).
@@ -182,7 +182,7 @@ def normalize_mode12_tts_text(text: str) -> str:
             _sys.path.insert(0, _sc_dir)
         import thai_tts_normalizer as _ttn
 
-        s = _ttn.normalize_for_tts(s, mode="DHARMA")
+        s = _ttn.normalize_for_tts(s, mode="MODE12" if phonetic_pete else "DHARMA")
     except Exception:
         pass
 
@@ -198,8 +198,28 @@ def normalize_mode12_tts_text(text: str) -> str:
     s = re.sub(r"เห้ย(?=\s|$)", "เฮ้ย", s)
     s = re.sub(r"(?:เห้ย|เฮ้ย)(?=[\u0E00-\u0E7F])", "เฮ้ย ", s)
     s = re.sub(r"(?<![ก-ฮ])(เฮ้|อ้าว|โอ๊ย|ว้าย|โห|เดี๋ยวนะ)(?=พีท|เมย์|ต้น|เณร|พี่|ครู|แม่|น้อง|นาย|เธอ)", r"\1 ", s)
+    if phonetic_pete:
+        s = re.sub(r"พีท", "พีต", s)
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s
+
+
+def prepare_mode12_tts_speech_text(text: str) -> str:
+    """
+    Build the final spoken-only `tts_text` for Gemini/Edge TTS synthesis
+    (fixes `พีท` -> `พีต`, `ติว` -> `ติ้ว`, `38/100` -> `สามสิบแปดเต็มร้อย`, `TGAT` -> `ทีแกต`,
+    `A-Level` -> `เอเลเวล`) while NEVER touching on-screen `display_text`.
+    """
+    return normalize_mode12_tts_text(text, phonetic_pete=True)
+
+
+def split_mode12_display_and_tts(raw_text: str) -> Tuple[str, str]:
+    """Return `(display_text, tts_text)` strictly separating subtitle copy from spoken TTS text."""
+    display_text = sanitize_thai_narration(raw_text)
+    if not display_text:
+        return "", ""
+    tts_text = prepare_mode12_tts_speech_text(display_text) or display_text
+    return display_text, tts_text
 
 
 # Last-resort Edge-TTS fallback voices (used ONLY if all GEMINI_API_KEYS fail)
@@ -255,6 +275,13 @@ _KEY_COOLDOWN_UNTIL: Dict[str, float] = {}
 _KEY_LAST_USED_AT: Dict[str, float] = {}
 _LAST_GEMINI_CALL_AT: float = 0.0
 _KEY_RR_INDEX: int = 0
+_FREE_POOL_RPD_EXHAUSTED_POOLS: set[Tuple[str, ...]] = set()
+
+
+def reset_tts_rpd_fastfail() -> None:
+    """Reset the in-process free-key RPD circuit breaker (used by tests and fresh runs)."""
+    _FREE_POOL_RPD_EXHAUSTED_POOLS.clear()
+
 
 GEMINI_TTS_MAX_ROUNDS: int = 3
 GEMINI_TTS_BACKOFF_BASE_SEC: float = 8.0
@@ -355,13 +382,17 @@ def bind_line_voice_state(
     if ln_speaker == "narrator":
         gender = "male"
         voice_id = GEMINI_VOICE_CAST["narrator"]["voice"]
+    display_text = sanitize_thai_narration(str(raw_d.get("display_text") or enforced["text"])) or str(enforced["text"])
+    tts_text = str(raw_d.get("tts_text") or "").strip() or (prepare_mode12_tts_speech_text(display_text) or display_text)
     return {
         "speaker": ln_speaker,
         "type": ln_type,
         "voice_id": voice_id,
         "expected_gender": gender if gender in ("male", "female") else "male",
         "edge_voice": str(edge_cfg.get("voice") or "th-TH-NiwatNeural"),
-        "text": str(enforced["text"]),
+        "text": display_text,
+        "display_text": display_text,
+        "tts_text": tts_text,
         "emotion": str(enforced.get("emotion") or fallback_emotion or "neutral").strip().lower(),
         "inline_sfx": list(enforced.get("inline_sfx") or []),
     }
@@ -736,7 +767,7 @@ def _synthesize_gemini_tts_shot(
     raw_input_text = str(clean_text or "").strip()
     eff_speaker, default_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
     voice_name = str(voice_override or "").strip() or default_voice
-    tts_text = normalize_mode12_tts_text(raw_input_text) or raw_input_text
+    tts_text = prepare_mode12_tts_speech_text(raw_input_text) or raw_input_text
     styled_prompt = build_gemini_tts_prompt(
         tts_text,
         speaker=eff_speaker,
@@ -747,6 +778,14 @@ def _synthesize_gemini_tts_shot(
     )
 
     n_pool = len(pool)
+    pool_sig = tuple(sorted(pool))
+    skip_free_loop = (keys is None) and (pool_sig in _FREE_POOL_RPD_EXHAUSTED_POOLS)
+    if skip_free_loop:
+        print(
+            f"  ⚡ [Mode 12 Gemini TTS RPD Fast-Fail] Free key pool ({n_pool} keys) already exhausted -> skipping straight to Paid/Edge fallback",
+            flush=True,
+        )
+
     clean_char_len = len(re.sub(r"\s+", "", tts_text))
     max_expected_dur = max(4.2, clean_char_len / 5.2 + 2.8)
     pace_enabled = _should_pace_gemini_calls(pool)
@@ -758,9 +797,10 @@ def _synthesize_gemini_tts_shot(
     active_prompt = tts_text if (force_pure_thai or _is_verbatim_tts_model) else styled_prompt
     pure_thai_retry_pending = False
     consecutive_read_timeouts = 0
+    did_full_65s_429_backoff = False
     req_read_timeout_cls = getattr(requests, "ReadTimeout", ()) if requests is not None else ()
 
-    for round_idx in range(1, total_rounds + 1):
+    for round_idx in ([] if skip_free_loop else range(1, total_rounds + 1)):
         now_t = time.time()
         rotated = [pool[(_KEY_RR_INDEX + i) % n_pool] for i in range(n_pool)]
         _KEY_RR_INDEX = (_KEY_RR_INDEX + 1) % n_pool
@@ -790,6 +830,7 @@ def _synthesize_gemini_tts_shot(
         ordered = ready + cooling
         saw_retryable_error = False
         saw_429_in_round = False
+        count_429_in_round = 0
 
         for k_idx, key in enumerate(ordered, start=1):
             k_tag = f"...{key[-4:]}" if len(key) >= 4 else f"#{k_idx}"
@@ -821,6 +862,7 @@ def _synthesize_gemini_tts_shot(
                 consecutive_read_timeouts = 0
                 if resp.status_code == 429:
                     saw_429_in_round = True
+                    count_429_in_round += 1
                     saw_retryable_error = True
                     _KEY_COOLDOWN_UNTIL[key] = time.time() + 60.0
                     print(
@@ -955,6 +997,18 @@ def _synthesize_gemini_tts_shot(
             continue
         if not saw_retryable_error:
             break
+
+        all_429_in_round = len(ordered) > 0 and count_429_in_round == len(ordered)
+        if all_429_in_round and did_full_65s_429_backoff:
+            # RPD fast-fail: all keys stayed HTTP 429 even after 1 full 65s backoff round -> stop looping immediately!
+            if keys is None:
+                _FREE_POOL_RPD_EXHAUSTED_POOLS.add(pool_sig)
+            print(
+                f"  ⚡ [Mode 12 Gemini TTS RPD Fast-Fail] All {n_pool} free keys remained HTTP 429 after 1 full 65s backoff round -> escalating to Paid/Edge fallback",
+                flush=True,
+            )
+            break
+
         if round_idx < total_rounds:
             backoff_sec = 65.0 if (saw_429_in_round and base_backoff >= 1.0) else min(65.0, base_backoff * (2 ** (round_idx - 1)))
             print(
@@ -962,6 +1016,11 @@ def _synthesize_gemini_tts_shot(
                 flush=True,
             )
             time.sleep(backoff_sec)
+            if all_429_in_round and backoff_sec >= 60.0:
+                did_full_65s_429_backoff = True
+                # Cooldown window (60s) has elapsed after full 65s backoff -> allow immediate re-probe without double sleep
+                for k in pool:
+                    _KEY_COOLDOWN_UNTIL[k] = 0.0
 
     if keys is None and allow_paid_fallback:
         paid_pool = [k for k in get_paid_fallback_tts_keys() if k not in pool]
@@ -1299,6 +1358,7 @@ def synthesize_shot_voice(
     template: str = "",
     line_type: str = "narration",
     allow_edge_fallback: bool = True,
+    allow_rpd_edge_rescue: bool = False,
 ) -> Tuple[np.ndarray, float, str]:
     """
     Synthesize a single line/shot's Thai voice audio and return (samples_48k, duration_sec, engine_used).
@@ -1437,11 +1497,13 @@ def synthesize_shot_voice(
                     flush=True,
                 )
 
-    # 2) Optional Edge-TTS fallback (ONLY when allow_edge_fallback=True; NEVER silently mixed mid-episode)
-    if allow_edge_fallback:
+    # 2) Optional Edge-TTS fallback (ONLY when allow_edge_fallback=True, OR when RPD fast-fail tripped before any Gemini audio was emitted)
+    _pool_sig_now = tuple(sorted(get_gemini_api_keys()))
+    _rpd_fastfailed = bool(_pool_sig_now and _pool_sig_now in _FREE_POOL_RPD_EXHAUSTED_POOLS)
+    if allow_edge_fallback or (allow_rpd_edge_rescue and _rpd_fastfailed):
         tmp_mp3 = out_wav.with_suffix(".edge.mp3")
         engine = "edge_tts_fallback"
-        edge_tts_text = normalize_mode12_tts_text(clean) or clean
+        edge_tts_text = prepare_mode12_tts_speech_text(clean) or clean
         edge_voice_name = VOICE_CAST.get(eff_speaker, VOICE_CAST["pete"])["voice"]
         try:
             asyncio.run(_edge_tts_save(edge_tts_text, tmp_mp3, eff_speaker))
@@ -1513,20 +1575,31 @@ def build_subtitle_cues(
     emotion: str = "neutral",
     line_index: int = 0,
 ) -> List[Dict[str, Any]]:
-    """Distribute 1-line Thai subtitle chunks proportionally by character count across a line's voice window."""
+    """
+    Distribute 1-line Thai subtitle chunks from clean `display_text` (preserving real digits
+    like `38/100`, `TGAT`, `A-Level` — NEVER rendering phoneticized TTS spellings) weighted
+    by spoken phonetic length across the line's actual synthesized audio duration to eliminate
+    mid-phrase drift.
+    """
     chunks = split_thai_subtitle_lines(text, max_chars=max_chars)
     if not chunks:
         return []
-    weights = [max(4, len(c)) for c in chunks]
+    weights: List[int] = []
+    for c in chunks:
+        spoken_c = prepare_mode12_tts_speech_text(c) or c
+        spoken_len = len(re.sub(r"\s+", "", spoken_c))
+        weights.append(max(4, spoken_len))
     total_w = float(sum(weights))
     cues: List[Dict[str, Any]] = []
-    cursor = start_sec
+    cursor = float(start_sec)
+    line_end = float(start_sec) + max(0.05, float(voice_dur_sec))
     for idx, (chunk, w) in enumerate(zip(chunks, weights)):
-        seg_dur = voice_dur_sec * (w / total_w)
-        end = start_sec + voice_dur_sec if idx == len(chunks) - 1 else cursor + seg_dur
+        seg_dur = float(voice_dur_sec) * (w / total_w)
+        end = line_end if idx == len(chunks) - 1 else cursor + seg_dur
         cues.append(
             {
                 "text": chunk,
+                "display_text": chunk,
                 "start_sec": round(cursor, 3),
                 "end_sec": round(end, 3),
                 "speaker": speaker,
@@ -1916,6 +1989,7 @@ def mix_chapter_audio(
                     resolved_audio[li] = (samples, v_dur, eng, True, line_wav)
                 continue
 
+            _can_rpd_edge_rescue = not any(classify_tts_engine_family(e) == "gemini_tts" for e in engines_used)
             if len(grp) == 1:
                 li, b = grp[0]
                 line_wav = ch_dir / f"{shot_id}_l{li:02d}_{b['speaker']}.wav"
@@ -1930,6 +2004,7 @@ def mix_chapter_audio(
                     template=shot_tpl,
                     line_type=b["type"],
                     allow_edge_fallback=line_allow_edge_fallback,
+                    allow_rpd_edge_rescue=_can_rpd_edge_rescue,
                 )
                 if use_line_cache and line_wav.is_file():
                     _save_cached_line_audio(
@@ -1960,10 +2035,11 @@ def mix_chapter_audio(
                     template=shot_tpl,
                     line_type=first_b["type"],
                     allow_edge_fallback=line_allow_edge_fallback,
+                    allow_rpd_edge_rescue=_can_rpd_edge_rescue,
                 )
                 split_chunks = _split_grouped_audio_by_lines(
                     grp_samples,
-                    [b["text"] for _, b in grp],
+                    [b.get("tts_text") or b["text"] for _, b in grp],
                     sr=SAMPLE_RATE,
                 )
                 for (li, b), seg_arr in zip(grp, split_chunks):
@@ -1988,7 +2064,8 @@ def mix_chapter_audio(
             ln_speaker = bound["speaker"]
             ln_type = bound["type"]
             voice_name = bound["voice_id"]
-            ln_text = bound["text"]
+            ln_display = bound.get("display_text") or bound["text"]
+            ln_tts = bound.get("tts_text") or prepare_mode12_tts_speech_text(ln_display)
             ln_emotion = bound["emotion"]
 
             samples, v_dur, eng, was_cached, line_wav = resolved_audio[li]
@@ -2013,7 +2090,9 @@ def mix_chapter_audio(
                 "speaker": ln_speaker,
                 "active_speaker": ln_speaker,
                 "type": ln_type,
-                "text": ln_text,
+                "text": ln_display,
+                "display_text": ln_display,
+                "tts_text": ln_tts,
                 "emotion": ln_emotion,
                 "voice": voice_name,
                 "engine": eng,
@@ -2038,7 +2117,7 @@ def mix_chapter_audio(
             )
             sub_cues.extend(
                 build_subtitle_cues(
-                    ln_text,
+                    ln_display,
                     l_start,
                     v_dur,
                     max_chars=44,

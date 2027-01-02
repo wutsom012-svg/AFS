@@ -187,7 +187,15 @@ def analyze_bgm_beats(audio_path, out_json_path=None, max_sec: float = 120.0) ->
 def pick_and_lock_episode_bgm(ep_dir, category: str = "anime", html_path=None, fx_mode: str = "") -> dict:
     ep_p = Path(str(ep_dir))
     ep_p.mkdir(parents=True, exist_ok=True)
-    cat = "dharma" if "dharma" in str(category or "").lower() else "anime"
+    cat_l = str(category or "").strip().lower()
+    if "dharma" in cat_l:
+        cat = "dharma"
+    elif "comedy" in cat_l:
+        cat = "comedy"
+    elif "drama" in cat_l:
+        cat = "drama"
+    else:
+        cat = "anime"
 
     fx_enabled = os.environ.get("ENABLE_V92_MOTION_FX", "true").strip().lower() not in ("false", "0", "no", "off")
     comic_tick = os.environ.get("COMIC_ACTION_FX", "false").strip().lower() in ("true", "1", "yes", "on")
@@ -196,7 +204,7 @@ def pick_and_lock_episode_bgm(ep_dir, category: str = "anime", html_path=None, f
         fx_mode = "comic" if (comic_tick or story_mode_env == "COMIC_TON_FRIEND") else cat
 
     pool = []
-    bgm_cat = "anime" if fx_mode == "comic" else cat
+    bgm_cat = "comedy" if (fx_mode == "comic" and cat == "comedy") else ("anime" if fx_mode == "comic" else cat)
     for d in (BGM_ROOT / bgm_cat, BGM_ROOT / cat, BGM_ROOT):
         if d.exists():
             pool.extend([

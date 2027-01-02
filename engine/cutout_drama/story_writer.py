@@ -2156,7 +2156,11 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
                 series_id = m.group(1).strip()
             continue
 
-        ch_match = re.match(r"^##\s+Chapter\s+(\d+)\s*:\s*(.+?)(?:\s*\[bgm=([^\]]+)\])?$", line, re.IGNORECASE)
+        ch_match = re.match(
+            r"^(?:#{1,6}\s+)?Chapter\s+(\d+)\s*:\s*(.+?)(?:\s*\[bgm=([^\]]+)\])?$",
+            line,
+            re.IGNORECASE,
+        )
         if ch_match:
             flush_shot()
             ch_id = int(ch_match.group(1))
@@ -2171,7 +2175,7 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
             chapters.append(cur_ch)
             continue
 
-        sh_match = re.match(r"^###\s+SHOT\s+\[(.+)\]$", line, re.IGNORECASE)
+        sh_match = re.match(r"^(?:#{1,6}\s+)?SHOT\s*\[(.+)\]$", line, re.IGNORECASE)
         if sh_match:
             flush_shot()
             if cur_ch is None:

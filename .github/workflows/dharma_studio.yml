@@ -73,6 +73,7 @@ jobs:
       DHARMA_LLM_KEY: ${{ secrets.DHARMA_LLM_KEY }}
       DHARMA_LLM_API_KEY: ${{ secrets.DHARMA_LLM_API_KEY }}
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
       PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       USE_PAID_NANO_BANANA: ${{ inputs.use_paid_image || 'false' }}
@@ -218,6 +219,8 @@ jobs:
         PY
     - name: Deliver MP4 to Google Drive & Telegram (V10.4 Exact 9:16 + Audio Check)
       if: success() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'
+      env:
+        STRICT_QC_GATE: 'true'
       run: |
         python scripts/deliver_dharma_clip.py
     - name: Upload MP4 & Preview Artifact

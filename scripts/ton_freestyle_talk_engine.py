@@ -41,7 +41,7 @@ HF_W, HF_H, HF_FPS = 1080, 1920, 24
 
 COZY_CLEAN_BG_STYLE = (
     "clean minimalist 2D lo-fi anime scenery illustration, soft warm pastel morning sunlight, gentle shallow depth of field bokeh, "
-    "peaceful modern minimalist university walkway or cozy sunlit wooden desk interior, uncluttered wide composition, vertical 9:16"
+    "peaceful modern minimalist university walkway or cozy sunlit wooden desk interior, uncluttered wide composition, vertical 9:16, no text, no watermark, no letters"
 )
 
 PRONUNCIATION_MAP = {
@@ -70,7 +70,10 @@ _CF_DEAD_INDICES: set = set()
 def normalize_freestyle_tts(text: str) -> str:
     s = str(text or "").strip()
     for k, v in PRONUNCIATION_MAP.items():
-        s = s.replace(k, v)
+        if re.fullmatch(r"[A-Za-z0-9.\- ]+", k):
+            s = re.sub(r"(?<![A-Za-z0-9])" + re.escape(k) + r"(?![A-Za-z0-9])", v, s)
+        else:
+            s = s.replace(k, v)
     try:
         from thai_tts_normalizer import normalize_for_tts
 
@@ -381,17 +384,15 @@ def _tts_edge_to_wav(text_th: str, speaker: str, out_wav: Path) -> bool:
 def _synthesize_scene_voice_verified(text: str, speaker: str, out_wav: Path, keys: List[str], idx: int) -> Tuple[float, str]:
     import shared_media_core as _smc
 
+    try:
+        from audiobook_qc_agent import _analyze_wav_health as _check_wav_health
+    except Exception:
+        _check_wav_health = None
+
     tts_txt = normalize_freestyle_tts(text)
     voice_name = "Charon" if speaker == "ton" else "Puck"
     raw_wav = out_wav.with_name(out_wav.stem + "_raw.wav")
     rot_keys = keys[(idx - 1) % len(keys) :] + keys[: (idx - 1) % len(keys)] if keys else []
-
-    engine = "GeminiTTS"
-    ok = _try_gemini_tts(tts_txt, voice_name, rot_keys, raw_wav) if rot_keys else False
-    if not ok:
-        engine = "EdgeTTS"
-        ok = _tts_edge_to_wav(tts_txt, speaker, raw_wav)
-    assert ok and raw_wav.exists(), f"❌ สร้างเสียงพากย์ซีน {idx} ไม่สำเร็จ"
 
     af = _smc.build_thai_tts_audio_filter(
         trim_silence=True,
@@ -402,8 +403,37 @@ def _synthesize_scene_voice_verified(text: str, speaker: str, out_wav: Path, key
         lead_silence_sec=0.03,
         tail_silence_sec=0.08,
     )
-    _smc.postprocess_tts_to_wav(raw_wav, out_wav, af_filter=af)
-    raw_wav.unlink(missing_ok=True)
+
+    engine = "GeminiTTS"
+    got_healthy = False
+    if rot_keys:
+        for att in range(1, 3):
+            att_keys = rot_keys if att == 1 else (rot_keys[1:] + rot_keys[:1])
+            ok_gem = _try_gemini_tts(tts_txt, voice_name, att_keys, raw_wav)
+            if not ok_gem or not raw_wav.exists():
+                break
+            _smc.postprocess_tts_to_wav(raw_wav, out_wav, af_filter=af)
+            raw_wav.unlink(missing_ok=True)
+            if _check_wav_health is None:
+                got_healthy = True
+                break
+            ok_h, reason_h, dur_h = _check_wav_health(out_wav, tts_txt, qc_profile="THAI_DIALOGUE")
+            if ok_h:
+                got_healthy = True
+                break
+            print(f"  ⚠️ [Mode 05 TTS QC] ซีน {idx} attempt {att}/2 ไม่ผ่าน ({reason_h}, {dur_h:.2f}s)", flush=True)
+
+    if not got_healthy:
+        engine = "EdgeTTS"
+        ok = _tts_edge_to_wav(tts_txt, speaker, raw_wav)
+        assert ok and raw_wav.exists(), f"❌ สร้างเสียงพากย์ซีน {idx} ไม่สำเร็จ"
+        _smc.postprocess_tts_to_wav(raw_wav, out_wav, af_filter=af)
+        raw_wav.unlink(missing_ok=True)
+        if _check_wav_health is not None and out_wav.exists():
+            ok_eh, reason_eh, dur_eh = _check_wav_health(out_wav, tts_txt, qc_profile="THAI_DIALOGUE")
+            if not ok_eh:
+                print(f"  ⚠️ [Mode 05 Edge TTS QC WARNING] ซีน {idx}: {reason_eh} ({dur_eh:.2f}s)", flush=True)
+
     rms = _wav_rms(out_wav)
     dur = _probe_duration(out_wav)
     print(f"🎙️ [ท่อน {idx}] {speaker} ({engine}, {dur:.2f}s, RMS={rms:.0f}): {tts_txt[:46]}...", flush=True)
@@ -1284,6 +1314,18 @@ def build_freestyle_bundle(script: Dict[str, Any], out_dir: Path, bg_mode: str =
             for k in sorted(shot_files)
             if shot_files[k] and shot_files[k].is_file()
         ],
+        "timings": [
+            {
+                "id": sc_i,
+                "speaker": str(sc.get("speaker") or "ton"),
+                "narration": str(sc.get("text") or "").strip(),
+                "start": round(st, 3),
+                "end": round(st + du, 3),
+                "dur": round(du, 3),
+                "audio": str(wav_p.resolve()),
+            }
+            for sc_i, (sc, st, du, wav_p) in enumerate(zip(scenes, starts, durs, scene_wavs), start=1)
+        ],
         "voice_engines": sorted(set(engines)),
     }
     (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1300,6 +1342,7 @@ def build_freestyle_bundle(script: Dict[str, Any], out_dir: Path, bg_mode: str =
 def main() -> None:
     custom_prompt = (os.environ.get("CUSTOM_PROMPT") or os.environ.get("INPUT_CUSTOM_PROMPT") or "").strip()
     ep_query = (os.environ.get("EP_QUERY") or os.environ.get("INPUT_EP_QUERY") or "").strip()
+    exec_stage = (os.environ.get("EXECUTION_STAGE") or os.environ.get("INPUT_EXECUTION_STAGE") or "FULL_VIDEO").strip().upper()
     topic = custom_prompt or ep_query
     from channel_profile_loader import active_profile, apply_profile_to_topic
     _prof = active_profile()
@@ -1308,6 +1351,17 @@ def main() -> None:
         print(f"📺 [CHANNEL_PROFILE] {os.environ.get('CHANNEL_PROFILE')} | {_prof.get('label', '')}", flush=True)
     bg_mode = _detect_bg_mode(topic)
     script = generate_freestyle_script(topic)
+    if exec_stage == "SCRIPT_ONLY_REVIEW":
+        HF_PROJECT_DIR.mkdir(parents=True, exist_ok=True)
+        ep_code = str(script.get("episode_id") or "TONFREE_DRAFT").strip()
+        safe_ep = re.sub(r"[^A-Za-z0-9._-]+", "_", ep_code).strip("_.") or "draft"
+        draft_p = HF_PROJECT_DIR / f"{safe_ep}_draft_script.json"
+        draft_p.write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+        meta_p = HF_PROJECT_DIR / "meta.json"
+        if meta_p.exists():
+            meta_p.unlink()
+        print(f"📝 [Mode 05 SCRIPT_ONLY_REVIEW] บันทึกร่างสคริปต์แล้ว ({draft_p.name}) หยุดก่อนเรนเดอร์ตามสั่ง", flush=True)
+        return
     build_freestyle_bundle(script, HF_PROJECT_DIR, bg_mode=bg_mode)
 
 
