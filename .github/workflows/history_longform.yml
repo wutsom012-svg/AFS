@@ -65,6 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      MODE_CODE: '03'
       SOURCE_MODE: PROMPT_HISTORY
       ASPECT_RATIO: 16:9
       DRIVE_SUBFOLDER: 03_ประวัติศาสตร์ยาว_YouTube

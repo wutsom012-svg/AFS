@@ -3671,7 +3671,7 @@ def run_tripitaka_audiobook_mode(pure_engine: Any, trip_mod: Any, cli_argv: Opti
         _sc.write_srt_from_manifest({"segments": _srt_src_segs}, _srt_file)
         _srt_path_str = str(_srt_file.resolve())
 
-        if _mode_code in ("01", "02", "03"):
+        if _mode_code in ("01", "02", "03", "04"):
             _sc.save_segment_cache(
                 REPO_ROOT / "_segment_cache",
                 mode=_mode_code,
@@ -4123,6 +4123,27 @@ def _plan_visual_prompts_zero_llm(n_images: int, is_landscape: bool, is_luktham_
                 tail_parts=[frame_tag, "no text, no watermark, no letters"],
                 max_len=910,
                 strip_photo_terms=False,
+            )
+            for i in range(n_images)
+        ]
+    if cfg.get("source_mode") == "DUAL_EN_AB" and not use_luktham:
+        import shared_media_core as smc
+
+        n_images = max(2, int(n_images))
+        frame_tag = (
+            "wide 16:9 panoramic landscape composition with balanced horizon"
+            if is_landscape else
+            "vertical 9:16 portrait landscape illustration with balanced margins"
+        )
+        chosen = list(LUKTHAM_NATURE_VISUAL_PROMPTS)
+        random.shuffle(chosen)
+        return [
+            smc.compose_flux_prompt(
+                chosen[i % len(chosen)],
+                style_prefix=ENGLISH_AMBIENT_STYLE_PREFIX,
+                tail_parts=[frame_tag, LUKTHAM_NATURE_HARD_EXCLUSION],
+                max_len=910,
+                strip_photo_terms=True,
             )
             for i in range(n_images)
         ]
