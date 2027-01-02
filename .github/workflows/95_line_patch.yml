@@ -144,15 +144,21 @@ jobs:
           TG_TRIPITAKA_CHAT_ID: ${{ secrets.TG_TRIPITAKA_CHAT_ID }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          IN_MODE: ${{ inputs.mode }}
+          IN_EP: ${{ inputs.episode_id }}
+          IN_LINES: ${{ inputs.line_numbers }}
+          IN_TEXTS: ${{ inputs.new_texts }}
+          IN_FIX_SCENES: ${{ inputs.fix_scenes }}
+          IN_SCENE_PROMPTS: ${{ inputs.scene_prompts }}
         run: |
           python scripts/patch_episode_line.py \
-            --mode "${{ inputs.mode }}" \
-            --episode-id "${{ inputs.episode_id }}" \
+            --mode "$IN_MODE" \
+            --episode-id "$IN_EP" \
             --cache-dir _patch_cache \
-            --line-numbers "${{ inputs.line_numbers }}" \
-            --new-texts "${{ inputs.new_texts }}" \
-            --fix-scenes "${{ inputs.fix_scenes }}" \
-            --scene-prompts "${{ inputs.scene_prompts }}" \
+            --line-numbers "$IN_LINES" \
+            --new-texts "$IN_TEXTS" \
+            --fix-scenes "$IN_FIX_SCENES" \
+            --scene-prompts "$IN_SCENE_PROMPTS" \
             --output-dir _patch_out
 
       - name: Upload Patched MP4, Contact Sheet & Checkpoint Pack Artifact (7d)

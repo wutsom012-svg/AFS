@@ -733,7 +733,7 @@ def _build_master_audio_wav(
         if bp.exists():
             bgm_path = bp
     if bgm_path is None:
-        kit_comedy = REPO_ROOT / "assets" / "audio" / "bgm" / "comedy_light.mp3"
+        kit_comedy = REPO_ROOT / "assets" / "bgm" / "comedy" / "bgm_comedy_01_Happy_Whistling_Ukulele.mp3"
         if kit_comedy.is_file() and kit_comedy.stat().st_size > 10000:
             bgm_path = kit_comedy
 

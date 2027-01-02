@@ -119,8 +119,15 @@ jobs:
       FPS: "24"
     steps:
       - name: Resolve Tripitaka Thai Inputs (แปลเมนูไทย -> รหัสระบบ)
+        env:
+          RAW_NK: ${{ inputs.nikaya_group }}
+          RAW_CK: ${{ inputs.chunk_mode }}
+          RAW_SM: ${{ inputs.script_mode }}
+          RAW_VOICE: ${{ inputs.voice_style }}
+          RAW_STAGE: ${{ inputs.execution_stage }}
+          RAW_LEN: ${{ inputs.clip_length }}
+          RAW_TG: ${{ inputs.tg_target }}
         run: |
-          RAW_NK="${{ inputs.nikaya_group }}"
           case "$RAW_NK" in
             *"(mn)"*|*"มัชฌิมนิกาย"*) CODE_NK="mn" ;;
             *"(dn)"*|*"ทีฆนิกาย"*) CODE_NK="dn" ;;
@@ -128,32 +135,27 @@ jobs:
             *) CODE_NK="ud" ;;
           esac
 
-          RAW_CK="${{ inputs.chunk_mode }}"
           case "$RAW_CK" in
             *"สรุปจบทั้งพระสูตร"*) CODE_CK="WHOLE_SUTTA" ;;
             *"3,600"*) CODE_CK="PARTS_3600" ;;
             *) CODE_CK="PARTS_2400" ;;
           esac
 
-          RAW_SM="${{ inputs.script_mode }}"
           case "$RAW_SM" in
             *"VERBATIM"*|*"อ่านตรงฉบับ"*) CODE_SM="VERBATIM" ;;
             *) CODE_SM="GROUNDED_STORYTELLING" ;;
           esac
 
-          RAW_VOICE="${{ inputs.voice_style }}"
           case "$RAW_VOICE" in
             *Aoede*|*"หญิง"*) CODE_VOICE="Aoede" ;;
             *) CODE_VOICE="Charon" ;;
           esac
 
-          RAW_STAGE="${{ inputs.execution_stage }}"
           case "$RAW_STAGE" in
             *"เขียนบทอย่างเดียว"*|*SCRIPT_ONLY*) CODE_STAGE="SCRIPT_ONLY_REVIEW" ;;
             *) CODE_STAGE="FULL_VIDEO" ;;
           esac
 
-          RAW_LEN="${{ inputs.clip_length }}"
           case "$RAW_LEN" in
             LONG_5M|*"5 นาที"*) CODE_LEN="LONG_5M" ;;
             LONG_15M|*"15 นาที"*) CODE_LEN="LONG_15M" ;;
@@ -162,7 +164,6 @@ jobs:
             *) CODE_LEN="LONG_10M" ;;
           esac
 
-          RAW_TG="${{ inputs.tg_target }}"
           case "$RAW_TG" in
             *TRIPITAKA*|*"พระไตรปิฎก"*) CODE_TG="TRIPITAKA" ;;
             *) CODE_TG="YOUTUBE" ;;

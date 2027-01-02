@@ -665,7 +665,13 @@ def render_thumbnail_jpg(
     eff_kicker = str(subtitle or "").strip() or auto_kicker
     eff_badge = str(badge or "").strip() or "EP.1"
 
-    bg_rel = next((b["path"] for b in manifest.get("backgrounds", []) if b.get("id") == bg), f"backgrounds/{bg}.png")
+    def _fallback_bg_rel(bg_id: str) -> str:
+        for ext in (".jpg", ".png"):
+            if (asset_root / "backgrounds" / f"{bg_id}{ext}").is_file():
+                return f"backgrounds/{bg_id}{ext}"
+        return f"backgrounds/{bg_id}.jpg"
+
+    bg_rel = next((b["path"] for b in manifest.get("backgrounds", []) if b.get("id") == bg), _fallback_bg_rel(bg))
     char_lookup = {
         c["id"]: {emo: _emotion_rel_path(info) for emo, info in (c.get("emotions") or {}).items()}
         for c in manifest.get("characters", [])

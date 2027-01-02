@@ -40,8 +40,8 @@ def _clean_thai_spoken(text: str, mode: str = "ANIME") -> str:
             sys.path.insert(0, sc_dir)
         from thai_tts_normalizer import normalize_for_tts
         s = normalize_for_tts(s, mode=mode)
-    except Exception:
-        pass
+    except Exception as _norm_ex:
+        print(f"⚠️ [Single-Shot Normalizer] {str(_norm_ex)[:70]}", flush=True)
     s = re.sub(r"[A-Za-z]{2,}", " ", s)
     return re.sub(r"\s{2,}", " ", s).strip()
 
@@ -54,14 +54,14 @@ def _probe_duration(audio_path: Path) -> float:
         )
         if pr.returncode == 0 and pr.stdout.strip():
             return float(pr.stdout.strip())
-    except Exception:
-        pass
+    except Exception as _pr_ex:
+        print(f"⚠️ [Single-Shot ffprobe] {audio_path.name}: {str(_pr_ex)[:70]}", flush=True)
     if audio_path.suffix.lower() == ".wav" and audio_path.exists():
         try:
             with wave.open(str(audio_path), "rb") as wf:
                 return wf.getnframes() / float(max(1, wf.getframerate()))
-        except Exception:
-            pass
+        except Exception as _wv_ex:
+            print(f"⚠️ [Single-Shot wave] {audio_path.name}: {str(_wv_ex)[:70]}", flush=True)
     return 0.0
 
 
@@ -73,8 +73,8 @@ def _decode_mono_f32(audio_path: Path, sr: int = 16000) -> np.ndarray:
         )
         if pr.returncode == 0 and len(pr.stdout) >= sr:
             return np.frombuffer(pr.stdout, dtype=np.float32).copy()
-    except Exception:
-        pass
+    except Exception as _dec_ex:
+        print(f"⚠️ [Single-Shot decode] {audio_path.name}: {str(_dec_ex)[:70]}", flush=True)
     if audio_path.suffix.lower() == ".wav" and audio_path.exists():
         try:
             with wave.open(str(audio_path), "rb") as wf:
@@ -88,8 +88,8 @@ def _decode_mono_f32(audio_path: Path, sr: int = 16000) -> np.ndarray:
                     x_n = np.linspace(0.0, 1.0, int(len(arr) * sr / fr))
                     arr = np.interp(x_n, x_o, arr).astype(np.float32)
                 return arr
-        except Exception:
-            pass
+        except Exception as _wdec_ex:
+            print(f"⚠️ [Single-Shot wav decode] {audio_path.name}: {str(_wdec_ex)[:70]}", flush=True)
     return np.zeros(0, dtype=np.float32)
 
 
@@ -116,8 +116,8 @@ def detect_pause_candidates(audio_path: Path, sr: int = 16000) -> List[Tuple[flo
                     st = None
             if len(pauses) >= 4:
                 break
-        except Exception:
-            pass
+        except Exception as _sd_ex:
+            print(f"⚠️ [Single-Shot silencedetect {db}] {audio_path.name}: {str(_sd_ex)[:70]}", flush=True)
 
     y = _decode_mono_f32(audio_path, sr=sr)
     if y.size >= sr:

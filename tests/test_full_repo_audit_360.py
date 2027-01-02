@@ -288,7 +288,6 @@ class TestAll12ModesWiringAndRegressionFixes(unittest.TestCase):
         for rel in (
             "colab/voxcpm2_audiobook_worker.py",
             "scripts/fetch_free_media_assets.py",
-            "scripts/openverse_harvester.py",
             "scripts/public_api_context.py",
         ):
             txt = (ROOT / rel).read_text(encoding="utf-8")

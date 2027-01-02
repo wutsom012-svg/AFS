@@ -302,15 +302,38 @@ def _generate_per_scene_synced_voices(
         ok_gem = _try_gemini_tts_chunk(tts_txt, voice_name, rot_keys, raw_wav, style_hint) if rot_keys else False
 
         import shared_media_core as _smc
+        try:
+            from audiobook_qc_agent import _analyze_wav_health as _check_wav_health
+        except Exception:
+            _check_wav_health = None
 
         pad_sec = 1.00 if idx == len(scene_texts) else 0.45
+        af = _smc.build_thai_tts_audio_filter(trim_silence=True, speed=speed, pad_tail=pad_sec)
+        got_healthy_gem = False
         if ok_gem and raw_wav.exists():
-            gemini_hits += 1
-            af = _smc.build_thai_tts_audio_filter(trim_silence=True, speed=speed, pad_tail=pad_sec)
             _smc.postprocess_tts_to_wav(raw_wav, out_mp3, af_filter=af)
             raw_wav.unlink(missing_ok=True)
+            if _check_wav_health is None:
+                got_healthy_gem = True
+            else:
+                ok_h, reason_h, dur_h = _check_wav_health(out_mp3, tts_txt, qc_profile="THAI_DIALOGUE")
+                if ok_h:
+                    got_healthy_gem = True
+                else:
+                    print(f"  ⚠️ ซีน {idx} Gemini WAV Health FAIL ({reason_h}, {dur_h:.2f}s) -> ลองเจนใหม่อีก 1 ครั้ง", flush=True)
+                    if rot_keys and _try_gemini_tts_chunk(tts_txt, voice_name, rot_keys[1:] + rot_keys[:1], raw_wav, style_hint) and raw_wav.exists():
+                        _smc.postprocess_tts_to_wav(raw_wav, out_mp3, af_filter=af)
+                        raw_wav.unlink(missing_ok=True)
+                        ok_h2, reason_h2, dur_h2 = _check_wav_health(out_mp3, tts_txt, qc_profile="THAI_DIALOGUE")
+                        if ok_h2:
+                            got_healthy_gem = True
+                        else:
+                            print(f"  ⚠️ ซีน {idx} Gemini retry ยังไม่ผ่าน ({reason_h2}, {dur_h2:.2f}s) -> fallback Edge", flush=True)
+
+        if got_healthy_gem:
+            gemini_hits += 1
         else:
-            print(f"  ⚠️ ซีน {idx} Gemini TTS ไม่ว่างทุกคีย์ -> ใช้ Edge Fallback ({edge_voice})", flush=True)
+            print(f"  ⚠️ ซีน {idx} Gemini TTS ไม่ผ่าน/ไม่ว่าง -> ใช้ Edge Fallback ({edge_voice})", flush=True)
             edge_raw = audio_dir / f"_edge_s{idx:02d}.mp3"
             _smc.synthesize_edge_tts_safe(
                 tts_txt,
@@ -324,6 +347,10 @@ def _generate_per_scene_synced_voices(
             af_e = _smc.build_thai_tts_audio_filter(trim_silence=False, speed=1.0, pad_tail=pad_sec)
             _smc.postprocess_tts_to_wav(edge_raw, out_mp3, af_filter=af_e)
             edge_raw.unlink(missing_ok=True)
+            if _check_wav_health is not None and out_mp3.exists():
+                ok_eh, reason_eh, dur_eh = _check_wav_health(out_mp3, tts_txt, qc_profile="THAI_DIALOGUE")
+                if not ok_eh:
+                    print(f"  ⚠️ ซีน {idx} Edge WAV Health WARNING: {reason_eh} ({dur_eh:.2f}s)", flush=True)
         seg_mp3s.append(out_mp3)
         if idx < len(scene_texts):
             time.sleep(0.8)
@@ -681,7 +708,7 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
             bgm_path = bp
 
     if bgm_path is None:
-        kit_dharma = REPO_ROOT / "assets" / "audio" / "bgm" / "dharma_calm.mp3"
+        kit_dharma = REPO_ROOT / "assets" / "bgm" / "dharma" / "bgm_dharma_01_River_Meditation.mp3"
         if kit_dharma.is_file() and kit_dharma.stat().st_size > 20000:
             bgm_path = kit_dharma
     if bgm_path is None:
@@ -693,7 +720,7 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
                     break
 
     if bgm_path is None:
-        print("ℹ️ [Master WAV] ไม่พบไฟล์ BGM จริงใน assets/audio/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
+        print("ℹ️ [Master WAV] ไม่พบไฟล์ BGM จริงใน assets/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
 
     if voice_src.exists() and bgm_path and bgm_path.exists():
         dur = max(0.5, float(total_dur))

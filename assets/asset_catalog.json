@@ -1334,7 +1334,7 @@
       "size_bytes": 542368
     },
     {
-      "name": "bedroom_desk_night.png",
+      "name": "bedroom_desk_night.jpg",
       "stem": "bedroom_desk_night",
       "category": "backgrounds",
       "tags": [
@@ -1346,12 +1346,12 @@
       "is_legacy_name": false,
       "source": "repo",
       "domain": "m12",
-      "local_path": "assets/cutout_drama/backgrounds/bedroom_desk_night.png",
+      "local_path": "assets/cutout_drama/backgrounds/bedroom_desk_night.jpg",
       "drive_id": "",
       "size_bytes": 3296292
     },
     {
-      "name": "classroom_day.png",
+      "name": "classroom_day.jpg",
       "stem": "classroom_day",
       "category": "backgrounds",
       "tags": [
@@ -1362,12 +1362,12 @@
       "is_legacy_name": false,
       "source": "repo",
       "domain": "m12",
-      "local_path": "assets/cutout_drama/backgrounds/classroom_day.png",
+      "local_path": "assets/cutout_drama/backgrounds/classroom_day.jpg",
       "drive_id": "",
       "size_bytes": 3255658
     },
     {
-      "name": "exam_hall.png",
+      "name": "exam_hall.jpg",
       "stem": "exam_hall",
       "category": "backgrounds",
       "tags": [
@@ -1378,12 +1378,12 @@
       "is_legacy_name": false,
       "source": "repo",
       "domain": "m12",
-      "local_path": "assets/cutout_drama/backgrounds/exam_hall.png",
+      "local_path": "assets/cutout_drama/backgrounds/exam_hall.jpg",
       "drive_id": "",
       "size_bytes": 3248571
     },
     {
-      "name": "home_dining.png",
+      "name": "home_dining.jpg",
       "stem": "home_dining",
       "category": "backgrounds",
       "tags": [
@@ -1394,12 +1394,12 @@
       "is_legacy_name": false,
       "source": "repo",
       "domain": "m12",
-      "local_path": "assets/cutout_drama/backgrounds/home_dining.png",
+      "local_path": "assets/cutout_drama/backgrounds/home_dining.jpg",
       "drive_id": "",
       "size_bytes": 3405070
     },
     {
-      "name": "library_tutor.png",
+      "name": "library_tutor.jpg",
       "stem": "library_tutor",
       "category": "backgrounds",
       "tags": [
@@ -1410,12 +1410,12 @@
       "is_legacy_name": false,
       "source": "repo",
       "domain": "m12",
-      "local_path": "assets/cutout_drama/backgrounds/library_tutor.png",
+      "local_path": "assets/cutout_drama/backgrounds/library_tutor.jpg",
       "drive_id": "",
       "size_bytes": 3529008
     },
     {
-      "name": "school_corridor_sunset.png",
+      "name": "school_corridor_sunset.jpg",
       "stem": "school_corridor_sunset",
       "category": "backgrounds",
       "tags": [
@@ -1427,12 +1427,12 @@
       "is_legacy_name": false,
       "source": "repo",
       "domain": "m12",
-      "local_path": "assets/cutout_drama/backgrounds/school_corridor_sunset.png",
+      "local_path": "assets/cutout_drama/backgrounds/school_corridor_sunset.jpg",
       "drive_id": "",
       "size_bytes": 3513246
     },
     {
-      "name": "street_day.png",
+      "name": "street_day.jpg",
       "stem": "street_day",
       "category": "backgrounds",
       "tags": [
@@ -1443,7 +1443,7 @@
       "is_legacy_name": false,
       "source": "repo",
       "domain": "m12",
-      "local_path": "assets/cutout_drama/backgrounds/street_day.png",
+      "local_path": "assets/cutout_drama/backgrounds/street_day.jpg",
       "drive_id": "",
       "size_bytes": 3746137
     }

@@ -3591,33 +3591,45 @@ def _v897_dharma_postprocess_tts(audio_path, spoken_text: str, voice_hint: str =
                 if rr.returncode == 0 and tmp_e.exists() and tmp_e.stat().st_size > 1500:
                     tmp_e.replace(p)
                     replaced = True
-            except Exception:
-                pass
+            except Exception as _e_fb:
+                print(f"⚠️ [V8.9.7 Dharma Male Guard] fallback error ({p.name}): {str(_e_fb)[:80]}", flush=True)
             finally:
                 if tmp_e.exists():
                     try:
                         tmp_e.unlink()
-                    except Exception:
-                        pass
+                    except Exception as _ul_ex:
+                        print(f"⚠️ [V8.9.7 Dharma Male Guard] unlink {tmp_e.name}: {str(_ul_ex)[:60]}", flush=True)
 
     tmp_p = p.with_name(p.stem + "_v897_trim" + p.suffix)
     codec = "pcm_s16le" if p.suffix.lower() == ".wav" else "libmp3lame"
-    af = "silenceremove=start_periods=1:start_silence=0.04:start_threshold=-46dB,areverse,silenceremove=start_periods=1:start_silence=0.12:start_threshold=-46dB,areverse"
-    if not replaced:
-        af += ",atempo=1.04"
-    af += ",apad=pad_dur=0.24"
+    try:
+        from shared_media_core import build_thai_tts_audio_filter as _v897_build_thai_af
+        af = _v897_build_thai_af(
+            trim_silence=True,
+            speed=(1.0 if replaced else 1.04),
+            pad_tail=0.24,
+            highpass_hz=0,
+            fade_in_sec=0.015,
+            loudnorm=False,
+            threshold_db=-46,
+            lead_silence_sec=0.04,
+            tail_silence_sec=0.14,
+        )
+    except Exception as _af_imp:
+        print(f"⚠️ [V8.9.7 Dharma AF] fallback apad ({p.name}): {str(_af_imp)[:70]}", flush=True)
+        af = "apad=pad_dur=0.24"
     try:
         ff = _sp.run(["ffmpeg", "-y", "-v", "error", "-i", str(p), "-af", af, "-c:a", codec, str(tmp_p)], capture_output=True, text=True, timeout=30)
         if ff.returncode == 0 and tmp_p.exists() and tmp_p.stat().st_size > 1500:
             tmp_p.replace(p)
-    except Exception:
-        pass
+    except Exception as _ff_ex:
+        print(f"⚠️ [V8.9.7 Dharma Trim] ffmpeg error ({p.name}): {str(_ff_ex)[:80]}", flush=True)
     finally:
         if tmp_p.exists():
             try:
                 tmp_p.unlink()
-            except Exception:
-                pass
+            except Exception as _ul_ex2:
+                print(f"⚠️ [V8.9.7 Dharma Trim] unlink {tmp_p.name}: {str(_ul_ex2)[:60]}", flush=True)
 
 
 _v897_orig__edge_save_wave = _edge_save_wave
