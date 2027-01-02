@@ -5,6 +5,12 @@ Headless Playwright exporter for `tools/room_studio/` (LHOPLAY Soft 2.5D 3D Room
 Renders exact 1920x1080 PNGs for 4 locked camera angles (`wide`, `ots_left`, `ots_right`, `45deg`)
 plus paired `<room>_<angle>_fg_mask.png` transparent foreground occluder masks using the exact
 same Three.js camera matrix. Zero GPU required (uses Chromium SwiftShader on GitHub Actions CPU).
+
+Supports Creation-vs-Skill-Reuse caching via `tools/room_studio/room_registry.json`:
+  - Round 1 (Creation): renders missing angles via Playwright, verifies 1920x1080 + RGBA mask,
+    and records verified entries (`weight=0.5`).
+  - Round 2+ (Skill Reuse): skips Playwright (`playwright_called=false`) when verified pairs
+    are already intact on disk and bumps reuse weight (`+1.0`).
 """
 from __future__ import annotations
 
@@ -27,6 +33,7 @@ except ImportError:
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ROOM_STUDIO_DIR = REPO_ROOT / "tools" / "room_studio"
 RECIPES_JS_PATH = ROOM_STUDIO_DIR / "recipes.js"
+DEFAULT_REGISTRY_PATH = ROOM_STUDIO_DIR / "room_registry.json"
 
 LOCKED_ANGLES: Tuple[str, ...] = ("wide", "ots_left", "ots_right", "45deg")
 LIGHTING_MODES: Tuple[str, ...] = ("day", "warm_evening", "night")
@@ -164,6 +171,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--width", type=int, default=1920, help="Output width in pixels")
     parser.add_argument("--height", type=int, default=1080, help="Output height in pixels")
     parser.add_argument("--out-dir", default="assets/cutout_drama/backgrounds", help="Output directory")
+    parser.add_argument("--registry", default=str(DEFAULT_REGISTRY_PATH), help="Path to room_registry.json skill cache")
+    parser.add_argument("--force", action="store_true", help="Force re-render even if verified in room_registry.json")
     parser.add_argument("--list-rooms", action="store_true", help="List available room recipe IDs and exit")
     args = parser.parse_args(argv)
 
@@ -172,15 +181,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     angles = [a.strip() for a in str(args.angles).split(",") if a.strip()]
-    exported = render_room_headless(
+    from engine.cutout_drama.skill_reuse_registry import resolve_or_render_room
+
+    summary = resolve_or_render_room(
         args.room,
         Path(args.out_dir),
         angles=angles,
         lighting=args.lighting,
         width=args.width,
         height=args.height,
+        registry_path=Path(args.registry),
+        force_rerender=bool(args.force),
+        renderer_fn=render_room_headless,
     )
-    print(json.dumps({"room": args.room, "lighting": args.lighting, "exported": exported}, ensure_ascii=False, indent=2))
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 
 
