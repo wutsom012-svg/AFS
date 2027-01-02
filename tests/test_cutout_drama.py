@@ -574,12 +574,12 @@ class TestCutoutDramaMode12(unittest.TestCase):
         self.assertEqual(len(timed_shot["lines"]), 4)
         self.assertEqual(len(timed_shot["speaker_cues"]), 4)
 
-        # Verify crisp natural turn-taking gaps (strictly within 0.15s–0.22s)
+        # Verify natural drama turn-taking gaps (0.15s–0.32s)
         lines = timed_shot["lines"]
         for prev_ln, next_ln in zip(lines, lines[1:]):
             gap = round(next_ln["start_sec"] - prev_ln["end_sec"], 3)
             self.assertGreaterEqual(gap, 0.15, f"Turn gap too short: {gap}s")
-            self.assertLessEqual(gap, 0.22, f"Turn gap too long: {gap}s")
+            self.assertLessEqual(gap, 0.32, f"Turn gap too long: {gap}s")
 
         # Verify exact active_speaker + emotion cues & subtitle alignment
         self.assertEqual(

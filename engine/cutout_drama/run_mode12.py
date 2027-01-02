@@ -675,8 +675,47 @@ def _ensure_missing_backgrounds(
 
         unresolved.append(bg_id)
 
-    # Priority 5: Deterministic semantic local fallback for any BG unavailable on disk or Drive
+    # Priority 4.5: Free CF FLUX 16:9 fallback ONLY when missing from both Drive 02_backgrounds and local disk ($0, never paid)
+    still_unresolved: List[str] = []
+    cf_bg_gen_count = 0
     for bg_id in unresolved:
+        if cf_bg_gen_count < 3 and os.environ.get("CF_ACCOUNTS", "").strip():
+            try:
+                _sc_dir = str(repo_root / "scripts")
+                if _sc_dir not in sys.path:
+                    sys.path.insert(0, _sc_dir)
+                import shared_media_core as smc
+
+                scene_words = bg_id.replace("_", " ").strip()
+                flux_prompt = (
+                    f"Korean webtoon 2D paper cutout anime background art, wide 16:9 cinematic scene of {scene_words}, "
+                    f"clean architectural lighting, rich depth, empty background ready for characters, "
+                    f"no people, no characters, no text, no watermark, no letters"
+                )
+                dest_flux = asset_root / "backgrounds" / f"{bg_id}_16x9.jpg"
+                dest_flux.parent.mkdir(parents=True, exist_ok=True)
+                if smc.generate_cf_flux_only(flux_prompt, dest_flux, target_size=(1280, 720)):
+                    rel_str = os.path.relpath(dest_flux.resolve(), asset_root.resolve()).replace("\\", "/")
+                    pending_entry = pending_by_norm.get(bg_id)
+                    if pending_entry is not None:
+                        pending_entry["path"] = rel_str
+                        pending_entry["source"] = "cf_flux_16x9_fallback"
+                        by_norm[bg_id] = pending_entry
+                    else:
+                        entry = {"id": bg_id, "path": rel_str, "source": "cf_flux_16x9_fallback"}
+                        bg_list.append(entry)
+                        by_norm[bg_id] = entry
+                    local_valid_ids.append(bg_id)
+                    resolved.append(bg_id)
+                    cf_bg_gen_count += 1
+                    print(f"🎨 [Mode 12 BG CF-FLUX] Generated 16:9 fallback '{bg_id}' -> {rel_str}", flush=True)
+                    continue
+            except Exception as ex:
+                print(f"⚠️ [Mode 12 BG CF-FLUX] '{bg_id}' skipped: {str(ex)[:90]}", flush=True)
+        still_unresolved.append(bg_id)
+
+    # Priority 5: Deterministic semantic local fallback for any BG unavailable on disk, Drive, or CF FLUX
+    for bg_id in still_unresolved:
         fb_id = resolve_local_fallback_bg(bg_id, local_valid_ids)
         fb_entry = by_norm.get(normalize_bg_id(fb_id))
         if fb_entry and fb_entry.get("path"):
@@ -963,15 +1002,24 @@ def _ensure_missing_cast_sprites(
     needed_specs: Dict[str, Dict[str, Any]] = {}
     all_referenced_specs: Dict[str, Dict[str, Any]] = {}
 
+    on_screen_char_ids: set[str] = set()
+    for ch in bible.get("chapters") or []:
+        for sh in ch.get("shots") or []:
+            for c_ref in sh.get("characters") or []:
+                cid_s = str(c_ref.get("id") or "").strip().lower()
+                if cid_s and cid_s != "narrator":
+                    on_screen_char_ids.add(cid_s)
+
     for c_spec in bible.get("cast") or []:
         if isinstance(c_spec, dict) and c_spec.get("id"):
             cid = str(c_spec["id"]).strip().lower()
             spec_copy = dict(c_spec)
             spec_copy.setdefault("emotions", ["neutral"])
-            needed_specs[cid] = spec_copy
             all_referenced_specs[cid] = spec_copy
+            if cid in on_screen_char_ids:
+                needed_specs[cid] = spec_copy
 
-    def _register_char_usage(cid: str, emo: str) -> None:
+    def _register_char_usage(cid: str, emo: str, *, on_screen: bool = True) -> None:
         if not cid or cid == "narrator":
             return
         c_entry = manifest_chars.get(cid)
@@ -984,6 +1032,9 @@ def _ensure_missing_cast_sprites(
                 }
             else:
                 all_referenced_specs[cid] = _infer_dynamic_cast_spec(cid, emotions=["neutral", emo])
+        if not on_screen and cid not in on_screen_char_ids:
+            # Voice-only off-screen speaker (e.g. news_anchor): bind voice only, never generate unused sprites
+            return
         emo_info = (c_entry.get("emotions") or {}).get(emo) if c_entry else None
         rel_p = _emotion_rel_path(emo_info)
         disk_ok = bool(rel_p and (asset_root / rel_p).is_file() and (asset_root / rel_p).stat().st_size > 1000)
@@ -1026,14 +1077,14 @@ def _ensure_missing_cast_sprites(
             for c_ref in sh.get("characters") or []:
                 cid = str(c_ref.get("id") or "").strip().lower()
                 emo = str(c_ref.get("emotion") or "neutral").strip().lower() or "neutral"
-                _register_char_usage(cid, emo)
+                _register_char_usage(cid, emo, on_screen=True)
             for ln_ref in sh.get("lines") or []:
                 if not isinstance(ln_ref, dict):
                     continue
                 spk = str(ln_ref.get("speaker") or "").strip().lower()
                 if spk and spk != "narrator":
                     emo = str(ln_ref.get("emotion") or "neutral").strip().lower() or "neutral"
-                    _register_char_usage(spk, emo)
+                    _register_char_usage(spk, emo, on_screen=(spk in on_screen_char_ids))
 
     # Always bind gender-locked voices for every recurring/extra character even if AutoCast skips or sprites exist locally
     for cid, spec in all_referenced_specs.items():
@@ -1063,6 +1114,8 @@ def _ensure_missing_cast_sprites(
     male_fb = _emotion_rel_path(((refreshed_chars.get("ton") or {}).get("emotions") or {}).get("neutral")) or "../sprites/m12/ton/neutral.png"
     female_fb = _emotion_rel_path(((refreshed_chars.get("may") or {}).get("emotions") or {}).get("neutral")) or "../sprites/m12/may/neutral.png"
     for cid, spec in all_referenced_specs.items():
+        if cid not in on_screen_char_ids:
+            continue
         entry = refreshed_chars.get(cid)
         fb_rel = female_fb if str(spec.get("gender") or "male").lower() == "female" else male_fb
         if entry is None:

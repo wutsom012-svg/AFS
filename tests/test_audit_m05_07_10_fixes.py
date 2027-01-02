@@ -230,11 +230,28 @@ class TestAuditModes05To07And10(unittest.TestCase):
             _write_tone_wav(voice_master, 6.0)
             fake_empty_repo = td_p / "empty_repo"
             fake_empty_repo.mkdir()
-            with (
-                mock.patch.object(dp60, "REPO_ROOT", fake_empty_repo),
-                mock.patch.dict(os.environ, {"CHOSEN_BGM_PATH": "", "MODE_CODE": "10"}, clear=False),
-                mock.patch.object(smc, "select_bgm_for_mood", return_value=None) as m_sel,
-            ):
+            import contextlib
+            import shutil
+            import subprocess as _sp
+
+            orig_run = _sp.run
+
+            def _fake_ffmpeg(cmd, *a, **kw):
+                if isinstance(cmd, (list, tuple)) and cmd and str(cmd[0]) == "ffmpeg":
+                    out_wav = Path(cmd[-1])
+                    out_wav.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(voice_master, out_wav)
+                    return _sp.CompletedProcess(cmd, 0, "", "")
+                return orig_run(cmd, *a, **kw)
+
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(dp60, "REPO_ROOT", fake_empty_repo))
+                stack.enter_context(mock.patch.dict(os.environ, {"CHOSEN_BGM_PATH": "", "MODE_CODE": "10"}, clear=False))
+                m_sel = stack.enter_context(mock.patch.object(smc, "select_bgm_for_mood", return_value=None))
+                if not shutil.which("ffmpeg"):
+                    stack.enter_context(mock.patch.object(_sp, "run", side_effect=_fake_ffmpeg))
+                    if hasattr(_sp, "_v294_orig_run"):
+                        stack.enter_context(mock.patch.object(_sp, "_v294_orig_run", side_effect=_fake_ffmpeg))
                 master = dp60._build_master_audio_wav(out_dir, audio_dir, 6.0)
                 self.assertTrue(master.is_file())
                 m_sel.assert_called_once()
@@ -268,15 +285,21 @@ class TestAuditModes05To07And10(unittest.TestCase):
                 Image.new("RGB", (64, 114), (20, 30, 50)).save(out_jpg, format="JPEG")
                 return True
 
-            with (
-                mock.patch.dict(os.environ, {"MODE_CODE": "10", "DHARMA_GAS_URL": ""}, clear=False),
-                mock.patch("visual_bank.preflight_image_quota_check"),
-                mock.patch.object(dp60, "_generate_per_scene_synced_voices", side_effect=fake_voices),
-                mock.patch.object(dp60, "_generate_epic_cinema_shot", side_effect=fake_shot),
-                mock.patch("beat_analyzer.pick_and_lock_episode_bgm", return_value={}),
-                mock.patch.object(dp60, "_log_to_dharma_sheet"),
-                mock.patch("segment_cache.save_segment_cache"),
-            ):
+            def _fake_master_wav(_od, a_dir, _dur, **_kw):
+                m_wav = a_dir / "master_audio.wav"
+                shutil.copyfile(a_dir / "episode_voice_master.wav", m_wav)
+                return m_wav
+
+            with contextlib.ExitStack() as stack2:
+                stack2.enter_context(mock.patch.dict(os.environ, {"MODE_CODE": "10", "DHARMA_GAS_URL": ""}, clear=False))
+                stack2.enter_context(mock.patch("visual_bank.preflight_image_quota_check"))
+                stack2.enter_context(mock.patch.object(dp60, "_generate_per_scene_synced_voices", side_effect=fake_voices))
+                stack2.enter_context(mock.patch.object(dp60, "_generate_epic_cinema_shot", side_effect=fake_shot))
+                stack2.enter_context(mock.patch("beat_analyzer.pick_and_lock_episode_bgm", return_value={}))
+                stack2.enter_context(mock.patch.object(dp60, "_log_to_dharma_sheet"))
+                stack2.enter_context(mock.patch("segment_cache.save_segment_cache"))
+                if not shutil.which("ffmpeg"):
+                    stack2.enter_context(mock.patch.object(dp60, "_build_master_audio_wav", side_effect=_fake_master_wav))
                 dp60.build_pure_dharma_bundle(script, out_dir)
 
             meta = json.loads((out_dir / "meta.json").read_text(encoding="utf-8"))

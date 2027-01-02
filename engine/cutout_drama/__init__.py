@@ -27,6 +27,17 @@ BGM_MOODS = (
     "drama_tense",
     "comedy_light",
     "boss_theme",
+    "news_broadcast",
+    "grand_documentary",
+    "comedy_quirky",
+    "tension_light",
+    "busy_street",
+    "warm_acoustic",
+    "negotiation_pulse",
+    "upbeat_hustle",
+    "cliffhanger_sting",
+    "emotional_triumph",
+    "corporate_epic",
 )
 
 SFX_CUES = (
@@ -50,4 +61,13 @@ SFX_CUES = (
     "temple_bell",
     "page_turn",
     "dramatic_hit",
+    "news_intro_chime",
+    "camera_shutter",
+    "phone_ping",
+    "shop_bell",
+    "page_flip",
+    "pen_sign",
+    "cash_register",
+    "footsteps",
+    "slam_impact",
 )

@@ -221,7 +221,7 @@ def _default_cf_flux_bytes(prompt: str, width: int = 768, height: int = 1024) ->
         tmp_out = Path("/tmp") / f"auto_cast_{hashlib.sha1(prompt.encode('utf-8')).hexdigest()[:12]}.jpg"
         ok = False
         if hasattr(smc, "generate_cf_flux_only"):
-            ok = bool(smc.generate_cf_flux_only(prompt, tmp_out, width=width, height=height))
+            ok = bool(smc.generate_cf_flux_only(prompt, tmp_out, target_size=(width, height)))
         elif hasattr(smc, "generate_image_with_fallback"):
             ok = bool(
                 smc.generate_image_with_fallback(

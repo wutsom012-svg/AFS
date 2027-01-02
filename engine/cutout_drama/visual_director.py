@@ -518,6 +518,17 @@ def build_offline_visual_plan(
             exited_set: set[str] = set()
             beats: List[Dict[str, Any]] = []
             total_lines = len(raw_lines)
+            _crowd_only_re = re.compile(r"(?:ลูกค้า|คนอื่น|ฝูงชน|ชาวบ้าน|คนเดินผ่าน|แขก|ผู้คน|นักศึกษาคนอื่น|คนในร้าน)")
+            upcoming_speakers_by_li: Dict[int, set[str]] = {}
+            for _i in range(total_lines):
+                _up: set[str] = set()
+                for _j in range(_i, total_lines):
+                    _ln_j = raw_lines[_j] if isinstance(raw_lines[_j], dict) else {}
+                    _sp_j = str(_ln_j.get("speaker") or "").strip().lower()
+                    _tp_j = str(_ln_j.get("type") or "").strip().lower()
+                    if _sp_j and _sp_j != "narrator" and _tp_j == "dialogue":
+                        _up.add(_sp_j)
+                upcoming_speakers_by_li[_i] = _up
 
             for li, ln in enumerate(raw_lines):
                 if not isinstance(ln, dict):
@@ -526,9 +537,12 @@ def build_offline_visual_plan(
                 spk = str(ln.get("speaker") or "narrator").strip().lower() or "narrator"
                 ltype = str(ln.get("type") or ("narration" if spk == "narrator" else "dialogue")).strip().lower()
                 raw_emo = str(ln.get("emotion") or base_emo_by_id.get(spk, "neutral")).strip().lower()
+                upcoming_here = upcoming_speakers_by_li.get(li, set())
 
                 char_events: List[Dict[str, Any]] = []
-                # 1) Character entry/exit detection on this line
+                # 1) Strict character entry/exit detection on this line:
+                #    - NEVER exit a character who still has upcoming dialogue in this shot
+                #    - NEVER guess a random partner when only background crowds/customers leave
                 m_exit = _EXIT_ACTION_RE.search(txt)
                 m_enter = _ENTER_ACTION_RE.search(txt)
                 if m_exit and on_screen_ids:
@@ -536,15 +550,20 @@ def build_offline_visual_plan(
                     leaver = _detect_mentioned_char_id(
                         txt, active_present, char_inventory, action_pos=m_exit.start()
                     )
-                    if not leaver and len(active_present) >= 2:
-                        # If narration doesn't name the leaver explicitly, pick the non-pete partner
-                        leaver = next((cid for cid in active_present if cid != "pete"), active_present[-1])
-                    elif not leaver and len(active_present) == 1:
-                        leaver = active_present[0]
-                    if leaver:
+                    if leaver and leaver not in upcoming_here:
                         exited_set.add(leaver)
                         direction = "left" if slot_by_id.get(leaver) == "left" else "right"
                         char_events.append({"id": leaver, "action": "exit", "direction": direction})
+                    elif not leaver and not _crowd_only_re.search(txt):
+                        # Only fallback-exit if there is no crowd mention AND the candidate has no upcoming lines
+                        cand = next(
+                            (cid for cid in active_present if cid != spk and cid not in upcoming_here and cid != "pete"),
+                            None,
+                        )
+                        if cand and len(active_present) >= 2 and spk == "narrator" and li == total_lines - 1:
+                            exited_set.add(cand)
+                            direction = "left" if slot_by_id.get(cand) == "left" else "right"
+                            char_events.append({"id": cand, "action": "exit", "direction": direction})
                 elif m_enter and exited_set:
                     reenter = _detect_mentioned_char_id(
                         txt, sorted(exited_set), char_inventory, action_pos=m_enter.start()
@@ -608,8 +627,21 @@ def build_offline_visual_plan(
                                 base_emo_by_id.get(target_char, "neutral"),
                             )
 
-                # 5) Subtle camera motion per line
+                # 5) Subtle camera motion + dynamic camera preset per line
                 cam_motion = _infer_camera_motion(txt, raw_emo, li, total_lines)
+                if ltype == "dialogue" and spk in on_screen_ids and spk not in exited_set:
+                    if raw_emo in ("shock", "angry", "determined", "smirk"):
+                        cam_preset = "dramatic_zoom" if li % 2 == 1 else "closeup_speaker"
+                    else:
+                        cam_preset = "closeup_speaker" if len(on_screen_ids) >= 2 and li % 2 == 1 else "two_shot"
+                elif tpl == "prop_closeup":
+                    cam_preset = "medium"
+                elif len(on_screen_ids) >= 3:
+                    cam_preset = "pan_right" if li % 2 == 0 else "pan_left"
+                elif li == 0:
+                    cam_preset = "wide"
+                else:
+                    cam_preset = "medium" if li % 2 == 0 else "two_shot"
 
                 beats.append(
                     {
@@ -618,9 +650,11 @@ def build_offline_visual_plan(
                         "prop_position": prop_pos,
                         "character_events": char_events,
                         "exited_chars": sorted(exited_set),
+                        "upcoming_speakers": sorted(upcoming_here),
                         "pip_speaker": pip_speaker,
                         "emotion_overrides": emo_overrides,
                         "camera_motion": cam_motion,
+                        "camera_preset": cam_preset,
                     }
                 )
 
@@ -804,6 +838,7 @@ def sanitize_visual_plan(
             if not prop_id:
                 prop_pos = "none"
 
+            upcoming_here = set(base_b.get("upcoming_speakers") or [])
             clean_events: List[Dict[str, Any]] = []
             for ev in (lb.get("character_events") or []) if isinstance(lb.get("character_events"), list) else []:
                 if not isinstance(ev, dict):
@@ -812,6 +847,9 @@ def sanitize_visual_plan(
                 act = str(ev.get("action") or "").strip().lower()
                 direction = str(ev.get("direction") or "right").strip().lower()
                 if cid and act in ("exit", "enter"):
+                    if act == "exit" and cid in upcoming_here:
+                        # Strict exit guard: never exit a character who still has upcoming dialogue in this shot
+                        continue
                     clean_events.append(
                         {
                             "id": cid,
@@ -820,7 +858,10 @@ def sanitize_visual_plan(
                         }
                     )
             if not clean_events and base_b.get("character_events"):
-                clean_events = list(base_b["character_events"])
+                clean_events = [
+                    ev for ev in base_b["character_events"]
+                    if not (ev.get("action") == "exit" and str(ev.get("id") or "").lower() in upcoming_here)
+                ]
             for ev in clean_events:
                 if ev["action"] == "exit":
                     exited_running.add(ev["id"])
@@ -857,18 +898,27 @@ def sanitize_visual_plan(
             if cam_m not in VALID_CAMERA_MOTIONS:
                 cam_m = base_b["camera_motion"]
 
-            sanitized_beats.append(
-                {
-                    "line_index": li,
-                    "prop_id": prop_id,
-                    "prop_position": prop_pos,
-                    "character_events": clean_events,
-                    "exited_chars": sorted(exited_running),
-                    "pip_speaker": pip_clean,
-                    "emotion_overrides": emo_ovr,
-                    "camera_motion": cam_m,
-                }
-            )
+            valid_cam_presets = ("wide", "medium", "closeup_speaker", "two_shot", "pan_left", "pan_right", "dramatic_zoom")
+            cam_p = str(lb.get("camera_preset") or base_b.get("camera_preset") or "medium").strip().lower()
+            if cam_p not in valid_cam_presets:
+                cam_p = str(base_b.get("camera_preset") or "medium")
+
+            dyn_bg = str(lb.get("dynamic_bg") or base_b.get("dynamic_bg") or "").strip().lower()
+
+            beat_out: Dict[str, Any] = {
+                "line_index": li,
+                "prop_id": prop_id,
+                "prop_position": prop_pos,
+                "character_events": clean_events,
+                "exited_chars": sorted(exited_running),
+                "pip_speaker": pip_clean,
+                "emotion_overrides": emo_ovr,
+                "camera_motion": cam_m,
+                "camera_preset": cam_p,
+            }
+            if dyn_bg:
+                beat_out["dynamic_bg"] = dyn_bg
+            sanitized_beats.append(beat_out)
 
         merged_shots[shot_id] = {
             "shot_id": shot_id,
@@ -1031,6 +1081,10 @@ def apply_visual_plan_to_chapter(
                     cue["emotion_overrides"] = dict(beat["emotion_overrides"])
                 if beat.get("camera_motion"):
                     cue["camera_motion"] = str(beat["camera_motion"])
+                if beat.get("camera_preset"):
+                    cue["camera_preset"] = str(beat["camera_preset"])
+                if beat.get("dynamic_bg"):
+                    cue["dynamic_bg"] = str(beat["dynamic_bg"])
             sh_copy["speaker_cues"] = cues
 
         updated_shots.append(sh_copy)

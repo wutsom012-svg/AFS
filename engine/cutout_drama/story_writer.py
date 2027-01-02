@@ -167,6 +167,11 @@ _FEMALE_CHAR_ID_HINTS: Tuple[str, ...] = (
     "praew",
     "cream",
     "kru_female",
+    "news_anchor",
+    "anchor",
+    "je_nuch",
+    "je_",
+    "mint",
 )
 
 
@@ -319,9 +324,15 @@ def _infer_dynamic_cast_spec(cid: str, emotions: Optional[List[str]] = None) -> 
     }
 
 
+_STRAY_SPEAKER_TAG_RE = re.compile(r"\[[a-zA-Z0-9_]+\|[^\]\n]*\|[^\]\n]*\]\s*")
+_MD_TABLE_SEP_INLINE_RE = re.compile(r"\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?")
+
+
 def sanitize_thai_narration(text: str) -> str:
-    """Clean narration per AGENTS.md: remove stacked ?/! and normalize spacing."""
+    """Clean narration per AGENTS.md: strip stray bracket tags/markdown table rules, stacked ?/!, and normalize spacing."""
     s = (text or "").strip()
+    s = _STRAY_SPEAKER_TAG_RE.sub("", s)
+    s = _MD_TABLE_SEP_INLINE_RE.sub(" ", s)
     s = re.sub(r"[?!]{2,}", "", s)
     s = s.replace("?", "").replace("!", "")
     s = re.sub(r"\s+", " ", s)
@@ -1891,7 +1902,9 @@ def story_bible_to_markdown(bible: Dict[str, Any]) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
-_MD_LINE_RE = re.compile(r"^\[([a-zA-Z0-9_]+)\|(narration|dialogue)(?:\|([a-zA-Z0-9_]+))?\]\s*(.+)$")
+_MD_LINE_RE = re.compile(r"^\[([a-zA-Z0-9_]+)\|(narration|dialogue)(?:\|([a-zA-Z0-9_]+))?\]\s*(.*)$", re.IGNORECASE)
+_MD_TABLE_SEP_LINE_RE = re.compile(r"^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$")
+_MD_HR_LINE_RE = re.compile(r"^[-*_]{3,}$")
 
 _EMOTION_ALIAS_FALLBACKS: Dict[str, Tuple[str, ...]] = {
     "worried": ("worried", "tired", "shock", "serious", "neutral"),
@@ -2231,9 +2244,20 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
     cur_shot: Optional[Dict[str, Any]] = None
     narr_buf: List[str] = []
     parsed_lines: List[Dict[str, Any]] = []
+    pending_line: Optional[Dict[str, Any]] = None
+
+    def flush_pending_line() -> None:
+        nonlocal pending_line
+        if pending_line is not None:
+            txt = sanitize_thai_narration(str(pending_line.get("text") or ""))
+            if txt:
+                pending_line["text"] = txt
+                parsed_lines.append(pending_line)
+            pending_line = None
 
     def flush_shot() -> None:
-        nonlocal cur_shot, narr_buf, parsed_lines
+        nonlocal cur_shot, narr_buf, parsed_lines, pending_line
+        flush_pending_line()
         if cur_shot is not None and cur_ch is not None:
             if parsed_lines:
                 cur_shot["lines"] = parsed_lines
@@ -2246,10 +2270,15 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
         cur_shot = None
         narr_buf = []
         parsed_lines = []
+        pending_line = None
 
     for raw_line in md_text.splitlines():
         line = raw_line.strip()
         if not line:
+            if pending_line is not None and str(pending_line.get("text") or "").strip():
+                flush_pending_line()
+            continue
+        if _MD_TABLE_SEP_LINE_RE.match(line) or _MD_HR_LINE_RE.match(line):
             continue
         if line.upper().startswith("> CAST:"):
             continue
@@ -2370,33 +2399,39 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
 
         if cur_shot is not None:
             if line.startswith("> TAG:"):
+                flush_pending_line()
                 cur_shot["hanging_tag"] = normalize_hanging_tag(
                     _parse_directive_payload(line[len("> TAG:") :], kind="tag")
                 )
             elif line.startswith("> SLAM:"):
+                flush_pending_line()
                 cur_shot["slam_papers"] = normalize_slam_papers(
                     _parse_directive_payload(line[len("> SLAM:") :], kind="slam")
                 )
             elif line.startswith("> PROP_CAPTION:"):
+                flush_pending_line()
                 cur_shot["prop_caption"] = _parse_directive_payload(
                     line[len("> PROP_CAPTION:") :], kind="prop_caption"
                 )
             elif not line.startswith("- "):
                 m_ln = _MD_LINE_RE.match(line)
                 if m_ln:
+                    flush_pending_line()
                     raw_ln_spk = m_ln.group(1).strip().lower()
                     ln_type = m_ln.group(2).strip().lower()
                     raw_ln_emo = (m_ln.group(3) or "neutral").strip().lower()
                     ln_spk, _ = _ensure_character_known(raw_ln_spk, raw_ln_emo)
                     ln_emo = _record_dynamic_char_emotion(ln_spk, raw_ln_emo)
-                    parsed_lines.append(
-                        {
-                            "speaker": ln_spk,
-                            "type": ln_type,
-                            "emotion": ln_emo,
-                            "text": m_ln.group(4).strip(),
-                        }
-                    )
+                    inline_txt = m_ln.group(4).strip()
+                    pending_line = {
+                        "speaker": ln_spk,
+                        "type": ln_type,
+                        "emotion": ln_emo,
+                        "text": inline_txt,
+                    }
+                elif pending_line is not None:
+                    cur_txt = str(pending_line.get("text") or "").strip()
+                    pending_line["text"] = f"{cur_txt} {line}".strip() if cur_txt else line
                 else:
                     narr_buf.append(line)
 

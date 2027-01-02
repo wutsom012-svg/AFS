@@ -437,12 +437,17 @@ def derive_dynamic_prop_caption(
     """
     import re as _re
 
+    def _strip_card_markup(val: Any) -> str:
+        s = _re.sub(r"\[[a-zA-Z0-9_]+\|[^\]\n]*\|[^\]\n]*\]\s*", "", str(val or ""))
+        s = _re.sub(r"\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?", " ", s)
+        return _re.sub(r"\s{2,}", " ", s).strip()
+
     existing = shot.get("prop_caption")
-    if isinstance(existing, dict) and any(str(existing.get(k) or "").strip() for k in ("tag", "headline", "subline")):
+    if isinstance(existing, dict) and any(_strip_card_markup(existing.get(k)) for k in ("tag", "headline", "subline")):
         return {
-            "tag": str(existing.get("tag") or "").strip(),
-            "headline": str(existing.get("headline") or "").strip(),
-            "subline": str(existing.get("subline") or "").strip(),
+            "tag": _strip_card_markup(existing.get("tag")),
+            "headline": _strip_card_markup(existing.get("headline")),
+            "subline": _strip_card_markup(existing.get("subline")),
         }
 
     props = [str(p or "").strip().lower() for p in (shot.get("props") or []) if str(p or "").strip()]
@@ -453,11 +458,11 @@ def derive_dynamic_prop_caption(
     primary_prop = props[0] if props else "exam_score_sheet"
     bg = str(shot.get("bg") or "").strip().lower()
     raw_lines = [
-        str(ln.get("display_text") or ln.get("text") or "").strip()
+        _strip_card_markup(ln.get("display_text") or ln.get("text"))
         for ln in (shot.get("lines") or [])
-        if isinstance(ln, dict) and (ln.get("display_text") or ln.get("text"))
+        if isinstance(ln, dict) and _strip_card_markup(ln.get("display_text") or ln.get("text"))
     ]
-    combined = " ".join(raw_lines).strip() or str(shot.get("narration") or "").strip()
+    combined = " ".join(raw_lines).strip() or _strip_card_markup(shot.get("narration"))
 
     default_tag, default_hl = _PROP_TAG_LABELS.get(primary_prop, ("จุดเปลี่ยนสำคัญ", "ช่วงเวลาชี้ชะตา"))
     tag = default_tag

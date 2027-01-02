@@ -58,9 +58,9 @@ GEMINI_TTS_FALLBACK_MODELS: Tuple[str, ...] = (
 GEMINI_TTS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 
 # Crisp natural turn-taking gaps (strictly 0.15s–0.22s) inside multi-line shots
-TURN_GAP_SAME_SPEAKER_SEC = 0.16
-TURN_GAP_DIALOGUE_SWAP_SEC = 0.18
-TURN_GAP_NARRATION_BRIDGE_SEC = 0.20
+TURN_GAP_SAME_SPEAKER_SEC = 0.18
+TURN_GAP_DIALOGUE_SWAP_SEC = 0.24
+TURN_GAP_NARRATION_BRIDGE_SEC = 0.28
 
 # Distinct expressive Gemini TTS prebuilt voices per Mode 12 role
 # HARD RULE: `narrator` (Puck) reads ALL narration/inner monologue; character voices ONLY read dialogue.
@@ -204,18 +204,28 @@ def normalize_mode12_tts_text(text: str, *, phonetic_pete: bool = False) -> str:
     return s
 
 
+_STRAY_TAG_RE = re.compile(r"\[[a-zA-Z0-9_]+\|[^\]\n]*\|[^\]\n]*\]\s*")
+_STRAY_TABLE_SEP_RE = re.compile(r"\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?")
+
+
+def _strip_stray_script_markup(text: str) -> str:
+    s = _STRAY_TAG_RE.sub("", str(text or ""))
+    s = _STRAY_TABLE_SEP_RE.sub(" ", s)
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
 def prepare_mode12_tts_speech_text(text: str) -> str:
     """
     Build the final spoken-only `tts_text` for Gemini/Edge TTS synthesis
     (fixes `พีท` -> `พีต`, `ติว` -> `ติ้ว`, `38/100` -> `สามสิบแปดเต็มร้อย`, `TGAT` -> `ทีแกต`,
     `A-Level` -> `เอเลเวล`) while NEVER touching on-screen `display_text`.
     """
-    return normalize_mode12_tts_text(text, phonetic_pete=True)
+    return normalize_mode12_tts_text(_strip_stray_script_markup(text), phonetic_pete=True)
 
 
 def split_mode12_display_and_tts(raw_text: str) -> Tuple[str, str]:
     """Return `(display_text, tts_text)` strictly separating subtitle copy from spoken TTS text."""
-    display_text = sanitize_thai_narration(raw_text)
+    display_text = sanitize_thai_narration(_strip_stray_script_markup(raw_text))
     if not display_text:
         return "", ""
     tts_text = prepare_mode12_tts_speech_text(display_text) or display_text
@@ -268,6 +278,61 @@ BGM_MOOD_POOL: Dict[str, List[str]] = {
     "drama_tense": ["assets/bgm/drama/bgm_drama_03_Driving_Concern.mp3"],
     "comedy_light": ["assets/bgm/comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3"],
     "boss_theme": ["assets/bgm/anime/bgm_anime_01_Strength_of_the_Titans.mp3"],
+    "news_broadcast": [
+        "assets/bgm/drama/bgm_drama_03_Driving_Concern.mp3",
+        "assets/bgm/anime/bgm_anime_02_Battle_Ready.mp3",
+        "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
+    ],
+    "grand_documentary": [
+        "assets/bgm/anime/bgm_anime_01_Strength_of_the_Titans.mp3",
+        "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
+        "assets/bgm/drama/bgm_drama_01_Emotional_Piano.mp3",
+    ],
+    "comedy_quirky": [
+        "assets/bgm/comedy/bgm_comedy_03_Baltic_Levity.mp3",
+        "assets/bgm/comedy/bgm_comedy_02_Funshine.mp3",
+        "assets/bgm/comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3",
+    ],
+    "tension_light": [
+        "assets/bgm/drama/bgm_drama_03_Driving_Concern.mp3",
+        "assets/bgm/anime/bgm_anime_03_Beginning_of_Conflict.mp3",
+        "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
+    ],
+    "busy_street": [
+        "assets/bgm/comedy/bgm_comedy_02_Funshine.mp3",
+        "assets/bgm/comedy/bgm_comedy_03_Baltic_Levity.mp3",
+        "assets/bgm/comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3",
+    ],
+    "warm_acoustic": [
+        "assets/bgm/dharma/bgm_dharma_03_Calm_Sketch_for_Piano.mp3",
+        "assets/bgm/drama/bgm_drama_01_Emotional_Piano.mp3",
+        "assets/bgm/dharma/bgm_dharma_01_River_Meditation.mp3",
+    ],
+    "negotiation_pulse": [
+        "assets/bgm/anime/bgm_anime_03_Beginning_of_Conflict.mp3",
+        "assets/bgm/drama/bgm_drama_03_Driving_Concern.mp3",
+        "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
+    ],
+    "upbeat_hustle": [
+        "assets/bgm/comedy/bgm_comedy_02_Funshine.mp3",
+        "assets/bgm/anime/bgm_anime_02_Battle_Ready.mp3",
+        "assets/bgm/comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3",
+    ],
+    "cliffhanger_sting": [
+        "assets/bgm/anime/bgm_anime_04_Dark_Hallway.mp3",
+        "assets/bgm/anime/bgm_anime_03_Beginning_of_Conflict.mp3",
+        "assets/bgm/drama/bgm_drama_03_Driving_Concern.mp3",
+    ],
+    "emotional_triumph": [
+        "assets/bgm/drama/bgm_drama_01_Emotional_Piano.mp3",
+        "assets/bgm/anime/bgm_anime_01_Strength_of_the_Titans.mp3",
+        "assets/bgm/dharma/bgm_dharma_04_Piano_Magic_Motive.mp3",
+    ],
+    "corporate_epic": [
+        "assets/bgm/anime/bgm_anime_01_Strength_of_the_Titans.mp3",
+        "assets/bgm/anime/bgm_anime_02_Battle_Ready.mp3",
+        "assets/bgm/drama/bgm_drama_02_The_Drama.mp3",
+    ],
 }
 
 # Key rotation, per-key spacing & multi-round 429 exponential backoff tracker
@@ -309,6 +374,16 @@ def resolve_line_speaker_and_voice(
     return s_low, GEMINI_VOICE_CAST[s_low]["voice"]
 
 
+_PREFERRED_DYNAMIC_VOICES: Dict[str, Tuple[str, str]] = {
+    "news_anchor": ("Kore", "female"),
+    "je_nuch": ("Leda", "female"),
+    "mint": ("Aoede", "female"),
+    "pond_student": ("Fenrir", "male"),
+    "pond_ceo": ("Orus", "male"),
+    "hia_krit": ("Charon", "male"),
+}
+
+
 def register_dynamic_cast_voice(
     char_id: str,
     gender: str = "male",
@@ -316,7 +391,7 @@ def register_dynamic_cast_voice(
 ) -> Dict[str, str]:
     """
     Register a newly invented `> CAST:` character into Mode 12's TTS voice registries
-    strictly matching its `gender` (`male` -> Puck/Fenrir/Charon/Orus, `female` -> Aoede/Leda/Kore).
+    strictly matching its `gender` (`male` -> Fenrir/Orus/Charon/Puck, `female` -> Kore/Leda/Aoede).
     """
     cid = re.sub(r"[^a-z0-9_]+", "_", str(char_id or "").strip().lower()).strip("_")
     if not cid or cid == "narrator":
@@ -326,19 +401,30 @@ def register_dynamic_cast_voice(
     if cid in GEMINI_VOICE_CAST:
         return dict(GEMINI_VOICE_CAST[cid])
     male_pool = ("Fenrir", "Orus", "Charon", "Puck")
-    female_pool = ("Aoede", "Leda", "Kore")
-    idx = sum(ord(ch) for ch in cid)
+    female_pool = ("Kore", "Leda", "Aoede")
+    pref = _PREFERRED_DYNAMIC_VOICES.get(cid)
+    if pref and ((pref[1] == "female") == is_female):
+        g_voice = pref[0]
+    else:
+        pool = female_pool if is_female else male_pool
+        used = {
+            str(v.get("voice") or "")
+            for k, v in GEMINI_VOICE_CAST.items()
+            if k not in ("narrator", "pete", "may", "ton", "kru_somchai", "mom")
+            and str(v.get("gender") or "") == ("female" if is_female else "male")
+        }
+        unused = [v for v in pool if v not in used]
+        idx = sum((i + 1) * ord(ch) for i, ch in enumerate(cid))
+        g_voice = unused[idx % len(unused)] if unused else pool[idx % len(pool)]
     if is_female:
-        g_voice = female_pool[idx % len(female_pool)]
         entry = {
             "voice": g_voice,
             "gender": "female",
             "persona": f"Thai female character {name or cid}",
-            "style_hint": "expressive female dialogue",
+            "style_hint": "crisp news anchor delivery" if "news" in cid or "anchor" in cid else "expressive female dialogue",
         }
         edge_entry = {"voice": "th-TH-PremwadeeNeural", "rate": "+10%", "pitch": "+2Hz"}
     else:
-        g_voice = male_pool[idx % len(male_pool)]
         entry = {
             "voice": g_voice,
             "gender": "male",

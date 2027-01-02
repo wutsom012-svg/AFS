@@ -498,8 +498,12 @@ def generate_cf_flux_only(
     shot_idx: int = 1,
     cf_timeout: int = 35,
     fallback_safe_prompt: str = "",
+    width: Optional[int] = None,
+    height: Optional[int] = None,
 ) -> bool:
     """Try every alive Cloudflare Workers AI FLUX account (Zero HF, Zero Paid)."""
+    if target_size is None and width and height:
+        target_size = (int(width), int(height))
     global _CF_CURSOR
     cf_pool = load_cf_accounts()
     cur_p = str(prompt or "").strip()[:920]

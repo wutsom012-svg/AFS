@@ -273,6 +273,23 @@
     transform-origin: 50% 50%;
     opacity: 0;
   }
+  .slam-card.generic-report {
+    background: linear-gradient(165deg, #fffdf7 0%, #f5ebd8 100%);
+    border: 6px solid #faf7f0;
+    outline: 3px solid #382419;
+    border-radius: 20px;
+    box-shadow: 0 22px 44px rgba(14, 8, 4, 0.44);
+    height: 360px;
+  }
+  .slam-card.generic-report img.sheet-img {
+    display: none;
+  }
+  .slam-card.generic-report .slam-overlay {
+    left: 28px;
+    right: 28px;
+    top: 48px;
+    transform: none;
+  }
   .slam-card img.sheet-img {
     width: 100%;
     height: 100%;
@@ -280,8 +297,8 @@
   }
   .slam-overlay {
     position: absolute;
-    left: 72px;
-    right: 72px;
+    left: 52px;
+    right: 52px;
     top: 106px;
     display: flex;
     flex-direction: column;
@@ -295,9 +312,11 @@
     color: #faf4e6;
     font-size: 20px;
     font-weight: 700;
-    padding: 5px 15px;
+    padding: 6px 16px;
     border-radius: 999px;
-    white-space: nowrap;
+    max-width: 100%;
+    word-break: keep-all;
+    overflow-wrap: break-word;
     letter-spacing: 0.2px;
   }
   .slam-score {
@@ -305,24 +324,27 @@
     color: #c2392b;
     border: 4px solid #c2392b;
     border-radius: 14px;
-    padding: 7px 18px;
-    font-size: 32px;
+    padding: 8px 18px;
+    font-size: 28px;
     font-weight: 800;
-    white-space: nowrap;
+    max-width: 100%;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+    line-height: 1.25;
     box-shadow: 0 4px 12px rgba(56, 36, 25, 0.16);
   }
 
   /* Prop Closeup Caption Card */
   #prop-closeup-card {
     position: absolute;
-    right: 150px;
-    top: 280px;
-    width: 580px;
+    right: 110px;
+    top: 155px;
+    width: 680px;
     background: rgba(252, 246, 234, 0.97);
     border: 6px solid #faf7f0;
     outline: 3px solid #382419;
     border-radius: 24px;
-    padding: 34px 38px;
+    padding: 30px 36px;
     box-shadow: 0 24px 52px rgba(15, 10, 6, 0.48);
     opacity: 0;
     z-index: 38;
@@ -335,20 +357,27 @@
     font-weight: 700;
     padding: 6px 18px;
     border-radius: 999px;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
+    max-width: 100%;
+    word-break: keep-all;
+    overflow-wrap: break-word;
   }
   #prop-closeup-headline {
     color: #2f1e14;
-    font-size: 54px;
+    font-size: 46px;
     font-weight: 800;
-    line-height: 1.18;
-    margin-bottom: 12px;
+    line-height: 1.24;
+    margin-bottom: 10px;
+    word-break: keep-all;
+    overflow-wrap: break-word;
   }
   #prop-closeup-subline {
     color: #5e4433;
-    font-size: 28px;
+    font-size: 26px;
     font-weight: 600;
     line-height: 1.38;
+    word-break: keep-all;
+    overflow-wrap: break-word;
   }
 
   /* Layer 3: Foreground Lighting, Spotlight, Hanging Tag, Dust, Bokeh, Anime Focus Lines (1.28x parallax) */
@@ -1732,48 +1761,82 @@
       dom.bgImg.style.filter = 'blur(5.2px) brightness(0.64)';
       dom.bgDimmer.style.background = 'rgba(22, 14, 9, 0.30)';
 
-      // Hero close-up on left behind desk
-      const hero = chars[0];
-      if (hero) {
-        const el = dom.heroChars[0];
-        const w = computePuppetWalk(localT, dur, -1, true);
-        const fH = speakerState.getCharFocus(hero.id);
-        const br = computeOrganicBreathing(localT, 0.4);
+      // Keep ALL listed shot characters (e.g. pond_student + mint) visible behind desk
+      chars.slice(0, 2).forEach((ch, cIdx) => {
+        const el = dom.heroChars[cIdx];
+        const sideDir = cIdx === 0 ? -1 : 1;
+        const w = computePuppetWalk(localT, dur, sideDir, true);
+        const fH = speakerState.getCharFocus(ch.id);
+        const br = computeOrganicBreathing(localT, 0.4 + cIdx * 0.9);
         const scX = fH.focusScale * fH.popScale;
         const scY = scX * br.scaleY;
-        setImgSrc(el, resolveChar(hero.id, fH.emotion));
-        el.style.left = '110px';
+        setImgSrc(el, resolveChar(ch.id, fH.emotion));
+        if (cIdx === 0) {
+          el.style.left = chars.length >= 2 ? '55px' : '110px';
+          el.style.right = '';
+        } else {
+          el.style.right = '55px';
+          el.style.left = '';
+        }
         el.style.bottom = '-120px';
-        el.style.height = '960px';
-        el.style.opacity = w.op.toFixed(3);
+        el.style.height = chars.length >= 2 ? '880px' : '960px';
+        el.style.opacity = (Math.max(0.95, w.op) * fH.exitOpacity).toFixed(3);
         el.style.filter = `brightness(${fH.brightness.toFixed(3)}) saturate(${fH.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(18, 12, 8, 0.32))`;
-        el.style.transform = `translate3d(${w.dx.toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
-        charAnchors[hero.id] = { x: 425, y: 220 };
-      }
+        el.style.transform = `translate3d(${(w.dx + fH.exitDx).toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
+        charAnchors[ch.id] = { x: cIdx === 0 ? 340 : 1560, y: 220 };
+      });
 
       applyForegroundDesk(bgId, true, 0, 240);
 
-      // 3 sliding/slamming exam papers with realistic air-to-desk shadow tightening
+      // Sliding/slamming cards: use real shot prop or generic business/report card (NEVER hardcode exam sheets for non-exam series)
       dom.slamContainer.style.display = 'block';
-      const papers = shot.slam_papers || [
-        { label: 'TGAT1 อังกฤษ', score: '42 → 88' },
-        { label: 'TPAT3 ความถนัด', score: '38 → 84' },
-        { label: 'A-Level คณิต 1', score: '31 → 79' },
-      ];
-      const sheetSrc = STATE.propMap.exam_score_sheet || Object.values(STATE.propMap)[0];
-      const positions = [
-        { x: 545, y: 175, rot: -5.5, delay: 0.12 },
-        { x: 960, y: 205, rot: 2.8, delay: 0.82 },
-        { x: 1365, y: 170, rot: -2.6, delay: 1.50 },
-      ];
+      const isExamShot = Boolean(
+        props.includes('exam_score_sheet') ||
+        /TGAT|TPAT|A-Level|ข้อสอบ|คะแนนสอบ/i.test(String(shot.narration || ''))
+      );
+      const papers = (Array.isArray(shot.slam_papers) && shot.slam_papers.length)
+        ? shot.slam_papers
+        : (isExamShot
+            ? [
+                { label: 'TGAT1 อังกฤษ', score: '42 → 88' },
+                { label: 'TPAT3 ความถนัด', score: '38 → 84' },
+                { label: 'A-Level คณิต 1', score: '31 → 79' },
+              ]
+            : [
+                { label: 'สรุปสถานการณ์', score: String((shot.hanging_tag && shot.hanging_tag.title) || 'จุดเปลี่ยนสำคัญ') },
+              ]);
+      const customPropId = props.find((p) => p !== 'exam_score_sheet' && STATE.propMap[p]);
+      const sheetSrc = isExamShot
+        ? (STATE.propMap.exam_score_sheet || Object.values(STATE.propMap)[0])
+        : (customPropId ? STATE.propMap[customPropId] : '');
+      const positions = chars.length >= 2
+        ? [
+            { x: 520, y: 155, rot: -4.2, delay: 0.12 },
+            { x: 755, y: 185, rot: 2.2, delay: 0.72 },
+            { x: 985, y: 160, rot: -2.0, delay: 1.32 },
+          ]
+        : [
+            { x: 545, y: 175, rot: -5.5, delay: 0.12 },
+            { x: 960, y: 205, rot: 2.8, delay: 0.82 },
+            { x: 1365, y: 170, rot: -2.6, delay: 1.50 },
+          ];
       positions.forEach((pos, idx) => {
         const card = dom.slamCards[idx];
+        if (!isExamShot && idx >= papers.length) {
+          card.style.opacity = '0';
+          return;
+        }
         const rawInfo = papers[idx % papers.length];
         const info = typeof rawInfo === 'string'
           ? { label: '', score: rawInfo }
           : (rawInfo || { label: '', score: '' });
         const sheetImg = card.querySelector('.sheet-img');
-        setImgSrc(sheetImg, sheetSrc);
+        if (sheetSrc) {
+          card.classList.remove('generic-report');
+          setImgSrc(sheetImg, sheetSrc);
+        } else {
+          card.classList.add('generic-report');
+        }
         const badgeEl = card.querySelector('.slam-badge');
         const labelTxt = String(info.label || info.title || '').trim();
         badgeEl.textContent = labelTxt;
@@ -2050,6 +2113,28 @@
       const cardIn = easeOutBack(Math.min(1, (localT - 0.12) / 0.45), 1.1);
       dom.propCard.style.opacity = `${clamp01((localT - 0.1) / 0.3).toFixed(3)}`;
       dom.propCard.style.transform = `translate3d(${lerp(80, 0, clamp01(cardIn)).toFixed(2)}px, 0px, 0)`;
+
+      // Keep a compact side character/speaker reaction visible alongside the prop (never disembodied voices on a static prop)
+      const activeSpkId = (speakerState.activeSpeaker && speakerState.activeSpeaker !== 'narrator') ? speakerState.activeSpeaker : '';
+      const sideCharId = (activeSpkId && STATE.charMap[activeSpkId])
+        ? activeSpkId
+        : (chars[0] ? chars[0].id : '');
+      if (sideCharId && STATE.charMap[sideCharId]) {
+        const sEl = dom.heroChars[0];
+        const fS = speakerState.getCharFocus(sideCharId);
+        const brS = computeOrganicBreathing(localT, 0.3);
+        const scX = fS.focusScale * fS.popScale;
+        const scY = scX * brS.scaleY;
+        setImgSrc(sEl, resolveChar(sideCharId, fS.emotion));
+        sEl.style.left = '';
+        sEl.style.right = '24px';
+        sEl.style.bottom = '-80px';
+        sEl.style.height = '560px';
+        sEl.style.opacity = `${(clamp01(localT / 0.30) * fS.exitOpacity).toFixed(3)}`;
+        sEl.style.filter = `brightness(${fS.brightness.toFixed(3)}) saturate(${fS.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(14, 9, 5, 0.42))`;
+        sEl.style.transform = `translate3d(${fS.exitDx.toFixed(2)}px, ${(-brS.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)})`;
+        charAnchors[sideCharId] = { x: 1680, y: 540 };
+      }
     }
 
     // Visual Director: stage dynamic per-line 04_props/*.png on non-prop_closeup shots right at the exact beat mentioned
@@ -2060,16 +2145,24 @@
         const pEl = dom.heroProps[1];
         const beatDt = Math.max(0, tGlobal - speakerState.activeCueStart);
         const popIn = easeOutBack(clamp01(beatDt / 0.32), 1.2);
-        const pos = speakerState.activeCue.prop_position || 'center_desk';
+        let pos = speakerState.activeCue.prop_position || 'center_desk';
+        const isSoloCenterChar = (chars.length === 1 && (!chars[0].slot || chars[0].slot === 'center'));
+        if (pos === 'center_desk' && isSoloCenterChar) {
+          // Never overlap a solo centered character's chest/tie: shift to clean lower-right badge slot
+          pos = 'right';
+        }
         setImgSrc(pEl, beatPropSrc);
         pEl.style.bottom = '160px';
-        pEl.style.height = '265px';
+        pEl.style.height = isSoloCenterChar ? '235px' : '265px';
         if (pos === 'left') {
-          pEl.style.left = '130px';
+          pEl.style.left = '120px';
+          pEl.style.right = '';
         } else if (pos === 'right') {
-          pEl.style.right = '130px';
+          pEl.style.right = '120px';
+          pEl.style.left = '';
         } else {
           pEl.style.left = '50%';
+          pEl.style.right = '';
         }
         pEl.style.opacity = `${clamp01(beatDt / 0.18).toFixed(3)}`;
         const xOff = pos === 'center_desk' ? `calc(-50% + ${(-camX * 0.9).toFixed(2)}px)` : '0px';
@@ -2077,28 +2170,61 @@
       }
     }
 
-    // Visual Director: per-line subtle camera motion (zoom_in_tension, micro_shake_shock, slow_push, gentle_pan)
-    if (speakerState.activeCue && speakerState.activeCue.camera_motion && speakerState.activeCue.camera_motion !== 'none') {
-      const cm = speakerState.activeCue.camera_motion;
+    // Visual Director: optional per-beat dynamic_bg with smooth ~0.25s crossfade
+    if (speakerState.activeCue && speakerState.activeCue.dynamic_bg) {
+      const dynBgSrc = STATE.bgMap[speakerState.activeCue.dynamic_bg];
+      if (dynBgSrc) {
+        const beatDt = Math.max(0, tGlobal - speakerState.activeCueStart);
+        const fadeP = easeInOutSine(clamp01(beatDt / 0.25));
+        setImgSrc(dom.bgImg, dynBgSrc);
+        dom.bgImg.style.opacity = `${lerp(0.72, 1.0, fadeP).toFixed(3)}`;
+      }
+    } else {
+      dom.bgImg.style.opacity = '1';
+    }
+
+    // Visual Director: per-line camera_motion + camera_preset (wide, medium, closeup_speaker, two_shot, pan_left, pan_right, dramatic_zoom)
+    if (speakerState.activeCue) {
+      const cm = speakerState.activeCue.camera_motion || 'none';
+      const cp = speakerState.activeCue.camera_preset || '';
       const beatDt = Math.max(0, tGlobal - speakerState.activeCueStart);
       const beatDur = Math.max(0.4, speakerState.activeCueEnd - speakerState.activeCueStart);
       const beatP = clamp01(beatDt / beatDur);
       let extraTx = 0;
       let extraTy = 0;
       let extraScale = 1.0;
+      if (cp === 'wide') {
+        extraScale *= 0.97;
+      } else if (cp === 'medium') {
+        extraScale *= 1.025;
+      } else if (cp === 'closeup_speaker') {
+        extraScale *= lerp(1.04, 1.10, easeInOutSine(beatP));
+        if (speakerState.activeSpeaker && charAnchors[speakerState.activeSpeaker]) {
+          const ax = charAnchors[speakerState.activeSpeaker].x;
+          extraTx += ax < 960 ? 22.0 : (ax > 960 ? -22.0 : 0.0);
+        }
+      } else if (cp === 'two_shot') {
+        extraScale *= 1.01;
+      } else if (cp === 'pan_left') {
+        extraTx += lerp(16.0, -16.0, easeInOutSine(beatP));
+      } else if (cp === 'pan_right') {
+        extraTx += lerp(-16.0, 16.0, easeInOutSine(beatP));
+      } else if (cp === 'dramatic_zoom') {
+        extraScale *= lerp(1.03, 1.12, easeInOutSine(beatP));
+      }
       if (cm === 'micro_shake_shock' && beatDt < 0.55) {
         const decay = Math.exp(-beatDt * 7.5);
-        extraTx = Math.sin(beatDt * 44.0) * 11.0 * decay;
-        extraTy = Math.cos(beatDt * 38.0) * 7.0 * decay;
-        extraScale = 1.0 + 0.03 * decay;
+        extraTx += Math.sin(beatDt * 44.0) * 11.0 * decay;
+        extraTy += Math.cos(beatDt * 38.0) * 7.0 * decay;
+        extraScale *= 1.0 + 0.03 * decay;
       } else if (cm === 'zoom_in_tension') {
-        extraScale = lerp(1.0, 1.065, easeInOutSine(beatP));
+        extraScale *= lerp(1.0, 1.055, easeInOutSine(beatP));
       } else if (cm === 'slow_push') {
-        extraScale = lerp(1.0, 1.032, easeInOutSine(beatP));
+        extraScale *= lerp(1.0, 1.028, easeInOutSine(beatP));
       } else if (cm === 'gentle_pan') {
-        extraTx = lerp(-12.0, 12.0, easeInOutSine(beatP));
+        extraTx += lerp(-12.0, 12.0, easeInOutSine(beatP));
       }
-      if (extraTx !== 0 || extraTy !== 0 || extraScale !== 1.0) {
+      if (extraTx !== 0 || extraTy !== 0 || Math.abs(extraScale - 1.0) > 0.0005) {
         const curTf = dom.camRig.style.transform || '';
         dom.camRig.style.transform = `${curTf} translate3d(${extraTx.toFixed(2)}px, ${extraTy.toFixed(2)}px, 0) scale(${extraScale.toFixed(4)})`.trim();
       }

@@ -817,5 +817,231 @@ SHOT [id=ch01_s03 | template=two_shot_dialogue | bg=classroom_day | speaker=hia_
             self.assertTrue(any("จบก่อนเนื้อหาหลัก" in x for x in issues_short))
 
 
+class TestMode12ForensicAuditUpgrades(unittest.TestCase):
+    """Regression tests for S02_DAY01 forensic audit fixes & longform drama upgrades."""
+
+    def test_multiline_speaker_blocks_and_table_separator_stripping(self) -> None:
+        from engine.cutout_drama import audio_mixer as am12
+        from engine.cutout_drama import scene_renderer as sr12
+        from engine.cutout_drama import story_writer as sw
+
+        manifest = sw.load_manifest()
+        md = """# ข่าวด่วนพันล้าน
+> CAST: {"id": "news_anchor", "name": "ผู้ประกาศข่าว", "gender": "female", "emotions": ["neutral"]}
+> CAST: {"id": "pond_ceo", "name": "ปอนด์ซีอีโอ", "gender": "male", "emotions": ["smirk"]}
+
+## Chapter 1: เปิดฉากข่าว [bgm=news_broadcast]
+
+|---|---|---|
+SHOT [id=ch01_s01 | template=prop_closeup | bg=classroom_day | speaker=news_anchor | chars=pond_ceo:smirk@center | props= | bgm=news_broadcast | sfx=news_intro_chime]
+[news_anchor|dialogue|neutral]
+ข่าวด่วนธุรกิจวันนี้ นักธุรกิจหนุ่มวัยยี่สิบสองปีปิดดีลพันล้านสำเร็จ
+|---|---|---|
+[pond_ceo|dialogue|smirk]
+นี่แค่จุดเริ่มต้นเท่านั้นครับ
+"""
+        bible = sw.parse_script_markdown(md, manifest=manifest)
+        shot = bible["chapters"][0]["shots"][0]
+        self.assertEqual(shot["bgm"], "news_broadcast")
+        self.assertEqual(shot["sfx"], "news_intro_chime")
+        self.assertEqual(len(shot["lines"]), 2)
+        self.assertEqual(shot["lines"][0]["speaker"], "news_anchor")
+        self.assertEqual(shot["lines"][0]["type"], "dialogue")
+        self.assertIn("ข่าวด่วนธุรกิจวันนี้", shot["lines"][0]["text"])
+        self.assertNotIn("[news_anchor", shot["lines"][0]["text"])
+        self.assertNotIn("---", shot["narration"])
+        self.assertEqual(shot["lines"][1]["speaker"], "pond_ceo")
+        self.assertEqual(shot["lines"][1]["emotion"], "smirk")
+
+        # Defense-in-depth in audio_mixer and scene_renderer
+        disp, tts = am12.split_mode12_display_and_tts("[news_anchor|dialogue|neutral] |---|---| ข่าวด่วนวันนี้")
+        self.assertNotIn("[news_anchor", disp)
+        self.assertNotIn("---", disp)
+        self.assertNotIn("[news_anchor", tts)
+        cap = sr12.derive_dynamic_prop_caption(
+            {"props": ["luxury_necktie"], "narration": "[pond_ceo|dialogue|smirk] |---|---| ปิดดีลพันล้านสำเร็จ"}
+        )
+        self.assertNotIn("[pond_ceo", cap["subline"])
+        self.assertNotIn("---", cap["subline"])
+
+    def test_distinct_female_voices_and_voice_only_offscreen_cast(self) -> None:
+        from engine.cutout_drama import audio_mixer as am12
+        from engine.cutout_drama import run_mode12 as rm12
+
+        # Register female & male S02 cast
+        v_news = am12.register_dynamic_cast_voice("news_anchor", "female", name="ผู้ประกาศข่าว")
+        v_nuch = am12.register_dynamic_cast_voice("je_nuch", "female", name="เจ๊นุช")
+        v_mint = am12.register_dynamic_cast_voice("mint", "female", name="มิ้นท์")
+        v_pond = am12.register_dynamic_cast_voice("pond_student", "male", name="ปอนด์")
+        v_ceo = am12.register_dynamic_cast_voice("pond_ceo", "male", name="ปอนด์ซีอีโอ")
+        v_krit = am12.register_dynamic_cast_voice("hia_krit", "male", name="เฮียกฤต")
+
+        self.assertEqual(v_news["gender"], "female")
+        self.assertEqual(v_nuch["gender"], "female")
+        self.assertEqual(v_mint["gender"], "female")
+        self.assertEqual(len({v_news["voice"], v_nuch["voice"], v_mint["voice"]}), 3)
+        self.assertIn(v_news["voice"], ("Kore", "Leda", "Aoede"))
+        self.assertEqual(v_pond["gender"], "male")
+        self.assertEqual(v_ceo["gender"], "male")
+        self.assertEqual(v_krit["gender"], "male")
+
+        # Voice-only off-screen news_anchor (not in any shot's chars=) must NOT trigger sprite generation
+        with tempfile.TemporaryDirectory() as td:
+            asset_root = Path(td) / "cutout_drama"
+            asset_root.mkdir(parents=True, exist_ok=True)
+            manifest = {"characters": [], "backgrounds": [], "props": []}
+            bible = {
+                "cast": [
+                    {"id": "news_anchor", "name": "ผู้ประกาศข่าว", "gender": "female", "emotions": ["neutral"]},
+                ],
+                "chapters": [
+                    {
+                        "chapter_id": 1,
+                        "shots": [
+                            {
+                                "shot_id": "ch01_s01",
+                                "characters": [],
+                                "lines": [{"speaker": "news_anchor", "type": "dialogue", "emotion": "neutral", "text": "ข่าวด่วน"}],
+                            }
+                        ],
+                    }
+                ],
+            }
+            resolved = rm12._ensure_missing_cast_sprites(bible, manifest, asset_root, upload_to_bank=False)
+            self.assertNotIn("news_anchor", resolved)
+            self.assertFalse(any(c.get("id") == "news_anchor" for c in manifest["characters"]))
+
+    def test_strict_exit_guard_blocks_exiting_upcoming_speaker_or_crowds(self) -> None:
+        from engine.cutout_drama import visual_director as vd
+
+        manifest = {
+            "characters": [
+                {"id": "pond_student", "name_th": "ปอนด์", "emotions": {"neutral": {"path": "a.png"}}},
+                {"id": "je_nuch", "name_th": "เจ๊นุช", "emotions": {"neutral": {"path": "b.png"}, "angry": {"path": "c.png"}}},
+            ],
+            "props": [],
+            "backgrounds": [{"id": "uni_foodshop_busy", "path": "backgrounds/uni_foodshop_busy.jpg"}],
+        }
+        bible = {
+            "chapters": [
+                {
+                    "chapter_id": 1,
+                    "title": "ร้านข้าว",
+                    "shots": [
+                        {
+                            "shot_id": "ch01_s03",
+                            "template": "two_shot_dialogue",
+                            "bg": "uni_foodshop_busy",
+                            "characters": [
+                                {"id": "pond_student", "emotion": "neutral", "slot": "left"},
+                                {"id": "je_nuch", "emotion": "neutral", "slot": "right"},
+                            ],
+                            "props": [],
+                            "lines": [
+                                {"speaker": "narrator", "type": "narration", "emotion": "neutral", "text": "ลูกค้าเดินออกจากร้านกันหมดเพราะรอนาน"},
+                                {"speaker": "je_nuch", "type": "dialogue", "emotion": "angry", "text": "เห็นไหม ปอนด์ ลูกค้าหนีหมดแล้ว"},
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+        inventory = {
+            "props": [],
+            "characters": {
+                "pond_student": {"name_th": "ปอนด์", "emotions": ["neutral"]},
+                "je_nuch": {"name_th": "เจ๊นุช", "emotions": ["neutral", "angry"]},
+            },
+            "backgrounds": ["uni_foodshop_busy"],
+        }
+        plan = vd.build_offline_visual_plan(bible, inventory)
+        beats = plan["shots"]["ch01_s03"]["beats"]
+        # je_nuch MUST NOT be exited on line 0 because she speaks on line 1 (and line 0 only mentions customers leaving)
+        self.assertEqual(beats[0]["character_events"], [])
+        self.assertEqual(beats[0]["exited_chars"], [])
+        # Per-beat camera_preset must be populated
+        self.assertIn(beats[0]["camera_preset"], ("wide", "medium", "closeup_speaker", "two_shot", "pan_left", "pan_right", "dramatic_zoom"))
+
+        # Even if LLM tries to exit je_nuch on line 0, _merge_llm_visual_plan MUST block it!
+        fake_llm = {
+            "shots": {
+                "ch01_s03": {
+                    "beats": [
+                        {
+                            "line_index": 0,
+                            "character_events": [{"id": "je_nuch", "action": "exit", "direction": "right"}],
+                            "camera_preset": "closeup_speaker",
+                            "dynamic_bg": "uni_foodshop_busy",
+                        }
+                    ],
+                }
+            }
+        }
+        merged = vd.sanitize_visual_plan(fake_llm, bible, inventory)
+        merged_b0 = merged["shots"]["ch01_s03"]["beats"][0]
+        self.assertEqual(merged_b0["character_events"], [])
+        self.assertEqual(merged_b0["exited_chars"], [])
+        self.assertEqual(merged_b0["camera_preset"], "closeup_speaker")
+        self.assertEqual(merged_b0["dynamic_bg"], "uni_foodshop_busy")
+
+    def test_bgm_and_news_sfx_resolution(self) -> None:
+        from engine.cutout_drama import BGM_MOODS, SFX_CUES
+        from engine.cutout_drama import audio_mixer as am12
+
+        for mood in (
+            "news_broadcast",
+            "grand_documentary",
+            "comedy_quirky",
+            "tension_light",
+            "busy_street",
+            "warm_acoustic",
+            "negotiation_pulse",
+            "upbeat_hustle",
+            "cliffhanger_sting",
+            "emotional_triumph",
+            "corporate_epic",
+        ):
+            self.assertIn(mood, BGM_MOODS)
+            self.assertIn(mood, am12.BGM_MOOD_POOL)
+
+        for cue in (
+            "news_intro_chime",
+            "camera_shutter",
+            "phone_ping",
+            "shop_bell",
+            "page_flip",
+            "pen_sign",
+            "cash_register",
+            "footsteps",
+            "slam_impact",
+        ):
+            self.assertIn(cue, SFX_CUES)
+            wav_p = Path("assets/audio/sfx") / f"{cue}.wav"
+            self.assertTrue(wav_p.is_file() and wav_p.stat().st_size > 1000, f"Missing SFX WAV: {wav_p}")
+            samples = am12.synthesize_sfx(cue)
+            self.assertGreater(len(samples), 1000)
+
+    def test_cf_flux_signature_and_template_non_exam_guards(self) -> None:
+        import inspect
+        import sys as _sys
+
+        _sc = str(Path(__file__).resolve().parents[1] / "scripts")
+        if _sc not in _sys.path:
+            _sys.path.insert(0, _sc)
+        import shared_media_core as smc
+
+        sig = inspect.signature(smc.generate_cf_flux_only)
+        self.assertIn("target_size", sig.parameters)
+        self.assertIn("width", sig.parameters)
+        self.assertIn("height", sig.parameters)
+
+        # Verify template.html contains non-exam generic-report card, prop_closeup side char, solo-center prop shift, & camera_preset
+        tpl_html = (Path(__file__).resolve().parents[1] / "engine" / "cutout_drama" / "template.html").read_text(encoding="utf-8")
+        self.assertIn("generic-report", tpl_html)
+        self.assertIn("isSoloCenterChar", tpl_html)
+        self.assertIn("camera_preset", tpl_html)
+        self.assertIn("dynamic_bg", tpl_html)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
