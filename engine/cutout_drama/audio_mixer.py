@@ -44,14 +44,20 @@ except ImportError:
 from . import REPO_ROOT
 from ..shared_voice_sub import (
     BLOCK_CUE_BREAK,
+    CHARACTER_VOICE_MAP,
     DEFAULT_SUB_BLOCK_SIZE,
     DEFAULT_VOICE_MODE,
     MALE_PITCH_GATE_MAX_HZ,
+    build_tts_cache_key,
+    check_voice_pitch_qc,
+    estimate_p90_f0_hz,
     force_slice_audio_by_timestamps,
     normalize_voice_mode,
+    resolve_fallback_voices as _shared_resolve_fallback_voices,
     resolve_grounded_male_retry_voices as _shared_resolve_grounded_male_retry_voices,
     resolve_male_f0_ceiling as _shared_resolve_male_f0_ceiling,
     slice_block_audio_to_cues,
+    sync_subtitles_to_audio_durations,
     synthesize_speaker_block_with_fallback,
     wrap_thai_subtitle_lines,
 )
@@ -113,6 +119,27 @@ GEMINI_VOICE_CAST: Dict[str, Dict[str, str]] = {
         "gender": "female",
         "persona": "warm Thai mother",
         "style_hint": "warm caring mother",
+    },
+    "pond_student": {
+        "voice": CHARACTER_VOICE_MAP["pond_student"]["voice"],
+        "fallback_voice": CHARACTER_VOICE_MAP["pond_student"]["fallback"],
+        "gender": "male",
+        "persona": "grounded young Thai male student",
+        "style_hint": "grounded male student",
+    },
+    "pond_ceo": {
+        "voice": CHARACTER_VOICE_MAP["pond_ceo"]["voice"],
+        "fallback_voice": CHARACTER_VOICE_MAP["pond_ceo"]["fallback"],
+        "gender": "male",
+        "persona": "calm grounded Thai male CEO",
+        "style_hint": "calm confident CEO",
+    },
+    "news_anchor": {
+        "voice": CHARACTER_VOICE_MAP["news_anchor"]["voice"],
+        "fallback_voice": CHARACTER_VOICE_MAP["news_anchor"]["fallback"],
+        "gender": "female",
+        "persona": "crisp Thai female news anchor",
+        "style_hint": "crisp female news anchor",
     },
 }
 
@@ -253,6 +280,9 @@ VOICE_CAST: Dict[str, Dict[str, str]] = {
     "ton": {"voice": "th-TH-NiwatNeural", "rate": "+14%", "pitch": "+5Hz"},
     "kru_somchai": {"voice": "th-TH-NiwatNeural", "rate": "+4%", "pitch": "-7Hz"},
     "mom": {"voice": "th-TH-PremwadeeNeural", "rate": "+2%", "pitch": "-2Hz"},
+    "pond_student": {"voice": "th-TH-NiwatNeural", "rate": "+10%", "pitch": "+0Hz"},
+    "pond_ceo": {"voice": "th-TH-NiwatNeural", "rate": "+6%", "pitch": "-4Hz"},
+    "news_anchor": {"voice": "th-TH-PremwadeeNeural", "rate": "+8%", "pitch": "+0Hz"},
 }
 
 BGM_MOOD_POOL: Dict[str, List[str]] = {
@@ -377,11 +407,15 @@ def resolve_line_speaker_and_voice(
 ) -> Tuple[str, str]:
     """
     Enforce strict narrator vs. dialogue voice mapping:
-    - Any `narration` line ALWAYS maps to `speaker="narrator"` (`Puck`).
-    - Character voices (`Aoede`, `Fenrir`, `Charon`, `Leda`) are ONLY used for spoken `dialogue`.
+    - `news_anchor` ALWAYS resolves to female voice `Kore` (fallback `Aoede`), even on opening
+      lines tagged `narration`, so lines like `"สวัสดีค่ะ"` never fall back to a male narrator.
+    - Any other `narration` line ALWAYS maps to `speaker="narrator"` (`Puck`).
+    - Character voices (`Aoede`, `Fenrir`, `Charon`, `Leda`, `Kore`, `Orus`) are used for `dialogue`.
     """
     t_low = str(line_type or "narration").strip().lower()
     s_low = str(speaker or "narrator").strip().lower()
+    if s_low == "news_anchor":
+        return "news_anchor", GEMINI_VOICE_CAST["news_anchor"]["voice"]
     if t_low == "narration" or s_low == "narrator" or s_low not in GEMINI_VOICE_CAST:
         return "narrator", GEMINI_VOICE_CAST["narrator"]["voice"]
     return s_low, GEMINI_VOICE_CAST[s_low]["voice"]
@@ -391,8 +425,8 @@ _PREFERRED_DYNAMIC_VOICES: Dict[str, Tuple[str, str]] = {
     "news_anchor": ("Kore", "female"),
     "je_nuch": ("Leda", "female"),
     "mint": ("Aoede", "female"),
-    "pond_student": ("Fenrir", "male"),
-    "pond_ceo": ("Orus", "male"),
+    "pond_student": ("Charon", "male"),
+    "pond_ceo": ("Charon", "male"),
     "hia_krit": ("Charon", "male"),
 }
 
@@ -472,9 +506,13 @@ def bind_line_voice_state(
             "determined", "serious", "thinking", "talk", raw_emo,
         }
         eff_valid = {cid: set(default_emos) for cid in GEMINI_VOICE_CAST}
+    raw_spk = str(raw_d.get("speaker") or "").strip().lower()
     enforced = enforce_narrator_speaker_rule(raw_d, valid_chars=eff_valid)
     ln_type = str(enforced["type"]).strip().lower()
-    ln_speaker, voice_id = resolve_line_speaker_and_voice(enforced["speaker"], line_type=ln_type)
+    if raw_spk == "news_anchor":
+        ln_speaker, voice_id = resolve_line_speaker_and_voice("news_anchor", line_type=ln_type)
+    else:
+        ln_speaker, voice_id = resolve_line_speaker_and_voice(enforced["speaker"], line_type=ln_type)
     cast_cfg = GEMINI_VOICE_CAST.get(ln_speaker, GEMINI_VOICE_CAST["narrator"])
     edge_cfg = VOICE_CAST.get(ln_speaker, VOICE_CAST["narrator"])
     gender = str(cast_cfg.get("gender") or "male").strip().lower()
@@ -504,14 +542,11 @@ def compute_line_tts_cache_key(
     text: str,
 ) -> Tuple[str, str]:
     """
-    Compute deterministic line-level TTS cache key `(cache_stem, sha256_hex)` keyed by
-    `(shot_id, line_idx, sha256(voice + text))` so editing 1 line in script.md only regenerates that line.
+    Compute deterministic line-level TTS cache key `(cache_stem, sha256_hex)` explicitly
+    including the resolved voice name (`Charon`, `Kore`, etc.) in both stem and digest so
+    stale cached `Fenrir`/`Puck` WAVs are never reused after switching voices.
     """
-    clean_sid = re.sub(r"[^A-Za-z0-9_-]+", "_", str(shot_id or "shot")).strip("_") or "shot"
-    norm_voice = str(voice_id or "").strip()
-    norm_text = str(text or "").strip()
-    digest = hashlib.sha256(f"verbatim_v2|{norm_voice}|{norm_text}".encode("utf-8")).hexdigest()
-    return f"{clean_sid}_l{int(line_idx):02d}_{digest[:16]}", digest
+    return build_tts_cache_key(shot_id, line_idx, voice_id, text, salt="verbatim_v2")
 
 
 def get_gemini_api_keys(env: Optional[Dict[str, str]] = None) -> List[str]:
@@ -1404,23 +1439,41 @@ def _estimate_mode12_wav_f0(wav_path: Path, expected_gender: str = "") -> float:
     return float(_qc.estimate_median_f0_hz(wav_path, expected_gender=expected_gender))
 
 
+def _estimate_mode12_wav_p90_f0(wav_path: Path, expected_gender: str = "") -> float:
+    """Measure P90 voiced F0 (Hz) for a synthesized Mode 12 WAV to catch short high-pitched spikes."""
+    return float(estimate_p90_f0_hz(wav_path, expected_gender=expected_gender))
+
+
 def _check_mode12_wav_qc(
     wav_path: Path,
     clean_text: str,
     expected_gender: str = "",
     male_f0_max_hz: float = MALE_PITCH_GATE_MAX_HZ,
 ) -> Tuple[bool, str, float]:
-    """Validate synthesized Mode 12 WAV via `audiobook_qc_agent._analyze_wav_health(..., qc_profile='MODE12')`."""
+    """
+    Validate synthesized Mode 12 WAV via `audiobook_qc_agent._analyze_wav_health(..., qc_profile='MODE12')`
+    AND enforce **P90 F0** pitch QC so short high-pitched spikes are caught and retried reliably.
+    """
     _ensure_scripts_on_path()
     import audiobook_qc_agent as _qc
 
-    return _qc._analyze_wav_health(
+    ok_health, reason_health, dur = _qc._analyze_wav_health(
         wav_path,
         clean_text,
         qc_profile="MODE12",
         expected_gender=expected_gender,
         male_f0_max_hz=male_f0_max_hz,
     )
+    if not ok_health:
+        return ok_health, reason_health, dur
+    ok_pitch, reason_pitch, _p90_hz = check_voice_pitch_qc(
+        wav_path,
+        expected_gender=expected_gender,
+        male_f0_max_hz=male_f0_max_hz,
+    )
+    if not ok_pitch:
+        return False, reason_pitch, dur
+    return True, "OK", dur
 
 
 def _resolve_mode12_expected_gender(speaker: str) -> str:
@@ -1437,8 +1490,10 @@ def _resolve_mode12_male_f0_ceiling(speaker: str) -> float:
     return _shared_resolve_male_f0_ceiling(speaker, default_max_hz=MALE_PITCH_GATE_MAX_HZ)
 
 
-def _resolve_grounded_male_retry_voices(primary_voice: str) -> List[str]:
+def _resolve_grounded_male_retry_voices(primary_voice: str, speaker: str = "") -> List[str]:
     """Return up to 2 deeper grounded male Gemini voices (`Charon` -> `Orus`, never repeating `Fenrir`)."""
+    if speaker:
+        return _shared_resolve_fallback_voices(speaker, primary_voice, expected_gender="male")
     return _shared_resolve_grounded_male_retry_voices(primary_voice)
 
 
@@ -1459,9 +1514,10 @@ def synthesize_shot_voice(
     """
     Synthesize a single line/shot or coherent `PER_CHAR_BLOCK` take and return (samples_48k, duration_sec, engine_used).
     1) Primary: Gemini TTS (`gemini-3.8-flash-lite-tts`) -> `build_thai_tts_audio_filter` -> `_analyze_wav_health`
-       (including acoustic F0 pitch/gender gate: male <= 190.0 Hz, female >= 155.0 Hz).
-       - If a male line fails F0 ceiling, automatically retries up to 2 times across deeper grounded male voices
+       (including **P90 F0** acoustic pitch/gender gate: male P90 <= 190.0 Hz, female median >= 155.0 Hz).
+       - If a male line fails P90 F0 ceiling, automatically retries up to 2 times across deeper grounded male voices
          (`Charon` -> `Orus`, never repeating `Fenrir`) with pure Thai and pitch-safe `speed=1.0`.
+       - If `news_anchor` fails QC/pitch, retries with her explicit female fallback (`Aoede`) before Edge-TTS.
        - If QC rejects for non-pitch reasons (e.g. prompt-leak duration), retries with pure Thai text (and up to 2
          grounded male retries if that retry hits the male pitch ceiling).
     2) Fallback: Edge-TTS (`th-TH-NiwatNeural` / `th-TH-PremwadeeNeural`) ONLY when `allow_edge_fallback=True`
@@ -1479,14 +1535,19 @@ def synthesize_shot_voice(
     eff_speaker, primary_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
     expected_gender = _resolve_mode12_expected_gender(eff_speaker)
     male_f0_ceiling = _resolve_mode12_male_f0_ceiling(eff_speaker)
-    grounded_male_voices = _resolve_grounded_male_retry_voices(primary_voice)
+    grounded_male_voices = _resolve_grounded_male_retry_voices(primary_voice, speaker=eff_speaker)
+    female_fallback_voices = (
+        _shared_resolve_fallback_voices(eff_speaker, primary_voice, expected_gender="female")
+        if expected_gender == "female"
+        else []
+    )
     last_qc_reason = "tts_unavailable"
 
     def _run_gem_attempt(
         force_pure: bool,
         voice_override: Optional[str] = None,
         post_speed: float = 1.08,
-    ) -> Optional[Tuple[np.ndarray, float, str, bool, str, float]]:
+    ) -> Optional[Tuple[np.ndarray, float, str, bool, str, float, float]]:
         gem_kwargs: Dict[str, Any] = {
             "speaker": eff_speaker,
             "mood": mood,
@@ -1516,14 +1577,15 @@ def synthesize_shot_voice(
         finally:
             raw_wav.unlink(missing_ok=True)
 
-        f0_hz = _estimate_mode12_wav_f0(out_wav, expected_gender=expected_gender)
+        med_f0_hz = _estimate_mode12_wav_f0(out_wav, expected_gender=expected_gender)
+        p90_f0_hz = _estimate_mode12_wav_p90_f0(out_wav, expected_gender=expected_gender)
         ok_qc, qc_reason, _ = _check_mode12_wav_qc(
             out_wav,
             clean,
             expected_gender=expected_gender,
             male_f0_max_hz=male_f0_ceiling,
         )
-        return proc_samples, proc_dur, engine_lbl, ok_qc, qc_reason, f0_hz
+        return proc_samples, proc_dur, engine_lbl, ok_qc, qc_reason, p90_f0_hz, med_f0_hz
 
     def _retry_grounded_male_voices(initial_f0: float, trigger_voice: str) -> Optional[Tuple[np.ndarray, float, str]]:
         nonlocal last_qc_reason
@@ -1531,36 +1593,61 @@ def synthesize_shot_voice(
         prev_voice = trigger_voice
         for idx, g_voice in enumerate(grounded_male_voices, start=1):
             print(
-                f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] ({prev_voice}) median_f0_hz={prev_f0:.1f}Hz > {male_f0_ceiling:.1f}Hz -> retry {idx}/{len(grounded_male_voices)} grounded male voice ({g_voice}, speed=1.0)",
+                f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] ({prev_voice}) p90_f0_hz={prev_f0:.1f}Hz > {male_f0_ceiling:.1f}Hz -> retry {idx}/{len(grounded_male_voices)} grounded male voice ({g_voice}, speed=1.0)",
                 flush=True,
             )
             att_g = _run_gem_attempt(force_pure=True, voice_override=g_voice, post_speed=1.0)
             if att_g is None:
                 continue
-            pg, dg, eg, okg, rg, f0_g = att_g
+            pg, dg, eg, okg, rg, p90_g, med_g = att_g
             if okg:
                 print(
-                    f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({g_voice}) | {dg:.2f}s | median_f0_hz={f0_g:.1f}Hz | QC=OK",
+                    f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({g_voice}) | {dg:.2f}s | p90_f0_hz={p90_g:.1f}Hz | median_f0_hz={med_g:.1f}Hz | QC=OK",
                     flush=True,
                 )
                 return pg, dg, eg
             last_qc_reason = rg
-            prev_f0 = f0_g
+            prev_f0 = p90_g
             prev_voice = g_voice
             out_wav.unlink(missing_ok=True)
             print(
-                f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] grounded retry {idx}/{len(grounded_male_voices)} ({g_voice}) rejected ({rg} | median_f0_hz={f0_g:.1f}Hz)",
+                f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] grounded retry {idx}/{len(grounded_male_voices)} ({g_voice}) rejected ({rg} | p90_f0_hz={p90_g:.1f}Hz | median_f0_hz={med_g:.1f}Hz)",
                 flush=True,
             )
         return None
 
-    # 1) Primary: Gemini TTS + acoustic F0 pitch/gender gate
+    def _retry_female_fallback_voices(initial_f0: float, trigger_voice: str) -> Optional[Tuple[np.ndarray, float, str]]:
+        nonlocal last_qc_reason
+        prev_f0 = initial_f0
+        prev_voice = trigger_voice
+        for idx, f_voice in enumerate(female_fallback_voices, start=1):
+            print(
+                f"  ⚠️ [Mode 12 Female Fallback] {eff_speaker}[{line_type}] ({prev_voice}) p90_f0_hz={prev_f0:.1f}Hz -> retry {idx}/{len(female_fallback_voices)} female voice ({f_voice})",
+                flush=True,
+            )
+            att_f = _run_gem_attempt(force_pure=True, voice_override=f_voice, post_speed=1.0)
+            if att_f is None:
+                continue
+            pf, df, ef, okf, rf, p90_f, med_f = att_f
+            if okf:
+                print(
+                    f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({f_voice}) | {df:.2f}s | p90_f0_hz={p90_f:.1f}Hz | median_f0_hz={med_f:.1f}Hz | QC=OK",
+                    flush=True,
+                )
+                return pf, df, ef
+            last_qc_reason = rf
+            prev_f0 = p90_f
+            prev_voice = f_voice
+            out_wav.unlink(missing_ok=True)
+        return None
+
+    # 1) Primary: Gemini TTS + acoustic P90 F0 pitch/gender gate
     att1 = _run_gem_attempt(force_pure=False)
     if att1 is not None:
-        proc_samples, proc_dur, engine_lbl, ok_qc, qc_reason, f0_hz = att1
+        proc_samples, proc_dur, engine_lbl, ok_qc, qc_reason, f0_hz, med_f0_hz = att1
         if ok_qc:
             print(
-                f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({primary_voice}) | {proc_dur:.2f}s | median_f0_hz={f0_hz:.1f}Hz | QC=OK",
+                f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({primary_voice}) | {proc_dur:.2f}s | p90_f0_hz={f0_hz:.1f}Hz | median_f0_hz={med_f0_hz:.1f}Hz | QC=OK",
                 flush=True,
             )
             return proc_samples, proc_dur, engine_lbl
@@ -1573,15 +1660,15 @@ def synthesize_shot_voice(
                 return rescued
         else:
             print(
-                f"  ⚠️ [Mode 12 Audio QC] {eff_speaker}[{line_type}] rejected ({qc_reason} | median_f0_hz={f0_hz:.1f}Hz) -> retrying pure Thai",
+                f"  ⚠️ [Mode 12 Audio QC] {eff_speaker}[{line_type}] rejected ({qc_reason} | p90_f0_hz={f0_hz:.1f}Hz | median_f0_hz={med_f0_hz:.1f}Hz) -> retrying pure Thai",
                 flush=True,
             )
             att2 = _run_gem_attempt(force_pure=True)
             if att2 is not None:
-                p2, d2, e2, ok2, r2, f0_2 = att2
+                p2, d2, e2, ok2, r2, f0_2, med_2 = att2
                 if ok2:
                     print(
-                        f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({primary_voice} pure) | {d2:.2f}s | median_f0_hz={f0_2:.1f}Hz | QC=OK",
+                        f"  ✅ [Mode 12 Voice QC] {eff_speaker}[{line_type}] ({primary_voice} pure) | {d2:.2f}s | p90_f0_hz={f0_2:.1f}Hz | median_f0_hz={med_2:.1f}Hz | QC=OK",
                         flush=True,
                     )
                     return p2, d2, e2
@@ -1591,10 +1678,18 @@ def synthesize_shot_voice(
                     rescued = _retry_grounded_male_voices(f0_2, f"{primary_voice} pure")
                     if rescued is not None:
                         return rescued
+                elif expected_gender == "female" and female_fallback_voices:
+                    rescued_f = _retry_female_fallback_voices(f0_2, f"{primary_voice} pure")
+                    if rescued_f is not None:
+                        return rescued_f
                 print(
                     f"  ⚠️ [Mode 12 Audio QC] {eff_speaker}[{line_type}] rejected ({last_qc_reason})",
                     flush=True,
                 )
+    elif expected_gender == "female" and female_fallback_voices:
+        rescued_f = _retry_female_fallback_voices(0.0, primary_voice)
+        if rescued_f is not None:
+            return rescued_f
 
     # 2) Optional Edge-TTS fallback (ONLY when allow_edge_fallback=True, OR when RPD fast-fail tripped before any Gemini audio was emitted)
     _pool_sig_now = tuple(sorted(get_gemini_api_keys()))
@@ -1692,33 +1787,23 @@ def build_subtitle_cues(
         chunks = split_thai_subtitle_lines(text, max_chars=max_chars)
     if not chunks:
         return []
-    weights: List[int] = []
-    for c in chunks:
-        spoken_c = prepare_mode12_tts_speech_text(c.replace("\n", " ")) or c
-        spoken_len = len(re.sub(r"\s+", "", spoken_c))
-        weights.append(max(4, spoken_len))
-    total_w = float(sum(weights))
-    cues: List[Dict[str, Any]] = []
-    cursor = float(start_sec)
-    line_end = float(start_sec) + max(0.05, float(voice_dur_sec))
-    for idx, (chunk, w) in enumerate(zip(chunks, weights)):
-        seg_dur = float(voice_dur_sec) * (w / total_w)
-        end = line_end if idx == len(chunks) - 1 else cursor + seg_dur
-        cues.append(
-            {
-                "text": chunk,
-                "display_text": chunk,
-                "start_sec": round(cursor, 3),
-                "end_sec": round(end, 3),
-                "speaker": speaker,
-                "active_speaker": speaker,
-                "type": line_type,
-                "emotion": emotion,
-                "line_index": line_index,
-            }
-        )
-        cursor = end
-    return cues
+    raw_cues = [
+        {
+            "text": chunk,
+            "display_text": chunk,
+            "speaker": speaker,
+            "active_speaker": speaker,
+            "type": line_type,
+            "emotion": emotion,
+            "line_index": line_index,
+        }
+        for chunk in chunks
+    ]
+    return sync_subtitles_to_audio_durations(
+        raw_cues,
+        [max(0.05, float(voice_dur_sec))],
+        start_sec=float(start_sec),
+    )
 
 
 def _resolve_speaker_emotion(shot: Dict[str, Any]) -> str:
@@ -2310,6 +2395,7 @@ def mix_chapter_audio(
             voice_segments.append((l_start, samples))
             shot_line_audio.append((l_start - voice_start, samples))
             ln_f0 = _estimate_mode12_wav_f0(line_wav) if line_wav.exists() else 0.0
+            ln_p90_f0 = _estimate_mode12_wav_p90_f0(line_wav, expected_gender=bound.get("expected_gender", "")) if line_wav.exists() else 0.0
 
             # Schedule inline line-level `[sfx=<sfx_id>]` stingers right at the exact beat of this line
             for inline_ev in bound.get("inline_sfx") or []:
@@ -2333,6 +2419,7 @@ def mix_chapter_audio(
                 "cached": was_cached,
                 "inline_sfx": list(bound.get("inline_sfx") or []),
                 "median_f0_hz": round(ln_f0, 1),
+                "p90_f0_hz": round(ln_p90_f0, 1),
                 "start_sec": round(l_start, 3),
                 "end_sec": round(l_end, 3),
                 "duration_sec": round(v_dur, 3),
