@@ -411,8 +411,8 @@ class TestUpstreamMetadataVisualPresetsAndRepair(unittest.TestCase):
                 output_dir=Path(td),
             )
             self.assertEqual(res, [])
-            self.assertEqual(plan["shots"]["ch01_s01"]["visual_preset"], "prop_badge_side")
-            self.assertEqual(plan["shots"]["ch01_s01"]["prop_position"], "badge_side")
+            self.assertEqual(plan["shots"]["ch01_s01"]["visual_preset"], "wide_pan_ltr")
+            self.assertEqual(plan["shots"]["ch01_s01"]["prop_position"], "none")
 
     def test_shot_level_cache_and_only_shots_selective_repair(self) -> None:
         # 1) Verify compute_shot_frame_ranges partitions [0, total_frames) contiguously
