@@ -45,11 +45,11 @@
       };
     }
 
-    var orbA = makeOrb("cyan", "CYAN", "#22d3ee", "#67e8f9", -135, 0.25);
-    var orbB = makeOrb("magenta", "MAGENTA", "#f472b6", "#fbcfe8", 135, Math.PI - 0.25);
+    var orbA = makeOrb("cyan", "CYAN", "#00f5ff", "#a5f3fc", -135, 0.25);
+    var orbB = makeOrb("magenta", "MAGENTA", "#ff2e97", "#fbcfe8", 135, Math.PI - 0.25);
     var orbs = [orbA, orbB];
 
-    var stars = Core.createStarfield(rt.fxRng, 125, W, H, ["#67e8f9", "#fbcfe8", "#fde047", "#ffffff"]);
+    var stars = Core.createStarfield(rt.fxRng, 140, W, H, ["#67e8f9", "#fbcfe8", "#fde047", "#34d399", "#ffffff"]);
 
     var tReal = 0;
     var phase = "dueling"; // dueling | finished
@@ -67,6 +67,16 @@
     var leadChanges = 0;
     var lastWallAudioT = -1;
     var lastClashAudioT = -1;
+
+    // Cinematic polish state: dynamic 80%+ camera zoom + orb clash starburst flare
+    var camZoom = 1.0;
+    var maxCamZoom = 1.0;
+    var camFocusX = cx;
+    var camFocusY = cy;
+    var clashFlare = 0;
+    var clashX = cx;
+    var clashY = cy;
+    var clashColor = "#fde047";
 
     function orbPct(o) {
       return Core.clamp(((o.r - START_R) / Math.max(1, WIN_R - START_R)) * 100, 0, 100);
@@ -95,10 +105,16 @@
       loser = loseOrb;
       climaxTime = tReal;
       lastConfettiT = 0;
+      clashFlare = 1.0;
+      clashX = winOrb.x;
+      clashY = winOrb.y;
+      clashColor = winOrb.accent;
       rt.particles.addShake(18);
-      rt.particles.burstSparks(loseOrb.x, loseOrb.y, loseOrb.color, 44, 180, 760, 0.78);
-      rt.particles.burstConfetti(winOrb.x, winOrb.y, [winOrb.color, winOrb.accent, "#fde047", "#ffffff"], 150, Math.PI * 2);
-      rt.particles.addShockwave(winOrb.x, winOrb.y, winOrb.r * 0.85, arenaR + 120, winOrb.accent, 11, 0.75);
+      rt.particles.burstSparks(loseOrb.x, loseOrb.y, loseOrb.color, 44, 180, 780, 0.82);
+      rt.particles.burstSparks(winOrb.x, winOrb.y, "#fef08a", 32, 160, 720, 0.72);
+      rt.particles.burstConfetti(winOrb.x, winOrb.y, [winOrb.color, winOrb.accent, "#fde047", "#ffffff"], 160, Math.PI * 2);
+      rt.particles.addShockwave(winOrb.x, winOrb.y, winOrb.r * 0.72, arenaR + 80, "#ffffff", 9, 0.56);
+      rt.particles.addShockwave(winOrb.x, winOrb.y, winOrb.r * 0.88, arenaR + 150, winOrb.accent, 11, 0.78);
       rt.emitEvent({
         t: tReal,
         type: "celebratory_chord",
@@ -110,12 +126,39 @@
       });
     }
 
+    function updateCamera(dtReal) {
+      var pA = orbPct(orbA);
+      var pB = orbPct(orbB);
+      var maxPct = Math.max(pA, pB);
+      var targetZoom = 1.0;
+      var targetFocusX = cx;
+      var targetFocusY = cy;
+
+      if (phase === "dueling" && maxPct >= 80.0) {
+        var zFrac = Core.clamp((maxPct - 80.0) / 20.0, 0, 1);
+        targetZoom = 1.0 + zFrac * 0.14;
+        var leadOrb = orbA.r >= orbB.r ? orbA : orbB;
+        targetFocusX = Core.lerp(cx, leadOrb.x, 0.20 * zFrac);
+        targetFocusY = Core.lerp(cy, leadOrb.y, 0.18 * zFrac);
+      } else if (phase === "finished") {
+        targetZoom = 1.03;
+      }
+
+      var rate = Math.min(1, dtReal * 3.6);
+      camZoom = Core.lerp(camZoom, targetZoom, rate);
+      if (camZoom > maxCamZoom) maxCamZoom = camZoom;
+      camFocusX = Core.lerp(camFocusX, targetFocusX, rate);
+      camFocusY = Core.lerp(camFocusY, targetFocusY, rate);
+    }
+
     function stepPhysics(dtReal) {
       tReal += dtReal;
-      if (arenaFlash > 0) arenaFlash = Math.max(0, arenaFlash - dtReal * 3.8);
+      if (arenaFlash > 0) arenaFlash = Math.max(0, arenaFlash - dtReal * 3.6);
+      if (clashFlare > 0) clashFlare = Math.max(0, clashFlare - dtReal * 4.2);
 
       if (phase !== "dueling") {
         holdTimer += dtReal;
+        updateCamera(dtReal);
         rt.particles.update(dtReal);
         if (holdTimer - lastConfettiT > 0.72 && holdTimer < HOLD_SEC - 0.5 && winner) {
           lastConfettiT = holdTimer;
@@ -204,10 +247,13 @@
               o.bounces++;
               o.pulse = 0.85;
               totalBounces++;
-              arenaFlash = Math.min(1.0, arenaFlash + 0.35);
+              arenaFlash = Math.min(1.0, arenaFlash + 0.38);
 
               if (!rt.headless) {
-                rt.particles.burstSparks(cx + nx * (arenaR - 10), cy + ny * (arenaR - 10), o.color, 10, 120, 440, 0.42);
+                var wx = cx + nx * (arenaR - 10);
+                var wy = cy + ny * (arenaR - 10);
+                rt.particles.burstSparks(wx, wy, o.color, 12, 130, 480, 0.44);
+                rt.particles.addShockwave(wx, wy, 10, 56, o.accent, 3.2, 0.24);
               }
               if (tReal - lastWallAudioT >= 0.045) {
                 lastWallAudioT = tReal;
@@ -273,15 +319,24 @@
             hitter.clashes++;
             hitTarget.clashes++;
             hitter.pulse = 1.0;
-            hitTarget.pulse = 0.7;
+            hitTarget.pulse = 0.78;
             totalClashes++;
 
             var midX = (orbA.x + orbB.x) * 0.5;
             var midY = (orbA.y + orbB.y) * 0.5;
-            rt.particles.addShake(7.5);
+            clashFlare = 1.0;
+            clashX = midX;
+            clashY = midY;
+            clashColor = hitter.accent;
+            arenaFlash = Math.min(1.0, arenaFlash + 0.55);
+            rt.particles.addShake(10.5);
             if (!rt.headless) {
-              rt.particles.burstSparks(midX, midY, "#fde047", 18, 160, 560, 0.48);
-              rt.particles.addShockwave(midX, midY, 18, 92, hitter.accent, 4.5, 0.30);
+              // Multi-layered high-energy clash burst (hot gold-white core + cyan + magenta + twin shockwaves)
+              rt.particles.burstSparks(midX, midY, "#fef08a", 20, 180, 680, 0.56);
+              rt.particles.burstSparks(midX, midY, orbA.color, 12, 140, 560, 0.50);
+              rt.particles.burstSparks(midX, midY, orbB.color, 12, 140, 560, 0.50);
+              rt.particles.addShockwave(midX, midY, 14, 96, "#ffffff", 5.5, 0.26);
+              rt.particles.addShockwave(midX, midY, 22, 152, hitter.color, 6.0, 0.38);
             }
             if (tReal - lastClashAudioT >= 0.08) {
               lastClashAudioT = tReal;
@@ -338,13 +393,14 @@
         }
       }
 
-      // Update pulses & motion ribbons
+      // Update pulses, motion ribbons, and dynamic camera
       for (var ti = 0; ti < orbs.length; ti++) {
         var ot = orbs[ti];
         ot.pulse = Math.max(0, ot.pulse - dtReal * 4.2);
         ot.trailPts.push({ x: ot.x, y: ot.y, r: ot.r * 0.45, c: ot.color });
-        if (ot.trailPts.length > 22) ot.trailPts.shift();
+        if (ot.trailPts.length > 26) ot.trailPts.shift();
       }
+      updateCamera(dtReal);
       rt.particles.update(dtReal);
     }
 
@@ -353,13 +409,14 @@
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
         ctx.lineCap = "round";
+        ctx.lineJoin = "round";
         for (var i = 1; i < o.trailPts.length; i++) {
           var p0 = o.trailPts[i - 1];
           var p1 = o.trailPts[i];
           var f = i / (o.trailPts.length - 1);
-          ctx.globalAlpha = f * f * 0.40;
-          ctx.strokeStyle = o.color;
-          ctx.lineWidth = Math.max(6, p1.r * f * 0.85);
+          ctx.globalAlpha = f * f * 0.52;
+          ctx.strokeStyle = f > 0.72 ? o.accent : o.color;
+          ctx.lineWidth = Math.max(6, p1.r * (0.35 + 0.95 * f));
           ctx.beginPath();
           ctx.moveTo(p0.x, p0.y);
           ctx.lineTo(p1.x, p1.y);
@@ -368,32 +425,49 @@
         ctx.restore();
       }
 
-      var br = o.r * (1 + o.pulse * 0.08);
+      var br = o.r * (1 + o.pulse * 0.09);
+
+      // Additive outer neon aura halo matching ring_escape luminance
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      var aura = ctx.createRadialGradient(o.x, o.y, br * 0.5, o.x, o.y, br * 1.48);
+      aura.addColorStop(0.0, Core.hexToRgba(o.color, 0.34 + o.pulse * 0.20));
+      aura.addColorStop(0.55, Core.hexToRgba(o.color, 0.14));
+      aura.addColorStop(1.0, "rgba(0,0,0,0)");
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, br * 1.48, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
       ctx.save();
       ctx.shadowColor = o.color;
-      ctx.shadowBlur = 32;
+      ctx.shadowBlur = 36 + o.pulse * 14;
       var grad = ctx.createRadialGradient(o.x - br * 0.28, o.y - br * 0.28, br * 0.08, o.x, o.y, br);
       grad.addColorStop(0.0, "#ffffff");
-      grad.addColorStop(0.32, o.accent);
-      grad.addColorStop(0.76, o.color);
-      grad.addColorStop(1.0, Core.hexToRgba(o.color, 0.85));
+      grad.addColorStop(0.28, o.accent);
+      grad.addColorStop(0.72, o.color);
+      grad.addColorStop(1.0, Core.hexToRgba(o.color, 0.90));
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(o.x, o.y, br, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.shadowBlur = 0;
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = "rgba(255,255,255,0.72)";
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = o.pulse > 0.4 ? "#ffffff" : "rgba(255,255,255,0.84)";
       ctx.stroke();
 
       // Clear instant-comprehension percentage inside orb
       var pctTxt = Math.round(orbPct(o)) + "%";
       var fSize = Math.round(Core.clamp(br * 0.48, 18, 66));
-      ctx.fillStyle = "#040814";
       ctx.font = "900 " + fSize + "px " + Core.FONT_DISPLAY;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
+      ctx.lineWidth = Math.max(3, fSize * 0.11);
+      ctx.strokeStyle = "rgba(2, 4, 14, 0.85)";
+      ctx.strokeText(pctTxt, o.x, o.y + 1);
+      ctx.fillStyle = "#ffffff";
       ctx.fillText(pctTxt, o.x, o.y + 1);
       ctx.restore();
     }
@@ -405,6 +479,9 @@
         rt.trackText("CYAN");
         rt.trackText("MAGENTA");
         rt.trackText(Core.WATERMARK_TEXT);
+        if (phase === "dueling" && Math.max(orbPct(orbA), orbPct(orbB)) >= 85.0) {
+          rt.trackText("FINAL CLASH!");
+        }
         if (phase === "finished" && winner) {
           rt.trackText(winner.name + " WINS!");
           rt.trackText("Comment CYAN or MAGENTA!");
@@ -412,39 +489,114 @@
         return;
       }
 
-      // Deep midnight indigo cosmos backdrop
-      var bg = ctx.createRadialGradient(cx, cy - 60, 80, cx, cy, H * 0.78);
-      bg.addColorStop(0.0, "#17113b");
-      bg.addColorStop(0.48, "#0b0a22");
-      bg.addColorStop(1.0, "#04040e");
+      // Deep high-contrast obsidian-indigo cosmos backdrop
+      var bg = ctx.createRadialGradient(cx, cy - 60, 60, cx, cy, H * 0.78);
+      bg.addColorStop(0.0, "#120a33");
+      bg.addColorStop(0.46, "#07061a");
+      bg.addColorStop(1.0, "#020208");
       ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+
+      // Dual neon ambient side nebulas for expanded palette contrast
+      var nebL = ctx.createRadialGradient(cx - 280, cy, 20, cx - 280, cy, 560);
+      nebL.addColorStop(0, "rgba(0, 245, 255, 0.13)");
+      nebL.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = nebL;
+      ctx.fillRect(0, 0, W, H);
+
+      var nebR = ctx.createRadialGradient(cx + 280, cy, 20, cx + 280, cy, 560);
+      nebR.addColorStop(0, "rgba(255, 46, 151, 0.13)");
+      nebR.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = nebR;
       ctx.fillRect(0, 0, W, H);
 
       Core.drawStarfield(ctx, stars, tReal);
 
       var sh = rt.particles.getShake();
       ctx.save();
-      ctx.translate(sh.x, sh.y);
+      // Clip playfield strictly below Top HUD so dynamic 80%+ camera zoom never covers header pills
+      ctx.beginPath();
+      ctx.rect(0, hudBottom - 16, W, H - hudBottom + 16);
+      ctx.clip();
 
-      // Glowing circular duel ring
+      ctx.translate(camFocusX + sh.x, camFocusY + sh.y);
+      ctx.scale(camZoom, camZoom);
+      ctx.translate(-camFocusX, -camFocusY);
+
+      // Offscreen comet trail buffer (matching ring_escape neon trail depth)
+      if (rt.trail) {
+        rt.trail.fade(0.16);
+        var tc = rt.trail.ctx;
+        if (tc && phase === "dueling") {
+          tc.save();
+          tc.globalCompositeOperation = "lighter";
+          for (var tri = 0; tri < orbs.length; tri++) {
+            var to = orbs[tri];
+            tc.shadowColor = to.color;
+            tc.shadowBlur = 18;
+            tc.fillStyle = Core.hexToRgba(to.color, 0.36);
+            tc.beginPath();
+            tc.arc(to.x, to.y, Math.min(to.r * 0.65, 52), 0, Math.PI * 2);
+            tc.fill();
+          }
+          tc.restore();
+        }
+        rt.trail.composite(ctx, 0.82);
+      }
+
+      // Glowing high-contrast circular duel ring + additive white inner core
       ctx.save();
       var ringGrad = ctx.createLinearGradient(cx - arenaR, cy, cx + arenaR, cy);
-      ringGrad.addColorStop(0, "#22d3ee");
-      ringGrad.addColorStop(0.5, "#a78bfa");
-      ringGrad.addColorStop(1, "#f472b6");
+      ringGrad.addColorStop(0.0, "#00f5ff");
+      ringGrad.addColorStop(0.35, "#38bdf8");
+      ringGrad.addColorStop(0.65, "#c084fc");
+      ringGrad.addColorStop(1.0, "#ff2e97");
       ctx.shadowColor = arenaFlash > 0.25 ? "#ffffff" : "#818cf8";
-      ctx.shadowBlur = 24 + arenaFlash * 18;
-      ctx.strokeStyle = arenaFlash > 0.55 ? "#ffffff" : ringGrad;
-      ctx.lineWidth = 12;
+      ctx.shadowBlur = 30 + arenaFlash * 22;
+      ctx.strokeStyle = arenaFlash > 0.58 ? "#ffffff" : ringGrad;
+      ctx.lineWidth = 13;
       ctx.beginPath();
       ctx.arc(cx, cy, arenaR, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Subtle inner arena fill
+      // Darker inner arena fill for vivid neon pop
       ctx.shadowBlur = 0;
-      ctx.fillStyle = "rgba(8, 12, 30, 0.58)";
+      ctx.fillStyle = "rgba(3, 5, 16, 0.72)";
       ctx.fill();
+
+      // Crisp additive white inner ring highlight (matching ring_escape)
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = "rgba(255,255,255,0.58)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, arenaR, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
+
+      // Subtle proximity energy arc right before orb-vs-orb clash
+      if (phase === "dueling") {
+        var pdx = orbB.x - orbA.x;
+        var pdy = orbB.y - orbA.y;
+        var pDist = Math.hypot(pdx, pdy);
+        var thresh = (orbA.r + orbB.r) * 1.42;
+        if (pDist < thresh && pDist > 1) {
+          var prox = 1 - Core.clamp((pDist - (orbA.r + orbB.r)) / (thresh - (orbA.r + orbB.r)), 0, 1);
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.globalAlpha = prox * 0.55;
+          var arcGrad = ctx.createLinearGradient(orbA.x, orbA.y, orbB.x, orbB.y);
+          arcGrad.addColorStop(0, orbA.color);
+          arcGrad.addColorStop(0.5, "#fef08a");
+          arcGrad.addColorStop(1, orbB.color);
+          ctx.strokeStyle = arcGrad;
+          ctx.lineWidth = 4 + prox * 6;
+          ctx.beginPath();
+          ctx.moveTo(orbA.x, orbA.y);
+          ctx.lineTo(orbB.x, orbB.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
 
       // Draw both orbs (loser shatters on climax)
       if (phase === "dueling") {
@@ -452,6 +604,35 @@
         drawOrb(ctx, orbB);
       } else if (winner) {
         drawOrb(ctx, winner);
+      }
+
+      // Electric clash starburst flare on orb-vs-orb impacts
+      if (clashFlare > 0.02) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        var flR = 135 * (1.25 - clashFlare * 0.35);
+        var flGrad = ctx.createRadialGradient(clashX, clashY, 2, clashX, clashY, flR);
+        flGrad.addColorStop(0.0, Core.hexToRgba("#ffffff", clashFlare * 0.92));
+        flGrad.addColorStop(0.32, Core.hexToRgba("#fef08a", clashFlare * 0.65));
+        flGrad.addColorStop(0.68, Core.hexToRgba(clashColor, clashFlare * 0.32));
+        flGrad.addColorStop(1.0, "rgba(0,0,0,0)");
+        ctx.fillStyle = flGrad;
+        ctx.beginPath();
+        ctx.arc(clashX, clashY, flR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crossed starburst light rays
+        ctx.strokeStyle = Core.hexToRgba("#ffffff", clashFlare * 0.85);
+        ctx.lineWidth = 4 * clashFlare;
+        ctx.lineCap = "round";
+        var rayLen = flR * 0.92;
+        ctx.beginPath();
+        ctx.moveTo(clashX - rayLen, clashY);
+        ctx.lineTo(clashX + rayLen, clashY);
+        ctx.moveTo(clashX, clashY - rayLen);
+        ctx.lineTo(clashX, clashY + rayLen);
+        ctx.stroke();
+        ctx.restore();
       }
 
       rt.particles.draw(ctx);
@@ -476,39 +657,60 @@
         maxWidth: 900,
       });
 
-      // Dual size comparison meters
+      // Dual size comparison meters with live neon progress fills
       var pA = Math.round(orbPct(orbA));
       var pB = Math.round(orbPct(orbB));
-      rt.drawPill(ctx, 74, 240, 444, 128, "rgba(6, 26, 40, 0.84)", "#22d3ee", 28, "#22d3ee", pA >= pB ? 24 : 10);
-      rt.drawGlowText(ctx, "CYAN", 296, 276, {
+      rt.drawPill(ctx, 74, 240, 444, 128, "rgba(4, 22, 36, 0.88)", "#00f5ff", 28, "#00f5ff", pA >= pB ? 26 : 12);
+      if (pA > 0) {
+        rt.drawPill(ctx, 90, 344, Math.max(18, (412 * pA) / 100), 12, "#00f5ff", null, 6, "#00f5ff", 10);
+      }
+      rt.drawGlowText(ctx, "CYAN", 296, 272, {
         font: "900 30px " + Core.FONT_UI,
-        fill: "#67e8f9",
+        fill: "#a5f3fc",
       });
-      rt.drawGlowText(ctx, pA + "%", 296, 330, {
-        font: "900 48px " + Core.FONT_DISPLAY,
+      rt.drawGlowText(ctx, pA + "%", 296, 318, {
+        font: "900 46px " + Core.FONT_DISPLAY,
         fill: "#ffffff",
-        glow: "#22d3ee",
-        blur: 16,
+        glow: "#00f5ff",
+        blur: 18,
       });
 
-      rt.drawPill(ctx, 562, 240, 444, 128, "rgba(40, 10, 30, 0.84)", "#f472b6", 28, "#f472b6", pB > pA ? 24 : 10);
-      rt.drawGlowText(ctx, "MAGENTA", 784, 276, {
+      rt.drawPill(ctx, 562, 240, 444, 128, "rgba(38, 6, 28, 0.88)", "#ff2e97", 28, "#ff2e97", pB > pA ? 26 : 12);
+      if (pB > 0) {
+        rt.drawPill(ctx, 578, 344, Math.max(18, (412 * pB) / 100), 12, "#ff2e97", null, 6, "#ff2e97", 10);
+      }
+      rt.drawGlowText(ctx, "MAGENTA", 784, 272, {
         font: "900 30px " + Core.FONT_UI,
         fill: "#fbcfe8",
       });
-      rt.drawGlowText(ctx, pB + "%", 784, 330, {
-        font: "900 48px " + Core.FONT_DISPLAY,
+      rt.drawGlowText(ctx, pB + "%", 784, 318, {
+        font: "900 46px " + Core.FONT_DISPLAY,
         fill: "#ffffff",
-        glow: "#f472b6",
-        blur: 16,
+        glow: "#ff2e97",
+        blur: 18,
       });
+
+      // FINAL CLASH! pulsing tension banner at >= 85%
+      if (phase === "dueling" && Math.max(pA, pB) >= 85) {
+        var pulseA = 0.76 + 0.24 * Math.sin(tReal * 14);
+        ctx.save();
+        ctx.globalAlpha = pulseA;
+        rt.drawPill(ctx, cx - 220, H - 235, 440, 80, "rgba(34, 10, 46, 0.88)", "#fde047", 40, "#f59e0b", 28);
+        rt.drawGlowText(ctx, "FINAL CLASH!", cx, H - 195, {
+          font: "900 44px " + Core.FONT_DISPLAY,
+          fill: "#fef08a",
+          glow: "#f59e0b",
+          blur: 22,
+        });
+        ctx.restore();
+      }
 
       // Climax banner
       if (phase === "finished" && winner) {
         var fade = Core.clamp(holdTimer / 0.35, 0, 1);
         ctx.save();
         ctx.globalAlpha = fade;
-        rt.drawPill(ctx, cx - 420, cy - 170, 840, 340, "rgba(8, 12, 32, 0.92)", winner.color, 40, winner.color, 38);
+        rt.drawPill(ctx, cx - 420, cy - 170, 840, 340, "rgba(6, 8, 26, 0.94)", winner.color, 40, winner.color, 40);
         rt.drawGlowText(ctx, winner.name + " WINS!", cx, cy - 66, {
           font: "900 84px " + Core.FONT_DISPLAY,
           fill: winner.accent,
@@ -553,6 +755,8 @@
           totalClashes: totalClashes,
           leadChanges: leadChanges,
           slowMoTriggered: slowMoTriggered,
+          camZoom: Number(camZoom.toFixed(3)),
+          maxCamZoom: Number(maxCamZoom.toFixed(3)),
           melodyKey: melodyKey,
           hudViolations: rt.telemetry.hudViolations,
           wallViolations: rt.telemetry.wallViolations,

@@ -66,6 +66,7 @@
           vx: spX,
           vy: spY,
           r: isRight ? 11.5 : 6.4,
+          trail: [{ x: bx, y: by }],
         });
       }
       var walls = [];
@@ -99,7 +100,7 @@
 
     var left = makeSide(false);
     var right = makeSide(true);
-    var stars = Core.createStarfield(rt.fxRng, 90, W, H, ["#fef08a", "#67e8f9", "#ffffff"]);
+    var stars = Core.createStarfield(rt.fxRng, 110, W, H, ["#fef08a", "#67e8f9", "#38bdf8", "#ffffff"]);
 
     // Exact visual ball count for Walls 1..5 (1, 3, 9, 27, 81), then smooth cap at 180 crisp additive balls
     function targetRightVisualBalls(cleared) {
@@ -120,12 +121,15 @@
       while (right.balls.length < target) {
         var spX = (rt.physRng() * 2 - 1) * 320;
         var spY = 60 + rt.physRng() * 210;
+        var sx = right.x0 + 28 + rt.physRng() * (chamberW - 56);
+        var sy = spawnBaseY + (rt.physRng() - 0.5) * 84;
         right.balls.push({
-          x: right.x0 + 28 + rt.physRng() * (chamberW - 56),
-          y: spawnBaseY + (rt.physRng() - 0.5) * 84,
+          x: sx,
+          y: sy,
           vx: spX,
           vy: spY,
           r: newR,
+          trail: [{ x: sx, y: sy }],
         });
       }
     }
@@ -142,6 +146,18 @@
     var lastConfettiT = -1;
     var endChordStep = 0;
 
+    // Cinematic polish state: dynamic overtake camera zoom + Wall 30 shatter slow-mo + rhythmic audio throttle
+    var camZoom = 1.0;
+    var maxCamZoom = 1.0;
+    var camFocusX = W * 0.5;
+    var camFocusY = chamberTop + 340;
+    var slowMoTriggered = false;
+    var shatterSlowMoTimer = 0;
+    var shatterFlash = 0;
+    var lastGlobalHitAudioT = -1;
+    var lastBreakAudioT = -1;
+    var lastLeftBreakAudioT = -1;
+
     function breakActiveWall(side, curW, wallTopWorld) {
       curW.hp = 0;
       curW.alive = false;
@@ -151,19 +167,35 @@
         side.logicalCount *= 3;
         syncRightBalls();
       }
+      var isFinalWall = side.wallsCleared >= WALL_COUNT;
+      var screenY = wallTopWorld - side.camY + wallH * 0.5;
+
       // Visual wall shatter bursts
-      rt.particles.burstSparks(side.cx, wallTopWorld - side.camY + wallH * 0.5, side.accent, 22, 160, 620, 0.52);
-      rt.particles.addShake(side.isRight ? 7.5 : 4.0);
-      rt.emitEvent({
-        t: tReal,
-        type: "wall_break",
-        instrument: "woodblock_rimshot",
-        freq: side.isRight ? (680 + side.wallsCleared * 34) : (420 + side.wallsCleared * 15),
-        dur: 0.22,
-        gain: side.isRight ? 0.28 : 0.20,
-        pan: side.isRight ? 0.74 : 0.26,
-        meta: { side: side.isRight ? "right" : "left", wall: side.wallsCleared },
-      });
+      rt.particles.burstSparks(side.cx, screenY, side.accent, isFinalWall ? 42 : 22, 160, isFinalWall ? 760 : 620, isFinalWall ? 0.82 : 0.52);
+      if (isFinalWall) {
+        rt.particles.addShockwave(side.cx, screenY, 36, 360, "#ffffff", 9, 0.58);
+        rt.particles.addShockwave(side.cx, screenY, 54, 460, side.color, 11, 0.78);
+      } else if (side.wallsCleared >= 27) {
+        rt.particles.addShockwave(side.cx, screenY, 24, 180, side.accent, 5, 0.34);
+      }
+      rt.particles.addShake(isFinalWall ? 16.0 : (side.isRight ? 7.5 : 4.0));
+
+      // Prioritize right-side & endgame wall breaks; gently pace early rapid left-side breaks
+      var shouldEmitBreak = isFinalWall || side.isRight || side.wallsCleared >= 26 || (tReal - lastLeftBreakAudioT >= 0.095);
+      if (shouldEmitBreak) {
+        lastBreakAudioT = tReal;
+        if (!side.isRight) lastLeftBreakAudioT = tReal;
+        rt.emitEvent({
+          t: tReal,
+          type: "wall_break",
+          instrument: "woodblock_rimshot",
+          freq: side.isRight ? (680 + side.wallsCleared * 34) : (420 + side.wallsCleared * 15),
+          dur: isFinalWall ? 0.36 : 0.22,
+          gain: isFinalWall ? 0.34 : (side.isRight ? 0.28 : 0.20),
+          pan: side.isRight ? 0.74 : 0.26,
+          meta: { side: side.isRight ? "right" : "left", wall: side.wallsCleared },
+        });
+      }
 
       // Track when Right overtakes Left
       if (right.wallsCleared < left.wallsCleared) {
@@ -172,19 +204,22 @@
         overtakeWall = right.wallsCleared;
       }
 
-      if (side.wallsCleared >= WALL_COUNT && phase === "racing") {
+      if (isFinalWall && phase === "racing") {
         side.finishTime = tReal;
         winner = side.isRight ? "3X" : "GOLD";
         climaxTime = tReal;
         phase = "finished";
         lastConfettiT = 0;
-        rt.particles.burstConfetti(side.cx, chamberTop + 260, [side.color, side.accent, "#ffffff", "#fde047"], 150, Math.PI * 1.9);
+        slowMoTriggered = true;
+        shatterSlowMoTimer = 0.68;
+        shatterFlash = 1.0;
+        rt.particles.burstConfetti(side.cx, screenY - 20, [side.color, side.accent, "#ffffff", "#fde047"], 160, Math.PI * 1.9);
         rt.emitEvent({
           t: tReal,
           type: "celebratory_chord",
           instrument: "piano_glock",
           midi: 76,
-          dur: 1.2,
+          dur: 1.25,
           gain: 0.34,
           pan: side.isRight ? 0.65 : 0.35,
         });
@@ -211,6 +246,7 @@
       var hitThisStep = 0;
       var wallBroken = false;
       var hpBefore = curW.hp;
+      var bestImpactX = side.cx;
 
       for (var i = 0; i < side.balls.length; i++) {
         var b = side.balls[i];
@@ -246,6 +282,7 @@
 
           hitThisStep++;
           totalImpacts++;
+          bestImpactX = b.x;
 
           // Exact collision HP chunk, border flash, 2-3px recoil nudge, and contact sparks
           curW.hp = Math.max(0, curW.hp - damagePerHit);
@@ -265,31 +302,6 @@
             );
           }
 
-          // Sync harmonic hit audio directly to this exact collision frame
-          var minGap = visibleBallCount <= 9
-            ? 0.04
-            : Core.lerp(0.088, 0.036, side.wallsCleared / WALL_COUNT);
-          if (tReal - side.lastHitAudioT >= minGap) {
-            side.lastHitAudioT = tReal;
-            var woodFreq = side.isRight
-              ? 490 + side.wallsCleared * 28
-              : 330 + side.wallsCleared * 11;
-            rt.emitEvent({
-              t: tReal,
-              type: "woodblock",
-              instrument: "woodblock_rimshot",
-              freq: woodFreq,
-              dur: 0.085,
-              gain: side.isRight ? 0.21 : 0.14,
-              pan: side.isRight ? 0.72 : 0.28,
-              meta: {
-                side: side.isRight ? "right" : "left",
-                wall: side.wallsCleared + 1,
-                impactX: Math.round(b.x),
-              },
-            });
-          }
-
           if (curW.hp <= 0) {
             wallBroken = true;
             breakActiveWall(side, curW, wallTopWorld);
@@ -304,22 +316,122 @@
         rt.telemetry.maxSpeedObserved = Math.max(rt.telemetry.maxSpeedObserved, Math.min(sp, 1100));
       }
 
+      // Throttled & prioritized rhythmic woodblock audio emission (at most once per substep, never stepping on wall_break)
+      if (hitThisStep > 0 && !wallBroken) {
+        var inClimaxZone = Math.max(left.wallsCleared, right.wallsCleared) >= 27;
+        var breakQuietWindow = inClimaxZone ? 0.068 : 0.088;
+        var globalMinGap = inClimaxZone ? 0.068 : 0.082;
+        var sideMinGap;
+        if (visibleBallCount <= 9) {
+          sideMinGap = 0.092;
+        } else if (side.isRight) {
+          sideMinGap = Core.lerp(0.140, 0.088, side.wallsCleared / WALL_COUNT);
+        } else {
+          // Once Right surges past early walls, let Right carry the primary rhythmic pulse while Gold accents cleanly
+          sideMinGap = right.wallsCleared >= 10
+            ? Core.lerp(0.195, 0.145, side.wallsCleared / WALL_COUNT)
+            : Core.lerp(0.150, 0.115, side.wallsCleared / WALL_COUNT);
+        }
+
+        if (
+          tReal - lastBreakAudioT >= breakQuietWindow &&
+          tReal - lastGlobalHitAudioT >= globalMinGap &&
+          tReal - side.lastHitAudioT >= sideMinGap
+        ) {
+          side.lastHitAudioT = tReal;
+          lastGlobalHitAudioT = tReal;
+          var woodFreq = side.isRight
+            ? 490 + side.wallsCleared * 28
+            : 330 + side.wallsCleared * 11;
+          var impactBoost = Math.min(0.04, (hitThisStep - 1) * 0.012);
+          rt.emitEvent({
+            t: tReal,
+            type: "woodblock",
+            instrument: "woodblock_rimshot",
+            freq: woodFreq,
+            dur: 0.085,
+            gain: (side.isRight ? 0.21 : 0.14) + impactBoost,
+            pan: side.isRight ? 0.72 : 0.28,
+            meta: {
+              side: side.isRight ? "right" : "left",
+              wall: side.wallsCleared + 1,
+              impactX: Math.round(bestImpactX),
+              clusterHits: hitThisStep,
+            },
+          });
+        }
+      }
+
       // Guard telemetry: verify zero HP change ever occurs without a physical impact
       if (hitThisStep === 0 && curW.hp !== hpBefore) {
         passiveDrainEvents++;
       }
     }
 
+    function recordTrails(side) {
+      for (var i = 0; i < side.balls.length; i++) {
+        var b = side.balls[i];
+        if (!b.trail) b.trail = [];
+        b.trail.push({ x: b.x, y: b.y });
+        if (b.trail.length > 7) b.trail.shift();
+      }
+    }
+
+    function updateCamera(dtReal) {
+      var leadWalls = Math.max(left.wallsCleared, right.wallsCleared);
+      var targetZoom = 1.0;
+      var targetFocusX = W * 0.5;
+      var targetFocusY = chamberTop + 340;
+
+      if (phase === "racing" && leadWalls >= 27) {
+        // Subtle dynamic zoom during the final overtake (walls 28-30)
+        var wallProg = Core.clamp((leadWalls - 27) / 3.0, 0, 1);
+        var overtakeBoost = right.wallsCleared >= 28 ? 0.016 : 0;
+        targetZoom = 1.032 + wallProg * 0.052 + overtakeBoost;
+        targetFocusX = right.wallsCleared >= 28 ? W * 0.548 : W * 0.515;
+        targetFocusY = chamberTop + 340;
+      } else if (phase === "finished" && shatterSlowMoTimer > 0) {
+        targetZoom = 1.095;
+        targetFocusX = winner === "3X" ? W * 0.56 : W * 0.44;
+        targetFocusY = chamberTop + 335;
+      }
+
+      var camRate = Math.min(1, dtReal * 3.8);
+      camZoom = Core.lerp(camZoom, targetZoom, camRate);
+      if (camZoom > maxCamZoom) maxCamZoom = camZoom;
+      camFocusX = Core.lerp(camFocusX, targetFocusX, camRate);
+      camFocusY = Core.lerp(camFocusY, targetFocusY, camRate);
+    }
+
     function stepPhysics(dtReal) {
       tReal += dtReal;
+      if (shatterFlash > 0) shatterFlash = Math.max(0, shatterFlash - dtReal * 2.4);
+
       if (phase !== "racing") {
         holdTimer += dtReal;
-        rt.particles.update(dtReal);
+        var fxScale = 1.0;
+        if (shatterSlowMoTimer > 0) {
+          shatterSlowMoTimer = Math.max(0, shatterSlowMoTimer - dtReal);
+          fxScale = 0.34;
+          // Let winning balls drift dramatically in slow-mo through shattered Wall 30
+          var winSide = winner === "3X" ? right : left;
+          var driftDt = dtReal * 0.24;
+          for (var wi = 0; wi < winSide.balls.length; wi++) {
+            var wb = winSide.balls[wi];
+            wb.vy += GRAVITY * driftDt * 0.55;
+            wb.x = Core.clamp(wb.x + wb.vx * driftDt, winSide.x0 + 4 + wb.r, winSide.x1 - 4 - wb.r);
+            wb.y += wb.vy * driftDt;
+          }
+          recordTrails(winSide);
+        }
+        rt.particles.update(dtReal * fxScale);
+        updateCamera(dtReal);
+
         if (holdTimer - lastConfettiT > 0.75 && holdTimer < HOLD_SEC - 0.5) {
           lastConfettiT = holdTimer;
           rt.particles.burstConfetti(right.cx, chamberTop + 220, ["#22d3ee", "#67e8f9", "#fde047", "#ffffff"], 42, Math.PI * 1.6);
         }
-        if (endChordStep < 3 && holdTimer >= 0.48 + endChordStep * 0.75) {
+        if (endChordStep < 3 && holdTimer >= 0.52 + endChordStep * 0.75) {
           var mids = [72, 76, 84];
           rt.emitEvent({
             t: tReal,
@@ -335,28 +447,58 @@
         return;
       }
 
+      // Brief dramatic pre-shatter tension slow-mo right on Wall 30
+      var timeScale = 1.0;
+      var onFinalWall = right.wallsCleared === WALL_COUNT - 1 || left.wallsCleared === WALL_COUNT - 1;
+      if (onFinalWall) {
+        var rFinal = right.wallsCleared === WALL_COUNT - 1 ? right.walls[WALL_COUNT - 1] : null;
+        var lFinal = left.wallsCleared === WALL_COUNT - 1 ? left.walls[WALL_COUNT - 1] : null;
+        var nearBreak =
+          (rFinal && rFinal.hp <= rFinal.maxHp * 0.82) ||
+          (lFinal && lFinal.hp <= lFinal.maxHp * 0.35);
+        if (nearBreak) {
+          timeScale = 0.58;
+          if (!slowMoTriggered) {
+            slowMoTriggered = true;
+            rt.emitEvent({
+              t: tReal,
+              type: "pitch_rise",
+              instrument: "bouncy_synth",
+              midi: 67,
+              dur: 0.72,
+              gain: 0.19,
+              pan: 0.56,
+            });
+          }
+        }
+      }
+
+      var simDt = dtReal * timeScale;
       var sub = 2;
-      var sDt = dtReal / sub;
+      var sDt = simDt / sub;
       for (var s = 0; s < sub; s++) {
         updateSide(left, sDt);
         updateSide(right, sDt);
         if (phase !== "racing") break;
       }
-      rt.particles.update(dtReal);
+      recordTrails(left);
+      recordTrails(right);
+      updateCamera(dtReal);
+      rt.particles.update(dtReal * (shatterSlowMoTimer > 0 ? 0.34 : timeScale));
     }
 
     function drawChamber(ctx, side) {
       ctx.save();
       Core.roundRectPath(ctx, side.x0, chamberTop, chamberW, chamberBot - chamberTop, 22);
-      ctx.fillStyle = side.isRight ? "rgba(6, 26, 40, 0.78)" : "rgba(32, 22, 6, 0.78)";
+      ctx.fillStyle = side.isRight ? "rgba(4, 22, 36, 0.82)" : "rgba(30, 19, 4, 0.82)";
       ctx.fill();
       ctx.lineWidth = 3.5;
-      ctx.strokeStyle = Core.hexToRgba(side.color, 0.62);
+      ctx.strokeStyle = Core.hexToRgba(side.color, 0.70);
       ctx.stroke();
       ctx.clip();
 
       // Subtle depth lane stripes
-      ctx.strokeStyle = Core.hexToRgba(side.color, 0.08);
+      ctx.strokeStyle = Core.hexToRgba(side.color, 0.09);
       ctx.lineWidth = 2;
       var gridOffset = -(side.camY % 80);
       for (var gy = chamberTop + gridOffset; gy < chamberBot; gy += 80) {
@@ -374,18 +516,19 @@
         if (wy + wallH < chamberTop - 20 || wy > chamberBot + 20) continue;
         var ratio = Core.clamp(wl.hp / wl.maxHp, 0, 1);
         var isFront = wi === side.wallsCleared;
+        var isBoss = wi >= 27;
 
         var wx = side.x0 + 18;
         var ww = chamberW - 36;
         ctx.save();
         Core.roundRectPath(ctx, wx, wy, ww, wallH, 12);
-        if (isFront) {
-          ctx.shadowColor = wl.flash > 0.2 ? "#ffffff" : side.color;
-          ctx.shadowBlur = wl.flash > 0.2 ? 26 : 18;
+        if (isFront || isBoss) {
+          ctx.shadowColor = wl.flash > 0.2 ? "#ffffff" : (isBoss ? "#fde047" : side.color);
+          ctx.shadowBlur = wl.flash > 0.2 ? 28 : (isBoss ? 22 : 18);
         }
-        ctx.fillStyle = wl.flash > 0.35 ? "rgba(30, 38, 54, 0.94)" : "rgba(10, 14, 24, 0.90)";
+        ctx.fillStyle = wl.flash > 0.35 ? "rgba(34, 44, 62, 0.95)" : "rgba(8, 12, 22, 0.92)";
         ctx.fill();
-        ctx.strokeStyle = wl.flash > 0.25 ? "#ffffff" : side.color;
+        ctx.strokeStyle = wl.flash > 0.25 ? "#ffffff" : (isBoss && isFront ? "#fde047" : side.color);
         ctx.lineWidth = isFront ? (wl.flash > 0.25 ? 4.5 : 3.5) : 2;
         ctx.stroke();
 
@@ -394,10 +537,20 @@
           ctx.shadowBlur = 0;
           Core.roundRectPath(ctx, wx + 4, wy + 4, Math.max(8, (ww - 8) * ratio), wallH - 8, 9);
           var wGrad = ctx.createLinearGradient(wx, wy, wx + ww, wy);
-          wGrad.addColorStop(0, Core.hexToRgba(side.color, isFront ? 0.92 : 0.48));
-          wGrad.addColorStop(1, Core.hexToRgba(side.accent, isFront ? 0.85 : 0.38));
+          wGrad.addColorStop(0, Core.hexToRgba(side.color, isFront ? 0.94 : 0.48));
+          wGrad.addColorStop(1, Core.hexToRgba(side.accent, isFront ? 0.88 : 0.38));
           ctx.fillStyle = wGrad;
           ctx.fill();
+        }
+        // Crisp additive inner core highlight on front wall
+        if (isFront) {
+          ctx.globalCompositeOperation = "lighter";
+          ctx.strokeStyle = wl.flash > 0.2 ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.38)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(wx + 14, wy + 3);
+          ctx.lineTo(wx + ww - 14, wy + 3);
+          ctx.stroke();
         }
         ctx.restore();
 
@@ -413,25 +566,66 @@
         // Small wall tag
         rt.drawGlowText(ctx, "W" + (wi + 1), wx + 30, wy + 16, {
           font: "800 14px " + Core.FONT_UI,
-          fill: "rgba(255,255,255,0.82)",
+          fill: isBoss ? "#fef08a" : "rgba(255,255,255,0.82)",
         });
       }
 
-      // Draw glowing additive swarm balls
+      // Smooth tapered motion trails for leading / high-speed balls
+      var activeWallY = side.wallsCleared < WALL_COUNT
+        ? side.walls[side.wallsCleared].yWorld
+        : (side.walls[WALL_COUNT - 1].yWorld + 140);
+      var trailDrawn = 0;
+      var maxTrails = side.balls.length <= 27 ? side.balls.length : 30;
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
-      ctx.fillStyle = side.color;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (var tbi = 0; tbi < side.balls.length && trailDrawn < maxTrails; tbi++) {
+        var tb = side.balls[tbi];
+        if (!tb.trail || tb.trail.length < 2) continue;
+        var sp2 = tb.vx * tb.vx + tb.vy * tb.vy;
+        var isLeading = tb.y >= activeWallY - 195;
+        if (side.balls.length > 27 && sp2 < 370 * 370 && !isLeading) continue;
+        trailDrawn++;
+        var tLen = tb.trail.length;
+        for (var ti = 1; ti < tLen; ti++) {
+          var p0 = tb.trail[ti - 1];
+          var p1 = tb.trail[ti];
+          var y0 = p0.y - side.camY;
+          var y1 = p1.y - side.camY;
+          if (y1 < chamberTop - 30 || y1 > chamberBot + 30) continue;
+          var tf = ti / (tLen - 1);
+          ctx.globalAlpha = tf * tf * (side.balls.length <= 27 ? 0.56 : 0.44);
+          ctx.strokeStyle = tf > 0.72 ? side.accent : side.color;
+          ctx.lineWidth = Math.max(2, tb.r * (0.38 + 1.18 * tf));
+          ctx.beginPath();
+          ctx.moveTo(p0.x, y0);
+          ctx.lineTo(p1.x, y1);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+
+      // Draw glowing additive swarm balls + crisp specular cores
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
       for (var bi = 0; bi < side.balls.length; bi++) {
         var b = side.balls[bi];
         var by = b.y - side.camY;
         if (by < chamberTop - 30 || by > chamberBot + 30) continue;
+        ctx.fillStyle = side.color;
         ctx.beginPath();
-        ctx.arc(b.x, by, b.r * 1.45, 0, Math.PI * 2);
+        ctx.arc(b.x, by, b.r * 1.55, 0, Math.PI * 2);
         ctx.globalAlpha = 0.28;
         ctx.fill();
         ctx.beginPath();
         ctx.arc(b.x, by, b.r, 0, Math.PI * 2);
         ctx.globalAlpha = 0.95;
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(b.x, by, b.r * 0.44, 0, Math.PI * 2);
+        ctx.globalAlpha = 0.85;
         ctx.fill();
       }
       ctx.restore();
@@ -443,6 +637,9 @@
       if (rt.headless || !ctx) {
         rt.trackText("2,500,000 vs 1 (x3 EACH WALL)");
         rt.trackText(Core.WATERMARK_TEXT);
+        if (phase === "racing" && Math.max(left.wallsCleared, right.wallsCleared) === WALL_COUNT - 1) {
+          rt.trackText("FINAL WALL!");
+        }
         if (phase === "finished") {
           rt.trackText("3X TEAM WINS!");
           rt.trackText("Cleared 30 walls in " + (climaxTime || tReal).toFixed(2) + "s");
@@ -450,11 +647,11 @@
         return;
       }
 
-      // Split studio background
+      // Split studio background with deeper contrast
       var bg = ctx.createLinearGradient(0, 0, W, H);
-      bg.addColorStop(0.0, "#1c1205");
-      bg.addColorStop(0.5, "#070b14");
-      bg.addColorStop(1.0, "#031c28");
+      bg.addColorStop(0.0, "#1c1104");
+      bg.addColorStop(0.5, "#050912");
+      bg.addColorStop(1.0, "#021926");
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
 
@@ -462,7 +659,14 @@
 
       var sh = rt.particles.getShake();
       ctx.save();
-      ctx.translate(sh.x, sh.y);
+      // Clip playfield strictly below Top HUD so subtle camera zoom never overlaps header pills
+      ctx.beginPath();
+      ctx.rect(0, chamberTop - 8, W, H - chamberTop + 8);
+      ctx.clip();
+
+      ctx.translate(camFocusX + sh.x, camFocusY + sh.y);
+      ctx.scale(camZoom, camZoom);
+      ctx.translate(-camFocusX, -camFocusY);
 
       drawChamber(ctx, left);
       drawChamber(ctx, right);
@@ -481,6 +685,27 @@
       ctx.restore();
 
       rt.particles.draw(ctx);
+
+      // Brief dramatic shatter flash overlay on Wall 30 break
+      if (shatterFlash > 0.02) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        var flCol = winner === "3X" ? "#22d3ee" : "#fbbf24";
+        var fGrad = ctx.createRadialGradient(
+          winner === "3X" ? right.cx : left.cx,
+          chamberTop + 335,
+          20,
+          winner === "3X" ? right.cx : left.cx,
+          chamberTop + 335,
+          560
+        );
+        fGrad.addColorStop(0, Core.hexToRgba("#ffffff", shatterFlash * 0.45));
+        fGrad.addColorStop(0.45, Core.hexToRgba(flCol, shatterFlash * 0.28));
+        fGrad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = fGrad;
+        ctx.fillRect(0, chamberTop, W, H - chamberTop);
+        ctx.restore();
+      }
       ctx.restore();
 
       // Top HUD
@@ -531,9 +756,24 @@
       rt.drawPill(ctx, rightX0 + 12, 348, chamberW - 24, 18, "rgba(255,255,255,0.12)", null, 9);
       if (rp > 0) rt.drawPill(ctx, rightX0 + 12, 348, Math.max(16, (chamberW - 24) * rp), 18, "#22d3ee", null, 9, "#06b6d4", 12);
 
-      // Winner badge bottom-center
-      if (phase === "finished") {
-        var fade = Core.clamp(holdTimer / 0.35, 0, 1);
+      // FINAL WALL! tension banner (matching ring_escape's LAST RING! banner)
+      if (phase === "racing" && Math.max(left.wallsCleared, right.wallsCleared) === WALL_COUNT - 1) {
+        var pulseA = 0.78 + 0.22 * Math.sin(tReal * 14);
+        ctx.save();
+        ctx.globalAlpha = pulseA;
+        rt.drawPill(ctx, W * 0.5 - 220, H - 220, 440, 78, "rgba(8, 38, 56, 0.88)", "#22d3ee", 39, "#38bdf8", 28);
+        rt.drawGlowText(ctx, "FINAL WALL!", W * 0.5, H - 181, {
+          font: "900 44px " + Core.FONT_DISPLAY,
+          fill: "#fef08a",
+          glow: "#22d3ee",
+          blur: 22,
+        });
+        ctx.restore();
+      }
+
+      // Winner badge centered (fades in smoothly right after the slow-mo Wall 30 shatter beat)
+      if (phase === "finished" && holdTimer >= 0.42) {
+        var fade = Core.clamp((holdTimer - 0.42) / 0.35, 0, 1);
         ctx.save();
         ctx.globalAlpha = fade;
         rt.drawPill(ctx, W * 0.5 - 435, H * 0.5 - 150, 870, 300, "rgba(4, 22, 36, 0.92)", "#22d3ee", 40, "#06b6d4", 42);
@@ -579,6 +819,9 @@
           totalImpacts: totalImpacts,
           passiveDrainEvents: passiveDrainEvents,
           collisionDriven: true,
+          slowMoTriggered: slowMoTriggered,
+          camZoom: Number(camZoom.toFixed(3)),
+          maxCamZoom: Number(maxCamZoom.toFixed(3)),
           hudViolations: rt.telemetry.hudViolations,
           wallViolations: rt.telemetry.wallViolations,
           floorViolations: rt.telemetry.floorViolations,

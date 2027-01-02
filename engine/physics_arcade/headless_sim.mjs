@@ -7,7 +7,6 @@ const require = createRequire(import.meta.url);
 
 const Core = require("./core.js");
 require("./theme_escaping_rings.js");
-require("./theme_mega_rings.js");
 require("./theme_exp_wall_race.js");
 require("./theme_growing_ball_duel.js");
 
@@ -39,14 +38,6 @@ function buildParamCandidates(mode, attemptIdx) {
       { gapBaseRad: 1.12, spinBase: 1.22, baseSpeed: 780, gravity: 380, holdSec: 3.4 },
       { gapBaseRad: 1.00, spinBase: 1.10, baseSpeed: 760, gravity: 440, holdSec: 3.4 },
       { gapBaseRad: 1.16, spinBase: 1.28, baseSpeed: 800, gravity: 360, holdSec: 3.4 },
-    ];
-    return variants[attemptIdx % variants.length];
-  }
-  if (mode === "mega_rings_rainbow") {
-    const variants = [
-      { spiralTwist: 0.028, gapBaseRad: 0.94, spinSpeed: 0.62, gapGuide: 210, swirlGain: 4.2, baseSpeed: 920, minFinalWait: 2.35, holdSec: 3.2 },
-      { spiralTwist: 0.024, gapBaseRad: 0.98, spinSpeed: 0.58, gapGuide: 240, swirlGain: 4.8, baseSpeed: 960, minFinalWait: 2.40, holdSec: 3.2 },
-      { spiralTwist: 0.032, gapBaseRad: 1.04, spinSpeed: 0.64, gapGuide: 260, swirlGain: 5.2, baseSpeed: 980, minFinalWait: 2.45, holdSec: 3.2 },
     ];
     return variants[attemptIdx % variants.length];
   }
@@ -112,7 +103,7 @@ function main() {
 
   for (let i = 0; i < opts.maxAttempts; i++) {
     const seed = ((opts.seedBase + i * 7919) >>> 0) || 1;
-    const params = buildParamCandidates(opts.mode, opts.mode === "ramp_rank_drop" ? (opts.seedBase + i) : i);
+    const params = buildParamCandidates(opts.mode, i);
     const res = runOnce(opts.mode, seed, params, opts);
     const dbg = res.dbg;
     const okStrict = Boolean(dbg.climaxValid) && res.eventsCount >= 25;

@@ -47,16 +47,15 @@ on:
         required: false
         default: ''
       game_style:
-        description: '6. สไตล์เกมฟิสิกส์ (ใช้ตอนเว้นว่างข้อ 5) (แนะนำปล่อยเดิม)'
+        description: '6. สไตล์เกมฟิสิกส์ (ตรงกับ 3 ธีมจริงในเอนจิน) (แนะนำปล่อยเดิม)'
         type: choice
         default: '⚙️ ใช้ค่าเริ่มต้นที่บันทึกไว้'
         options:
         - '⚙️ ใช้ค่าเริ่มต้นที่บันทึกไว้'
-        - '🎲 สุ่มเกมฟิสิกส์ไวรัลใหม่'
-        - '⭕ ลูกบอลเด้งหนีวงแหวนหมุน'
-        - '⚔️ ลูกบอลต่อสู้ อัปเกรดอาวุธ'
-        - '✖️ ด่านคูณจำนวน x2 ตกทะลุพิน'
-        - '🌌 จำลองสเกล & พับกระดาษ'
+        - '🎲 สุ่ม 1 ใน 3 ธีมเกมฟิสิกส์ (random)'
+        - '⭕ ลูกบอลเด้งหนี 20 วงแหวนหมุน (ring_escape)'
+        - '🧱 แข่งพัง 30 กำแพง 2.5M vs x3 (exp_wall_race)'
+        - '⚡ ดวลลูกบอลขยายร่าง CYAN vs MAGENTA (growing_ball_duel)'
         required: false
       duration_sec:
         description: '7. ความยาวคลิป (แนะนำปล่อยเดิม)'
@@ -84,14 +83,14 @@ on:
         type: boolean
         default: false
       game_mode:
-        description: '9. ธีมเกมฟิสิกส์ Canvas2D (random = สุ่ม 1 ใน 3 ธีมไวรัล)'
+        description: '9. ธีมเกมฟิสิกส์ Canvas2D (random = ใช้ค่าจากข้อ 6 หรือสุ่ม 1 ใน 3 ธีม)'
         required: false
         type: choice
         default: 'random'
         options:
         - 'random'
-        - 'exp_wall_race'
         - 'ring_escape'
+        - 'exp_wall_race'
         - 'growing_ball_duel'
 permissions:
   contents: write
@@ -228,10 +227,9 @@ jobs:
         esac
         case "$RAW_STYLE" in
           USE_SAVED_DEFAULT*|*"ใช้ค่าเริ่มต้น"*) ST="USE_SAVED_DEFAULT" ;;
-          BOUNCING_RING*|*"วงแหวน"*) ST="BOUNCING_RING" ;;
-          BATTLE_ARENA*|*"ต่อสู้"*) ST="BATTLE_ARENA" ;;
-          MULTIPLY_DROP*|*"คูณจำนวน"*) ST="MULTIPLY_DROP" ;;
-          SCALE_SIMULATION*|*"จำลองสเกล"*) ST="SCALE_SIMULATION" ;;
+          RING_ESCAPE*|*ring_escape*|BOUNCING_RING*|*"วงแหวน"*) ST="RING_ESCAPE" ;;
+          EXP_WALL_RACE*|*exp_wall_race*|MULTIPLY_DROP*|*"กำแพง"*|*"x3"*) ST="EXP_WALL_RACE" ;;
+          GROWING_BALL_DUEL*|*growing_ball_duel*|BATTLE_ARENA*|*"ขยายร่าง"*|*"ดวล"*) ST="GROWING_BALL_DUEL" ;;
           *) ST="RANDOM_VIRAL" ;;
         esac
         case "$RAW_DUR" in

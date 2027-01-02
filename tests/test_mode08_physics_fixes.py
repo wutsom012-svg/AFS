@@ -794,6 +794,92 @@ console.log(JSON.stringify({
                 self.assertEqual(sent["supports_streaming"], "true")
                 self.assertEqual(m_post.call_args.kwargs["timeout"], (25, 90))
 
+    def test_mode08_polish_retired_cleanup_and_honest_dropdowns(self) -> None:
+        eng_dir = ROOT / "engine" / "physics_arcade"
+        # 1) Retired legacy themes removed from disk, index.html, and headless_sim.mjs
+        self.assertFalse((eng_dir / "theme_ramp_rank_drop.js").exists())
+        self.assertFalse((eng_dir / "theme_mega_rings.js").exists())
+        idx_html = (eng_dir / "index.html").read_text(encoding="utf-8")
+        sim_mjs = (eng_dir / "headless_sim.mjs").read_text(encoding="utf-8")
+        self.assertNotIn("theme_mega_rings.js", idx_html)
+        self.assertNotIn("theme_mega_rings.js", sim_mjs)
+        self.assertNotIn("theme_ramp_rank_drop.js", idx_html)
+        self.assertNotIn("ramp_rank_drop", sim_mjs)
+
+        # 2) Honest workflow dropdowns & preserved cron
+        wf_raw = (ROOT / ".github" / "workflows" / "arcade_asmr_factory.yml").read_text(encoding="utf-8")
+        wf = yaml.safe_load(wf_raw)
+        on_cfg = wf.get(True) if True in wf else wf.get("on", {})
+        crons = [str(item.get("cron", "")) for item in (on_cfg.get("schedule") or [])]
+        self.assertIn("30 16 * * *", crons)
+        inputs = on_cfg["workflow_dispatch"]["inputs"]
+        style_opts = " ".join(str(x) for x in inputs["game_style"]["options"])
+        for active_mode in ("random", "ring_escape", "exp_wall_race", "growing_ball_duel"):
+            self.assertIn(active_mode, style_opts)
+        for misleading in ("อัปเกรดอาวุธ", "จำลองสเกล", "พับกระดาษ"):
+            self.assertNotIn(misleading, style_opts)
+
+        self.assertEqual(phr.resolve_arcade_game_mode("random", "RING_ESCAPE"), "ring_escape")
+        self.assertEqual(phr.resolve_arcade_game_mode("random", "EXP_WALL_RACE"), "exp_wall_race")
+        self.assertEqual(phr.resolve_arcade_game_mode("random", "GROWING_BALL_DUEL"), "growing_ball_duel")
+
+        # 3) Upgraded exp_wall_race & growing_ball_duel telemetry checks
+        if shutil.which("node"):
+            wall_plan = phr.search_climax_seed("exp_wall_race", fps=60, seed_base=42001, max_attempts=16)
+            self.assertTrue(wall_plan["ok"], wall_plan)
+            self.assertLess(wall_plan["eventsCount"], 500, wall_plan)
+            self.assertTrue(wall_plan["telemetry"].get("slowMoTriggered"), wall_plan["telemetry"])
+            self.assertGreater(wall_plan["telemetry"].get("maxCamZoom", 1.0), 1.04, wall_plan["telemetry"])
+
+            duel_plan = phr.search_climax_seed("growing_ball_duel", fps=60, seed_base=42001, max_attempts=16)
+            self.assertTrue(duel_plan["ok"], duel_plan)
+            self.assertGreater(duel_plan["telemetry"].get("maxCamZoom", 1.0), 1.05, duel_plan["telemetry"])
+
+    def test_math_battle_visual_primitives_and_audio_sanity_checks(self) -> None:
+        import wave
+        import generate_math_battle as gmb  # noqa: E402
+
+        bg = gmb.make_background(248, 1168, gmb.W // 2, 16)
+        self.assertEqual(bg.size, (gmb.W, gmb.H))
+        self.assertEqual(bg.mode, "RGBA")
+
+        sp = gmb.make_ball_sprite((0, 245, 255), 11)
+        self.assertEqual(sp.mode, "RGBA")
+        self.assertEqual(sp.width, sp.height)
+
+        panel = gmb.make_barrier_panel(320, 48, (0, 245, 255), 0.5, flash=1, is_front=True)
+        self.assertEqual(panel.mode, "RGBA")
+        gmb.draw_glow_text(bg, (gmb.W // 2, 50), "2^n VS PRIME^2", gmb.load_font(32), glow_color=(56, 189, 248))
+
+        with tempfile.TemporaryDirectory() as td:
+            wav_ok = Path(td) / "battle_ok.wav"
+            events = [
+                (0.10, "hit", 0, 1),
+                (0.60, "hit", 1, 2),
+                (4.00, "break", 0, 0),
+                (11.00, "riser", 0, 0),
+                (13.50, "win", 1, 0),
+            ]
+            info = gmb.synthesize_audio(events, 16.0, wav_ok, sample_rate=48000)
+            self.assertEqual(info["sample_rate"], 48000)
+            sanity = gmb.validate_duration_and_audio(16.0, wav_ok)
+            self.assertTrue(sanity["ok"])
+            self.assertLessEqual(sanity["longest_silence_sec"], 3.0)
+
+            # Out-of-bounds duration must raise
+            with self.assertRaises(RuntimeError):
+                gmb.validate_duration_and_audio(3.0, wav_ok)
+
+            # Silent WAV must raise
+            wav_silent = Path(td) / "silent.wav"
+            with wave.open(str(wav_silent), "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(48000)
+                wf.writeframes(b"\x00\x00" * 48000 * 12 * 2)
+            with self.assertRaises(RuntimeError):
+                gmb.validate_audio_wav(wav_silent)
+
 
 if __name__ == "__main__":
     unittest.main()

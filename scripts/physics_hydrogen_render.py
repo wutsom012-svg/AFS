@@ -425,7 +425,6 @@ let _totalBalls, _score, _slotHits, _spawnQueue, _spawnTimer, _nozzleX, _nozzleD
 let _gateX, _gateY, _gateW, _gateH, _gatePhase;
 let _scoreFlash, _shake, _noteIdx, _lastSlotSfxT, _lastPegSfxT;
 let _hudViolations, _wallViolations, _floorViolations, _maxSpeedObserved, _maxActiveObserved;
-let _ambientTicks;
 
 window.initGame = function(W, H, SEED, DURATION, HOOK_TITLE) {
   _W = W; _H = H; _dur = Math.max(10, Number(DURATION) || 30);
@@ -512,7 +511,6 @@ window.initGame = function(W, H, SEED, DURATION, HOOK_TITLE) {
   _lastSlotSfxT = -1; _lastPegSfxT = -1;
   _hudViolations = 0; _wallViolations = 0; _floorViolations = 0;
   _maxSpeedObserved = 0; _maxActiveObserved = 0;
-  _ambientTicks = [];
 
   // Seed 4 balls right below ceiling nozzle so frame 0 is immediately vibrant
   for (let k = 0; k < 4; k++) {
@@ -1465,11 +1463,6 @@ def _sanitize_punct(text: str) -> str:
     return s.strip()
 
 
-def _sanitize_thai_punct(text: str) -> str:
-    """Backwards-compatible alias kept for callers/tests."""
-    return _sanitize_punct(text)
-
-
 def enforce_english_only(text: str, fallback: str = "Neon Physics ASMR") -> str:
     """Strip Thai characters and stacked punctuation; return fallback if fewer than 3 ASCII letters remain."""
     s = THAI_CHAR_RE.sub(" ", str(text or ""))
@@ -1498,17 +1491,11 @@ def ensure_english_hashtags(caption: str) -> str:
 
 def select_studio_template(style_label: str) -> str:
     up = str(style_label or "").upper()
-    if "BOUNCING_RING" in up:
+    if "RING_ESCAPE" in up or "BOUNCING_RING" in up:
         return "BOUNCING_RING"
-    if "BATTLE_ARENA" in up:
+    if "GROWING_BALL_DUEL" in up or "BATTLE_ARENA" in up:
         return "BATTLE_ARENA"
     return "MULTIPLY_DROP"
-
-
-def clean_json_text(raw: str) -> str:
-    from gemini_client import clean_json_fence
-
-    return clean_json_fence(raw)
 
 
 def call_hydrogen_json(prompt_text: str, keys: list[str], *, require_js_code: bool = True):
@@ -1548,41 +1535,20 @@ def call_hydrogen_json(prompt_text: str, keys: list[str], *, require_js_code: bo
     return None
 
 
-def call_studio_theme_json(template: str, keys: list[str]):
-    """Ask free Gemini for fresh English viral hook/title/caption + palette for our airtight Studio engine."""
-    pal_names = ", ".join(STUDIO_PALETTES.keys())
-    prompt = (
-        "You are a viral Global English YouTube Shorts / TikTok Physics ASMR creative director.\n"
-        f"Simulation template: {template} (9:16 Studio Neon Physics ASMR, pentatonic marimba/kalimba audio).\n"
-        "Generate a fresh, scroll-stopping 100% ENGLISH metadata JSON.\n"
-        "Rules:\n"
-        "- STRICTLY 100% ENGLISH ONLY. Zero Thai characters.\n"
-        "- hook_title: 2-5 punchy words (<= 28 chars), curiosity-inducing, e.g. 'Wait For 400 Balls...', 'Which Multiplier Wins?'.\n"
-        "- game_title: short clean English title (<= 48 chars).\n"
-        "- caption: 1-2 short English lines + hashtags #oddlysatisfying #physics #asmr #simulation #shorts.\n"
-        "- No stacked ?? or !! punctuation.\n"
-        f"- palette: pick exactly one from [{pal_names}].\n\n"
-        'Return strictly JSON: {"game_title": "...", "hook_title": "...", "caption": "...", "palette": "cyber_cyan"}'
-    )
-    return call_hydrogen_json(prompt, keys, require_js_code=False)
-
-
 def build_generation_prompt(user_prompt: str, style_label: str) -> str:
     """Build a 100% English technical generation prompt for custom user physics prompts."""
     if user_prompt:
         concept = f"Custom user physics concept: {user_prompt}"
     else:
         up = str(style_label or "").upper()
-        if "BOUNCING_RING" in up:
-            concept = "Neon ball bouncing inside 8 spinning rings with gaps that shatter one by one with sparks."
-        elif "BATTLE_ARENA" in up:
-            concept = "Two glowing neon balls (CYAN vs MAGENTA) clashing inside a circular arena with HP counters."
-        elif "MULTIPLY_DROP" in up:
-            concept = "Neon Plinko multiplier cascade: balls drop through staggered glowing pegs into physical x2/x3/x5/x10 trays and cleanly vanish on scoring."
-        elif "SCALE_SIMULATION" in up:
-            concept = "Exponential neon scale simulation with smooth camera zoom and glowing English milestone markers."
+        if "RING_ESCAPE" in up or "BOUNCING_RING" in up:
+            concept = "Neon ball bouncing inside spinning rings with gaps that shatter one by one with sparks."
+        elif "GROWING_BALL_DUEL" in up or "BATTLE_ARENA" in up:
+            concept = "Two glowing neon balls (CYAN vs MAGENTA) clashing inside a circular arena until one reaches 100%."
+        elif "EXP_WALL_RACE" in up or "MULTIPLY_DROP" in up:
+            concept = "Exponential split-screen wall-breaker race: 2,500,000 constant balls vs 1 ball multiplying x3 each wall."
         else:
-            concept = "Viral oddly satisfying neon Plinko multiplier drop with glowing pegs, vertical divider trays (x2/x3/x5/x10), and clean ball consumption."
+            concept = "Viral oddly satisfying neon physics simulation with glowing trails, tight containment, and harmonic ASMR chimes."
 
     return f"""# ROLE: Global Viral Studio Neon Physics & HTML5 2D Canvas Engineer
 Design and write pure JavaScript for a {DURATION_SEC}-second {W}x{H} ({ASPECT_RATIO}) oddly satisfying neon physics ASMR simulation.
@@ -1978,7 +1944,7 @@ def resolve_arcade_game_mode(
     game_style_env: str = "",
     seed: int | None = None,
 ) -> str:
-    """Resolve explicit game_mode or map legacy game_style / random to the 3 active high-clarity themes."""
+    """Resolve explicit game_mode or map aligned/legacy game_style or random to the 3 active themes."""
     gm = str(game_mode_env or "").strip().lower()
     if gm in ARCADE_GAME_MODES:
         return gm
@@ -1988,11 +1954,11 @@ def resolve_arcade_game_mode(
         # Retired from active rotation -> route to instant-comprehension high-clarity mode
         return "exp_wall_race"
     gs = str(game_style_env or "").strip().upper()
-    if "BOUNCING_RING" in gs:
+    if "RING_ESCAPE" in gs or "BOUNCING_RING" in gs:
         return "ring_escape"
-    if "BATTLE_ARENA" in gs:
+    if "GROWING_BALL_DUEL" in gs or "BATTLE_ARENA" in gs:
         return "growing_ball_duel"
-    if "SCALE_SIMULATION" in gs or "MULTIPLY_DROP" in gs:
+    if "EXP_WALL_RACE" in gs or "SCALE_SIMULATION" in gs or "MULTIPLY_DROP" in gs:
         return "exp_wall_race"
     rng = random.Random(int(seed) if seed is not None else int(time.time()))
     return rng.choice(ARCADE_GAME_MODES)
@@ -2269,6 +2235,36 @@ def render_arcade_mode(
     }
 
 
+def _run_arcade_and_export(chosen_mode: str, *, seed_val: int, tmp_dir: Path, keys: list[str] | None = None) -> None:
+    out_mp4 = Path(f"physics_{chosen_mode}_{seed_val}.mp4")
+    print(
+        f"🎬 [Mode 08 Canvas2D Arcade] game_mode={chosen_mode} (input={GAME_MODE}) {W}x{H}@{FPS}fps",
+        flush=True,
+    )
+    res = render_arcade_mode(
+        chosen_mode,
+        out_mp4=out_mp4,
+        tmp_dir=tmp_dir,
+        seed_base=seed_val,
+        fps=FPS,
+        width=W,
+        height=H,
+        keys=keys,
+    )
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    full_caption = f"{res['title']}\n{res['caption']}"
+    write_gh_env_multiline("PHYSICS_MP4", str(out_mp4))
+    write_gh_env_multiline("PHYSICS_CAPTION", full_caption)
+    write_gh_env_multiline("PHYSICS_TITLE", res["title"])
+    write_gh_env_multiline("PHYSICS_GAME_MODE", chosen_mode)
+    write_gh_env_multiline("PHYSICS_CONTEXT_FILE", res["context_path"])
+    print(
+        f"✅ Done! {out_mp4} ({out_mp4.stat().st_size / (1024 * 1024):.1f} MB) "
+        f"| Mode: {chosen_mode} | {res['summary']}",
+        flush=True,
+    )
+
+
 def main():
     keys = [k.strip() for k in RAW_KEYS.split(",") if k.strip()]
     seed_val = int(time.time()) % 900000 + 1000
@@ -2280,33 +2276,7 @@ def main():
 
     if not use_legacy_custom:
         chosen_mode = resolve_arcade_game_mode(GAME_MODE, GAME_STYLE, seed=seed_val)
-        out_mp4 = Path(f"physics_{chosen_mode}_{seed_val}.mp4")
-        print(
-            f"🎬 [Mode 08 Canvas2D Arcade] game_mode={chosen_mode} (input={GAME_MODE}) {W}x{H}@{FPS}fps",
-            flush=True,
-        )
-        res = render_arcade_mode(
-            chosen_mode,
-            out_mp4=out_mp4,
-            tmp_dir=tmp_dir,
-            seed_base=seed_val,
-            fps=FPS,
-            width=W,
-            height=H,
-            keys=keys,
-        )
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        full_caption = f"{res['title']}\n{res['caption']}"
-        write_gh_env_multiline("PHYSICS_MP4", str(out_mp4))
-        write_gh_env_multiline("PHYSICS_CAPTION", full_caption)
-        write_gh_env_multiline("PHYSICS_TITLE", res["title"])
-        write_gh_env_multiline("PHYSICS_GAME_MODE", chosen_mode)
-        write_gh_env_multiline("PHYSICS_CONTEXT_FILE", res["context_path"])
-        print(
-            f"✅ Done! {out_mp4} ({out_mp4.stat().st_size / (1024 * 1024):.1f} MB) "
-            f"| Mode: {chosen_mode} | {res['summary']}",
-            flush=True,
-        )
+        _run_arcade_and_export(chosen_mode, seed_val=seed_val, tmp_dir=tmp_dir, keys=keys)
         return
 
     # Legacy custom PHYSICS_PROMPT path (only when user supplies custom prompt & game_mode=random)
@@ -2345,14 +2315,7 @@ def main():
     if not ok:
         print(f"⚠️ Switching to verified Canvas2D Arcade fallback (reason: {err})", flush=True)
         chosen_mode = resolve_arcade_game_mode("random", GAME_STYLE, seed=seed_val)
-        out_mp4 = Path(f"physics_{chosen_mode}_{seed_val}.mp4")
-        res = render_arcade_mode(chosen_mode, out_mp4=out_mp4, tmp_dir=tmp_dir, seed_base=seed_val, fps=FPS, width=W, height=H)
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        write_gh_env_multiline("PHYSICS_MP4", str(out_mp4))
-        write_gh_env_multiline("PHYSICS_CAPTION", f"{res['title']}\n{res['caption']}")
-        write_gh_env_multiline("PHYSICS_TITLE", res["title"])
-        write_gh_env_multiline("PHYSICS_GAME_MODE", chosen_mode)
-        write_gh_env_multiline("PHYSICS_CONTEXT_FILE", res["context_path"])
+        _run_arcade_and_export(chosen_mode, seed_val=seed_val, tmp_dir=tmp_dir, keys=keys)
         return
 
     synthesize_audio_from_events(events, DURATION_SEC, wav_file)
