@@ -783,6 +783,39 @@ SHOT [id=ch01_s03 | template=two_shot_dialogue | bg=classroom_day | speaker=hia_
                 self.assertNotIn("may/neutral.png", rel)
                 self.assertTrue((asset_root / rel).is_file())
 
+    def test_mode12_qc_gate_allows_bgm_fadeout_tail_and_blocks_truncation(self) -> None:
+        from scripts import qc_gate as qg
+
+        with tempfile.TemporaryDirectory() as td:
+            srt_ok = Path(td) / "ok.srt"
+            srt_ok.write_text(
+                "1\n00:00:00,300 --> 00:00:03,500\nบรรทัดแรก\n\n"
+                "2\n00:02:58,000 --> 00:03:01,994\nบรรทัดสุดท้าย\n",
+                encoding="utf-8",
+            )
+            meta_ok, issues_ok = qg.check_srt_audio_sync(
+                srt_ok,
+                video_duration=183.0,
+                video_path=Path(td) / "fake.mp4",
+                mode="12",
+            )
+            self.assertEqual(issues_ok, [])
+            self.assertTrue(meta_ok.get("bgm_tail_mode"))
+
+            # Still blocks genuinely truncated SRT (> 3.5s short)
+            srt_short = Path(td) / "short.srt"
+            srt_short.write_text(
+                "1\n00:00:00,300 --> 00:00:03,500\nบรรทัดแรก\n\n"
+                "2\n00:02:50,000 --> 00:02:55,000\nจบเร็วเกินไป\n",
+                encoding="utf-8",
+            )
+            _, issues_short = qg.check_srt_audio_sync(
+                srt_short,
+                video_duration=183.0,
+                mode="12",
+            )
+            self.assertTrue(any("จบก่อนเนื้อหาหลัก" in x for x in issues_short))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
