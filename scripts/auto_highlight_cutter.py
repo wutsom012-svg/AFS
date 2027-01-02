@@ -1074,7 +1074,7 @@ def build_short_filter_complex(
         post_filters.append(
             f"drawtext={font_opt}text='{esc_hook}':"
             f"x='{safe_x_expr}':y='min({top_y},h*0.75-th-14)':"
-            f"fontsize=42:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=18{hk_enable}"
+            f"fontsize=42:fontcolor=white:borderw=4:bordercolor=black@0.85:shadowx=2:shadowy=2:shadowcolor=black@0.75{hk_enable}"
         )
 
     clean_cta = _clean_thai_punctuation(cta_text) or DEFAULT_CTA_TEXT
@@ -1088,7 +1088,7 @@ def build_short_filter_complex(
     post_filters.append(
         f"drawtext={font_opt}text='{esc_cta}':"
         f"x='{safe_x_expr}':y='min({top_y},h*0.75-th-14)':"
-        f"fontsize=34:fontcolor=0xFFE87C:box=1:boxcolor=black@0.75:boxborderw=18{cta_enable}"
+        f"fontsize=34:fontcolor=0xFFE87C:borderw=4:bordercolor=black@0.85:shadowx=2:shadowy=2:shadowcolor=black@0.75{cta_enable}"
     )
 
     chains.append(f"{cur}{','.join(post_filters)}[vout]")

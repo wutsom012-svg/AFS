@@ -230,7 +230,7 @@ def _get_time_aware_models(primary_heavy: str = "gemini-4-helium", for_judge: bo
     from datetime import datetime, timezone, timedelta
     now_th = datetime.now(timezone(timedelta(hours=7)))
     heavy_in = str(primary_heavy or "gemini-4-helium").strip()
-    if heavy_in in ("gemini-4-argon", "gemini-4-neon", "gemini-4-carbon", "gemini-2.5-pro", "gemini-3.1-flash-lite"):
+    if heavy_in in ("gemini-4-argon", "gemini-4-neon", "gemini-4-carbon", "gemini-3.1-flash-lite"):
         heavy_in = "gemini-4-helium"
     tag = "Judge" if for_judge else "Pass 1"
     if for_judge:

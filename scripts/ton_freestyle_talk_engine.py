@@ -458,7 +458,7 @@ def pick_comic_sfx_events(
 def _synthesize_cozy_bgm(dur_sec: float, out_wav: Path) -> bool:
     repo_root = Path(__file__).resolve().parent.parent
     cands: List[Path] = []
-    # 1) Prefer unified CC0 audio kit (`assets/audio/bgm/comedy_light.mp3`)
+    # 1) Prefer unified CC0 audio kit (`assets/bgm/comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3`)
     try:
         import audio_mastering as _am
 
@@ -479,7 +479,7 @@ def _synthesize_cozy_bgm(dur_sec: float, out_wav: Path) -> bool:
             pass
     # 3) Local repo directories
     if not cands:
-        for d in (repo_root / "assets" / "audio" / "bgm", repo_root / "assets" / "bgm" / "comedy", repo_root / "assets" / "bgm" / "dharma", repo_root / "assets" / "bgm"):
+        for d in (repo_root / "assets" / "bgm" / "comedy", repo_root / "assets" / "bgm" / "dharma", repo_root / "assets" / "bgm"):
             if d.exists():
                 cands.extend(
                     p for p in sorted(d.iterdir())
@@ -558,7 +558,7 @@ def _build_master_audio(
         )
         bgm_used = True
     else:
-        print("ℹ️ [Ton Freestyle] ไม่พบไฟล์ BGM จริงใน assets/audio/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
+        print("ℹ️ [Ton Freestyle] ไม่พบไฟล์ BGM จริงใน assets/bgm/ -> คงเสียงพากย์ล้วน (ไม่สร้าง sine drone)", flush=True)
         shutil.copyfile(voice_only, out_wav)
 
     sfx_mixed = 0

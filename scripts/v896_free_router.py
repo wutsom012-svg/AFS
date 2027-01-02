@@ -213,18 +213,20 @@ def pick_local_bgm(out_path, duration_sec: float = 60.0, category: str = "dharma
             pass
 
         if pick is None:
-            kit_dir = Path(__file__).resolve().parent.parent / "assets" / "audio" / "bgm"
             kit_pool = []
-            if kit_dir.exists():
+            try:
+                import audio_mastering as _am_r
                 preferred_names = (
-                    ("dharma_calm.mp3", "emotional_piano.mp3", "warm_nostalgic.mp3")
+                    ("dharma_calm", "emotional_piano", "warm_nostalgic")
                     if cat == "dharma"
-                    else ("mystery_history.mp3", "drama_tense.mp3", "boss_theme.mp3", "tense_clock.mp3")
+                    else ("mystery_history", "drama_tense", "boss_theme", "tense_clock")
                 )
-                for fn in preferred_names:
-                    cand = kit_dir / fn
-                    if cand.is_file() and cand.stat().st_size > 15000:
+                for mood_key in preferred_names:
+                    cand = _am_r.resolve_audio_kit_bgm(mood_key)
+                    if cand and cand.is_file() and cand.stat().st_size > 15000:
                         kit_pool.append(cand)
+            except Exception:
+                kit_pool = []
             if kit_pool:
                 pick = random.choice(kit_pool)
             else:

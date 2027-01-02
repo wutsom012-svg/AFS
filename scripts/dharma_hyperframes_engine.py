@@ -365,7 +365,7 @@ def synthesize_mode_ambient(dur_sec: float, mode_key: str, out_wav: Path) -> boo
     import random as _rand
     repo_root = Path(__file__).resolve().parent.parent
     cands = []
-    kit_dharma = repo_root / "assets" / "audio" / "bgm" / "dharma_calm.mp3"
+    kit_dharma = repo_root / "assets" / "bgm" / "dharma" / "bgm_dharma_01_River_Meditation.mp3"
     if kit_dharma.is_file() and kit_dharma.stat().st_size > 20_000:
         cands.append(kit_dharma)
     if not cands:
@@ -569,7 +569,7 @@ __FONT_FACES__
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 1080px; height: 1920px; background: #07080c;
-      overflow: hidden; font-family: 'KanitLocal', 'Kanit', sans-serif;
+      overflow: hidden; font-family: 'KanitLocal', 'Kanit', 'Noto Sans Thai', 'Garuda', 'Loma', sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     #stage {
@@ -1351,6 +1351,82 @@ __FONT_FACES__
     )
 
 
+def _synthesize_and_verify_scene_voice(sc: dict, wav_path: Path, spoken_text: str, mode_code: str = "") -> None:
+    """Synthesize scene voice via core engine, normalize via build_thai_tts_audio_filter, and validate via _analyze_wav_health."""
+    import shared_media_core as _smc
+    try:
+        from audiobook_qc_agent import _analyze_wav_health as _check_wav_health
+    except Exception as _imp_ex:
+        print(f"⚠️ [HF TTS QC] โหลด _analyze_wav_health ไม่ได้: {str(_imp_ex)[:80]}", flush=True)
+        _check_wav_health = None
+
+    clean_txt = str(spoken_text or sc.get("text") or "").strip()
+    af_norm = _smc.build_thai_tts_audio_filter(
+        trim_silence=False,
+        speed=1.0,
+        pad_tail=0.20,
+        highpass_hz=80,
+        fade_in_sec=0.015,
+        loudnorm=False,
+        threshold_db=-46,
+        lead_silence_sec=0.04,
+        tail_silence_sec=0.14,
+    )
+
+    def _run_core_and_check(attempt: int) -> bool:
+        core.synthesize_scene_voice(sc, wav_path)
+        if not wav_path.exists() or wav_path.stat().st_size < 2500:
+            print(f"⚠️ [HF TTS attempt {attempt}] ไม่พบไฟล์เสียงหรือเล็กเกินไป: {wav_path.name}", flush=True)
+            return False
+        tmp_norm = wav_path.with_name(f"{wav_path.stem}_afnorm.wav")
+        try:
+            _smc.postprocess_tts_to_wav(wav_path, tmp_norm, af_filter=af_norm)
+            if tmp_norm.exists() and tmp_norm.stat().st_size >= 2500:
+                tmp_norm.replace(wav_path)
+        except Exception as _af_ex:
+            print(f"⚠️ [HF TTS AF] postprocess ไม่ผ่าน ({wav_path.name}): {str(_af_ex)[:80]}", flush=True)
+        finally:
+            tmp_norm.unlink(missing_ok=True)
+        if _check_wav_health is None or not clean_txt:
+            return True
+        ok_h, reason_h, dur_h = _check_wav_health(wav_path, clean_txt, qc_profile="THAI_DIALOGUE")
+        if not ok_h:
+            print(f"⚠️ [HF TTS QC attempt {attempt}] {wav_path.name} (mode={mode_code}): {reason_h} ({dur_h:.2f}s)", flush=True)
+        return ok_h
+
+    for _att in range(1, 3):
+        if _run_core_and_check(_att):
+            return
+
+    # Fallback: Edge-TTS -> tail-safe Thai audio filter
+    preset_key = core.resolve_scene_voice_preset(sc) if hasattr(core, "resolve_scene_voice_preset") else ""
+    is_fem = any(k in str(preset_key or "").lower() for k in ("female", "aoede", "kore", "premwadee", "achara", "nen"))
+    edge_voice = "th-TH-PremwadeeNeural" if is_fem else "th-TH-NiwatNeural"
+    edge_raw = wav_path.with_name(f"{wav_path.stem}_edge_qc_fb.mp3")
+    print(f"↪️ [HF TTS QC Fallback] สลับใช้ Edge-TTS ({edge_voice}) สำหรับ {wav_path.name}", flush=True)
+    try:
+        _smc.synthesize_edge_tts_safe(
+            clean_txt or "ธรรมใกล้ใจ",
+            edge_raw,
+            voice=edge_voice,
+            rate="+0%",
+            pitch="+0Hz",
+            timeout=45,
+            fallback_gtts=False,
+        )
+        if edge_raw.exists() and edge_raw.stat().st_size > 1200:
+            af_e = _smc.build_thai_tts_audio_filter(trim_silence=False, speed=1.0, pad_tail=0.25)
+            _smc.postprocess_tts_to_wav(edge_raw, wav_path, af_filter=af_e)
+            if _check_wav_health is not None and clean_txt and wav_path.exists():
+                ok_e, reason_e, dur_e = _check_wav_health(wav_path, clean_txt, qc_profile="THAI_DIALOGUE")
+                if not ok_e:
+                    print(f"⚠️ [HF TTS Edge QC WARNING] {wav_path.name}: {reason_e} ({dur_e:.2f}s)", flush=True)
+    except Exception as _fb_ex:
+        print(f"⚠️ [HF TTS Edge Fallback Error] {wav_path.name}: {str(_fb_ex)[:90]}", flush=True)
+    finally:
+        edge_raw.unlink(missing_ok=True)
+
+
 def main():
     try:
         from channel_profile_loader import active_profile, apply_profile_to_topic
@@ -1375,6 +1451,20 @@ def main():
         if src_f.exists() and src_f.stat().st_size > 20000:
             shutil.copyfile(src_f, fonts_out / fn)
             has_local_fonts = True
+    if not has_local_fonts:
+        found_sys_thai = []
+        for cand in (
+            Path("/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf"),
+            Path("/usr/share/fonts/truetype/tlwg/Garuda.ttf"),
+            Path("/usr/share/fonts/truetype/tlwg/Loma.ttf"),
+        ):
+            if cand.is_file():
+                found_sys_thai.append(cand.name)
+        print(
+            f"⚠️ [HyperFrames Font] ไม่พบ _fonts/Kanit-*.ttf -> ใช้ฟอนต์ระบบสำรอง "
+            f"({', '.join(found_sys_thai) if found_sys_thai else 'Noto Sans Thai / Garuda / Loma'})",
+            flush=True,
+        )
 
     print(f"🔑 [HyperFrames V6.0] Cloudflare Pool: {len(core.CF_POOL)} บัญชี | Fallback: {'NVIDIA_NIM+' if os.environ.get('NVIDIA_API_KEY') else ''}VisualBank", flush=True)
 
@@ -1454,7 +1544,7 @@ def main():
             or "serene empty Thai Buddhist temple courtyard in warm morning golden light, completely uninhabited, no people, no monks, no text, no watermark, no letters, vertical 9:16"
         )
         wav_path = work_dir / f"voice_{sid:02d}.wav"
-        core.synthesize_scene_voice(sc, wav_path)
+        _synthesize_and_verify_scene_voice(sc, wav_path, str(sc.get("text") or ""), mode_code=_hf_mode_code)
         dur, _, sub_timeline = core.analyze_audio_and_subtitles(wav_path, str(sc.get("text") or ""))
         scene_wavs.append(wav_path)
         scene_durs.append(dur)

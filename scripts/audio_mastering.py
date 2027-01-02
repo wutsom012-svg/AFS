@@ -291,58 +291,61 @@ def trim_opening_dead_air(
     }
 
 
-AUDIO_KIT_BGM_DIR = REPO_ROOT / "assets" / "audio" / "bgm"
+AUDIO_KIT_BGM_DIR = REPO_ROOT / "assets" / "bgm"
 AUDIO_KIT_SFX_DIR = REPO_ROOT / "assets" / "audio" / "sfx"
 INLINE_SFX_TAG_RE = re.compile(r"\[sfx\s*=\s*([a-zA-Z0-9_-]+)\]", re.IGNORECASE)
 
 AUDIO_KIT_BGM_ALIASES: Dict[str, str] = {
-    "dharma": "dharma_calm.mp3",
-    "dharma_calm": "dharma_calm.mp3",
-    "calm": "dharma_calm.mp3",
-    "02": "dharma_calm.mp3",
-    "06": "dharma_calm.mp3",
-    "10": "dharma_calm.mp3",
-    "mystery": "mystery_history.mp3",
-    "mystery_history": "mystery_history.mp3",
-    "history": "mystery_history.mp3",
-    "03": "mystery_history.mp3",
-    "tense": "tense_clock.mp3",
-    "tense_clock": "tense_clock.mp3",
-    "drama_tense": "drama_tense.mp3",
-    "study": "study_focus.mp3",
-    "study_focus": "study_focus.mp3",
-    "emotional": "emotional_piano.mp3",
-    "emotional_piano": "emotional_piano.mp3",
-    "drama": "emotional_piano.mp3",
-    "12": "emotional_piano.mp3",
-    "warm": "warm_nostalgic.mp3",
-    "warm_nostalgic": "warm_nostalgic.mp3",
-    "comedy": "comedy_light.mp3",
-    "comedy_light": "comedy_light.mp3",
-    "psych": "comedy_light.mp3",
-    "shadian": "comedy_light.mp3",
-    "05": "comedy_light.mp3",
-    "07": "comedy_light.mp3",
-    "boss": "boss_theme.mp3",
-    "boss_theme": "boss_theme.mp3",
-    "anime": "boss_theme.mp3",
-    "09": "boss_theme.mp3",
+    "dharma": "dharma/bgm_dharma_01_River_Meditation.mp3",
+    "dharma_calm": "dharma/bgm_dharma_01_River_Meditation.mp3",
+    "calm": "dharma/bgm_dharma_01_River_Meditation.mp3",
+    "02": "dharma/bgm_dharma_01_River_Meditation.mp3",
+    "06": "dharma/bgm_dharma_01_River_Meditation.mp3",
+    "10": "dharma/bgm_dharma_01_River_Meditation.mp3",
+    "mystery": "anime/bgm_anime_04_Dark_Hallway.mp3",
+    "mystery_history": "anime/bgm_anime_04_Dark_Hallway.mp3",
+    "history": "anime/bgm_anime_04_Dark_Hallway.mp3",
+    "03": "anime/bgm_anime_04_Dark_Hallway.mp3",
+    "tense": "drama/bgm_drama_03_Driving_Concern.mp3",
+    "tense_clock": "drama/bgm_drama_03_Driving_Concern.mp3",
+    "drama_tense": "drama/bgm_drama_03_Driving_Concern.mp3",
+    "study": "dharma/bgm_dharma_03_Calm_Sketch_for_Piano.mp3",
+    "study_focus": "dharma/bgm_dharma_03_Calm_Sketch_for_Piano.mp3",
+    "emotional": "drama/bgm_drama_01_Emotional_Piano.mp3",
+    "emotional_piano": "drama/bgm_drama_01_Emotional_Piano.mp3",
+    "drama": "drama/bgm_drama_01_Emotional_Piano.mp3",
+    "12": "drama/bgm_drama_01_Emotional_Piano.mp3",
+    "warm": "dharma/bgm_dharma_04_Piano_Magic_Motive.mp3",
+    "warm_nostalgic": "dharma/bgm_dharma_04_Piano_Magic_Motive.mp3",
+    "comedy": "comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3",
+    "comedy_light": "comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3",
+    "psych": "comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3",
+    "shadian": "comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3",
+    "05": "comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3",
+    "07": "comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3",
+    "boss": "anime/bgm_anime_01_Strength_of_the_Titans.mp3",
+    "boss_theme": "anime/bgm_anime_01_Strength_of_the_Titans.mp3",
+    "anime": "anime/bgm_anime_01_Strength_of_the_Titans.mp3",
+    "09": "anime/bgm_anime_01_Strength_of_the_Titans.mp3",
 }
 
 
 def resolve_audio_kit_bgm(mood_or_mode: str = "dharma_calm") -> Optional[Path]:
-    """Resolve a CC0 BGM track from `assets/audio/bgm/` by mood or mode code."""
-    key = re.sub(r"[^a-z0-9_]+", "_", str(mood_or_mode or "").strip().lower()).strip("_")
+    """Resolve a CC0 BGM track from canonical `assets/bgm/` by mood or mode code."""
+    raw = str(mood_or_mode or "").strip().lower()
+    if raw.endswith(".mp3"):
+        raw = raw[:-4]
+    key = re.sub(r"[^a-z0-9_]+", "_", raw).strip("_")
     if key.isdigit() and len(key) == 1:
         key = key.zfill(2)
-    direct = AUDIO_KIT_BGM_DIR / f"{key}.mp3"
-    if key and direct.is_file() and direct.stat().st_size > 4096:
-        return direct
     mapped = AUDIO_KIT_BGM_ALIASES.get(key)
     if mapped:
         p = AUDIO_KIT_BGM_DIR / mapped
         if p.is_file() and p.stat().st_size > 4096:
             return p
+    direct = AUDIO_KIT_BGM_DIR / f"{key}.mp3"
+    if key and direct.is_file() and direct.stat().st_size > 4096:
+        return direct
     return None
 
 

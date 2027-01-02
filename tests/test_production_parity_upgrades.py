@@ -275,8 +275,8 @@ class TestCC0AudioKitAndInlineSFX(unittest.TestCase):
             "boss_theme.mp3",
         )
         for fn in required_bgm:
-            p = am.AUDIO_KIT_BGM_DIR / fn
-            self.assertTrue(p.is_file() and p.stat().st_size > 50_000, f"Missing CC0 BGM: {p}")
+            p = am.resolve_audio_kit_bgm(fn)
+            self.assertTrue(p is not None and p.is_file() and p.stat().st_size > 50_000, f"Missing CC0 BGM: {fn}")
 
         required_sfx = (
             "fanfare_ta_da.wav",

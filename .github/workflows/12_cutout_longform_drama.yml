@@ -206,6 +206,40 @@ jobs:
             --output_dir output/mode12_run \
             $DELIVER_FLAG
 
+      - name: Post-Render QC Gate Check (Mode 12 streams, duration, loudness)
+        if: success() && inputs.mode != 'script_only' && inputs.mode != 'idea_intake'
+        run: |
+          python - <<'PY'
+          import subprocess, sys
+          from pathlib import Path
+          out_dir = Path("output/mode12_run")
+          mp4s = sorted(
+              (p for p in out_dir.glob("*.mp4") if not any(t in p.name for t in ("_raw", "_tmp", "_preview"))),
+              key=lambda x: x.stat().st_mtime,
+              reverse=True,
+          )
+          if not mp4s:
+              print("ℹ️ [Mode 12 QC Gate] ไม่มีไฟล์ MP4 ใน output/mode12_run -> ข้ามการตรวจ", flush=True)
+              sys.exit(0)
+          mp4 = mp4s[0]
+          cmd = [
+              sys.executable, "scripts/qc_gate.py",
+              "--video", str(mp4),
+              "--mode", "12",
+              "--aspect-ratio", "16:9",
+              "--no-visual-qc",
+              "--allow-missing-srt",
+          ]
+          srts = sorted(out_dir.glob("*.srt"), key=lambda x: x.stat().st_mtime, reverse=True)
+          if srts:
+              cmd.remove("--allow-missing-srt")
+              cmd += ["--srt", str(srts[0])]
+          rc = subprocess.call(cmd)
+          if rc != 0:
+              print(f"⚠️ [Mode 12 QC Gate] ตรวจพบประเด็นใน {mp4.name} (exit={rc}) — คงขั้นตอนอัปโหลด/เก็บ Artifact ตามเดิม", flush=True)
+          sys.exit(rc)
+          PY
+
       - name: Save Mode 12 TTS Audio Cache
         if: always()
         uses: actions/cache/save@v4

@@ -193,9 +193,11 @@ jobs:
 
       - name: Verify Downloaded Draft Storyboard & Images
         if: steps.resolve.outputs.mode == 'FINAL'
+        env:
+          DRAFT_RUN_ID: ${{ inputs.draft_run_id }}
         run: |
           if [ ! -s "_hf_project/draft_bundle/storyboard.json" ]; then
-            echo "::error::ไม่พบไฟล์ storyboard.json ใน artifact draft-assets-${{ inputs.draft_run_id }}"
+            echo "::error::ไม่พบไฟล์ storyboard.json ใน artifact draft-assets-${DRAFT_RUN_ID}"
             exit 1
           fi
           SHOT_COUNT=$(find _hf_project/draft_bundle/shots -maxdepth 1 -type f \( -name '*.jpg' -o -name '*.jpeg' -o -name '*.png' \) 2>/dev/null | wc -l | tr -d ' ')
@@ -227,13 +229,16 @@ jobs:
 
       - name: Detect Uploaded Book File (Auto-Trigger)
         id: detect
+        env:
+          BOOK_IN: ${{ inputs.book_file || '' }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          BOOK_IN="${{ inputs.book_file || '' }}"
-          if [ -z "$BOOK_IN" ] && [ "${{ github.event_name }}" = "push" ]; then
-            BOOK_IN=$(git -c core.quotepath=false diff --name-only HEAD~1 HEAD -- 'episodes/tripitaka_books/*' | grep -E '\.(docx|txt|md)$' | head -n 1 || true)
+          BOOK_VAL="$BOOK_IN"
+          if [ -z "$BOOK_VAL" ] && [ "$EVENT_NAME" = "push" ]; then
+            BOOK_VAL=$(git -c core.quotepath=false diff --name-only HEAD~1 HEAD -- 'episodes/tripitaka_books/*' | grep -E '\.(docx|txt|md)$' | head -n 1 || true)
           fi
-          echo "book_file=${BOOK_IN}" >> "$GITHUB_OUTPUT"
-          echo "📚 Target Book: ${BOOK_IN:-<auto-first>}"
+          echo "book_file=${BOOK_VAL}" >> "$GITHUB_OUTPUT"
+          echo "📚 Target Book: ${BOOK_VAL:-<auto-first>}"
 
       - name: Render Audiobook MP4 (DRAFT / FINAL Pipeline)
         env:

@@ -70,8 +70,8 @@ class TestRepoSpringCleanCanonicalSprites(unittest.TestCase):
                 if lp:
                     self.assertTrue((ROOT / lp).is_file(), f"Broken {grp} ref in asset_catalog.json: {lp}")
 
-        # Audio kit kept strictly under assets/audio/bgm and assets/audio/sfx
-        self.assertTrue((ROOT / "assets" / "audio" / "bgm").is_dir())
+        # Audio kit consolidated under canonical assets/bgm and assets/audio/sfx
+        self.assertTrue((ROOT / "assets" / "bgm").is_dir())
         self.assertTrue((ROOT / "assets" / "audio" / "sfx").is_dir())
 
 
@@ -226,7 +226,7 @@ class TestMode12SchemaQueueAndTTSFixes(unittest.TestCase):
 
         # Verify strict preload guard & manifest URL resolution for mom + street_day
         urls = sr12._collect_chapter_asset_urls(bible["chapters"][0], manifest, "file:///tmp/assets/cutout_drama")
-        self.assertTrue(any("street_day.png" in u for u in urls))
+        self.assertTrue(any("street_day.jpg" in u for u in urls))
         self.assertTrue(any("sprites/m12/mom/happy.png" in u for u in urls))
 
     def test_story_queue_parsing_and_auto_full_ingestion_plus_status_update(self) -> None:

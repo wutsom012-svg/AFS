@@ -17,3 +17,7 @@ _delivery_out/
 _patch_cache/
 _patch_out/
 _visual_bank_cache/
+_phys_tmp/
+.pytest_cache/
+*.pyc
+.DS_Store

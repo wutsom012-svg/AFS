@@ -112,8 +112,11 @@ jobs:
       DURATION_MODE: SHORT_90S
     steps:
     - name: Resolve Thai Inputs (แปลเมนูภาษาไทย -> รหัสระบบ)
+      env:
+        RAW_MODE: ${{ inputs.story_mode }}
+        RAW_STAGE: ${{ inputs.execution_stage }}
+        RAW_SRC: ${{ inputs.script_source }}
       run: |
-        RAW_MODE="${{ inputs.story_mode }}"
         case "$RAW_MODE" in
           *"ธรรมะ 60 วิ"*|*DHARMA_60S_PURE*) CODE_MODE="DHARMA_60S_PURE" ;;
           *"ละครธรรมะซีนีมาติก"*|*CLASSIC_STORY_PREMIUM*) CODE_MODE="CLASSIC_STORY_PREMIUM" ;;
@@ -121,13 +124,11 @@ jobs:
           *) CODE_MODE="DHARMA_60S_PURE" ;;
         esac
 
-        RAW_STAGE="${{ inputs.execution_stage }}"
         case "$RAW_STAGE" in
           *"เขียนบทอย่างเดียว"*|*SCRIPT_ONLY_REVIEW*) CODE_STAGE="SCRIPT_ONLY_REVIEW" ;;
           *) CODE_STAGE="FULL_VIDEO" ;;
         esac
 
-        RAW_SRC="${{ inputs.script_source }}"
         case "$RAW_SRC" in
           *"สุ่ม"*|*RANDOM*) CODE_SRC="RANDOM" ;;
           *) CODE_SRC="SHEET" ;;
@@ -184,6 +185,37 @@ jobs:
         else
           echo "ℹ️ ข้ามการเรนเดอร์ (ไม่มีโปรเจกต์ _hf_project)"
         fi
+    - name: Verify Rendered MP4 with QC Gate
+      if: success() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'
+      run: |
+        python - <<'PY'
+        import json, os, subprocess, sys
+        from pathlib import Path
+        root = Path(".")
+        meta_p = root / "_hf_project" / "meta.json"
+        meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else {}
+        mp4 = Path(str(meta.get("final_mp4") or os.environ.get("DHARMA_MP4") or ""))
+        if not mp4.exists():
+            skip = ("video_raw", "_SHORT.mp4", "_tgcomp.mp4", "_intro.mp4", "_outro.mp4", "_wm.mp4")
+            cands = [p for p in sorted(root.glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True) if not any(t in p.name for t in skip)]
+            mp4 = cands[0] if cands else (root / "dharma_hf_out.mp4")
+        if not mp4.exists():
+            print(f"❌ [QC Gate] ไม่พบไฟล์ MP4: {mp4}", flush=True)
+            sys.exit(1)
+        cmd = [
+            sys.executable, "scripts/qc_gate.py",
+            "--video", str(mp4),
+            "--mode", str(meta.get("mode_code") or os.environ.get("MODE_CODE") or "10"),
+            "--aspect-ratio", str(meta.get("aspect_ratio") or os.environ.get("ASPECT_RATIO") or "9:16"),
+            "--no-visual-qc",
+        ]
+        srt_val = str(meta.get("srt_path") or "").strip()
+        if srt_val and Path(srt_val).is_file():
+            cmd += ["--srt", srt_val]
+        else:
+            cmd.append("--allow-missing-srt")
+        sys.exit(subprocess.call(cmd))
+        PY
     - name: Deliver MP4 to Google Drive & Telegram (V10.4 Exact 9:16 + Audio Check)
       if: success() && env.EXECUTION_STAGE != 'SCRIPT_ONLY_REVIEW'
       run: |

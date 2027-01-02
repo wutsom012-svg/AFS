@@ -189,58 +189,58 @@
   "backgrounds": [
     {
       "id": "classroom_day",
-      "path": "backgrounds/classroom_day.png",
+      "path": "backgrounds/classroom_day.jpg",
       "width": 1920,
       "height": 1080,
-      "size_kb": 3179.4,
+      "size_kb": 547.7,
       "description": "Thai M.6 classroom in warm afternoon sunlight"
     },
     {
       "id": "bedroom_desk_night",
-      "path": "backgrounds/bedroom_desk_night.png",
+      "path": "backgrounds/bedroom_desk_night.jpg",
       "width": 1920,
       "height": 1080,
-      "size_kb": 3219.0,
+      "size_kb": 534.4,
       "description": "Cozy Thai student study bedroom at night"
     },
     {
       "id": "exam_hall",
-      "path": "backgrounds/exam_hall.png",
+      "path": "backgrounds/exam_hall.jpg",
       "width": 1920,
       "height": 1080,
-      "size_kb": 3172.4,
+      "size_kb": 551.4,
       "description": "Quiet tense Thai entrance exam hall"
     },
     {
       "id": "school_corridor_sunset",
-      "path": "backgrounds/school_corridor_sunset.png",
+      "path": "backgrounds/school_corridor_sunset.jpg",
       "width": 1920,
       "height": 1080,
-      "size_kb": 3430.9,
+      "size_kb": 599.8,
       "description": "Thai high school balcony corridor at golden sunset"
     },
     {
       "id": "library_tutor",
-      "path": "backgrounds/library_tutor.png",
+      "path": "backgrounds/library_tutor.jpg",
       "width": 1920,
       "height": 1080,
-      "size_kb": 3446.3,
+      "size_kb": 624.2,
       "description": "Cozy Thai school library study tables"
     },
     {
       "id": "home_dining",
-      "path": "backgrounds/home_dining.png",
+      "path": "backgrounds/home_dining.jpg",
       "width": 1920,
       "height": 1080,
-      "size_kb": 3325.3,
+      "size_kb": 578.1,
       "description": "Warm Thai home dining table in the evening"
     },
     {
       "id": "street_day",
-      "path": "backgrounds/street_day.png",
+      "path": "backgrounds/street_day.jpg",
       "width": 1920,
       "height": 1080,
-      "size_kb": 3658.3,
+      "size_kb": 707.0,
       "description": "Warm Thai high school front gate and sunlit neighborhood street in afternoon"
     }
   ],
