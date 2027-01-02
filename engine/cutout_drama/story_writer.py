@@ -252,6 +252,14 @@ def resolve_background_id(
     if norm in known_bgs:
         return exact_map.get(norm, norm), False
 
+    try:
+        from .skill_reuse_registry import parse_3d_room_bg_spec as _parse_3d_bg
+
+        if _parse_3d_bg(norm) is not None:
+            return norm, False
+    except Exception:
+        pass
+
     mapped = ""
     for keywords, target in _SEMANTIC_BG_FALLBACK_RULES:
         if any(kw in norm for kw in keywords):
@@ -806,7 +814,15 @@ def validate_shot(
 
     bg = shot.get("bg")
     bg_norm = normalize_bg_id(str(bg or ""))
-    if not bg_norm or bg_norm not in valid_bgs:
+    _is_3d_room_bg = False
+    if bg_norm and bg_norm not in valid_bgs:
+        try:
+            from .skill_reuse_registry import parse_3d_room_bg_spec as _parse_3d_bg_val
+
+            _is_3d_room_bg = _parse_3d_bg_val(bg_norm) is not None
+        except Exception:
+            _is_3d_room_bg = False
+    if not bg_norm or (bg_norm not in valid_bgs and not _is_3d_room_bg):
         errors.append(f"Unknown background id: {bg!r}")
 
     for ch in shot.get("characters", []):

@@ -69,6 +69,58 @@ def _write_json_atomic(path: Path, payload: Dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+VALID_3D_ANGLES: Tuple[str, ...] = ("wide", "ots_left", "ots_right", "45deg")
+VALID_3D_LIGHTING: Tuple[str, ...] = ("day", "warm_evening", "night")
+
+
+def parse_3d_room_bg_spec(
+    bg_id: str,
+    available_rooms: Optional[Sequence[str]] = None,
+) -> Optional[Tuple[str, str, str]]:
+    """Parse a Mode 12 `bg_id` into `(room_id, angle, lighting)` if it matches a 3D Room Studio recipe.
+
+    Examples:
+      - `uni_foodshop` -> `("uni_foodshop", "wide", "day")`
+      - `uni_foodshop_warm_evening` -> `("uni_foodshop", "wide", "warm_evening")`
+      - `uni_foodshop_ots_left` -> `("uni_foodshop", "ots_left", "day")`
+      - `uni_foodshop_45deg_night` -> `("uni_foodshop", "45deg", "night")`
+      - `classroom_day` -> `None`
+    """
+    raw = str(bg_id or "").strip().lower()
+    if not raw:
+        return None
+    if raw.startswith("bg_"):
+        raw = raw[3:]
+    if available_rooms is None:
+        try:
+            from scripts.render_3d_room import list_available_rooms
+
+            rooms = list_available_rooms()
+        except Exception:
+            return None
+    else:
+        rooms = [str(r).strip().lower() for r in available_rooms if str(r).strip()]
+
+    for room_id in sorted(rooms, key=len, reverse=True):
+        if raw == room_id:
+            return (room_id, "wide", "day")
+        prefix = f"{room_id}_"
+        if not raw.startswith(prefix):
+            continue
+        rest = raw[len(prefix):]
+        lighting = "day"
+        for mood in sorted(VALID_3D_LIGHTING, key=len, reverse=True):
+            if rest == mood:
+                return (room_id, "wide", mood)
+            if rest.endswith(f"_{mood}"):
+                lighting = mood
+                rest = rest[: -(len(mood) + 1)]
+                break
+        if rest in VALID_3D_ANGLES:
+            return (room_id, rest, lighting)
+    return None
+
+
 def make_room_skill_key(room_id: str, angle: str, lighting: str = "day") -> str:
     return f"{room_id}::{lighting}::{angle}"
 

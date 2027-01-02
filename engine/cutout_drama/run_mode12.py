@@ -592,6 +592,70 @@ def _ensure_missing_backgrounds(
                 "source": "drive_02_backgrounds_16x9" if pending_entry.get("is_16x9") else "drive_02_backgrounds",
             }
 
+        # Priority 0: 3D Room Studio (`tools/room_studio/`) + Creation-vs-Skill-Reuse Registry
+        # Auto-renders or reuses verified 1920x1080 BG + paired `_fg_mask.png` for `z-index: 34` occlusion.
+        try:
+            from .skill_reuse_registry import (
+                DEFAULT_ROOM_REGISTRY_PATH,
+                parse_3d_room_bg_spec,
+                resolve_or_render_room,
+            )
+
+            room_spec = parse_3d_room_bg_spec(bg_id)
+        except Exception:
+            room_spec = None
+        if room_spec is not None:
+            room_id_3d, angle_3d, lighting_3d = room_spec
+            reg_env = os.environ.get("AFS_ROOM_REGISTRY_PATH", "").strip()
+            reg_path_3d = Path(reg_env) if reg_env else DEFAULT_ROOM_REGISTRY_PATH
+            ledger_env = os.environ.get("AFS_QC_LEDGER_PATH", "").strip()
+            ledger_path_3d = Path(ledger_env) if ledger_env else None
+            try:
+                res_3d = resolve_or_render_room(
+                    room_id_3d,
+                    asset_root / "backgrounds",
+                    angles=(angle_3d,),
+                    lighting=lighting_3d,
+                    registry_path=reg_path_3d,
+                    ledger_path=ledger_path_3d,
+                )
+                exp_list = res_3d.get("exported") or []
+                if exp_list:
+                    rec_3d = exp_list[0]
+                    rel_bg = os.path.relpath(Path(rec_3d["bg"]).resolve(), asset_root.resolve()).replace("\\", "/")
+                    rel_fg = os.path.relpath(Path(rec_3d["fg_mask"]).resolve(), asset_root.resolve()).replace("\\", "/")
+                    src_tag = f"room_studio_3d:{rec_3d.get('status', 'verified')}"
+                    if existing_entry is not None:
+                        existing_entry["path"] = rel_bg
+                        existing_entry["fg_mask_path"] = rel_fg
+                        existing_entry["source"] = src_tag
+                    elif pending_entry is not None:
+                        pending_entry["path"] = rel_bg
+                        pending_entry["fg_mask_path"] = rel_fg
+                        pending_entry["source"] = src_tag
+                        by_norm[bg_id] = pending_entry
+                    else:
+                        new_entry = {
+                            "id": bg_id,
+                            "path": rel_bg,
+                            "fg_mask_path": rel_fg,
+                            "source": src_tag,
+                        }
+                        bg_list.append(new_entry)
+                        by_norm[bg_id] = new_entry
+                    local_valid_ids.append(bg_id)
+                    resolved.append(bg_id)
+                    print(
+                        f"🏠 [Mode 12 3D Room] '{bg_id}' ({rec_3d.get('status')}, weight={rec_3d.get('weight_after')}) -> {rel_bg} + {rel_fg}",
+                        flush=True,
+                    )
+                    continue
+            except Exception as exc_3d:
+                print(
+                    f"⚠️ [Mode 12 3D Room] '{bg_id}' fallback to 2D Drive/local ({type(exc_3d).__name__}: {exc_3d})",
+                    flush=True,
+                )
+
         # Priority 1 & 2: Drive 16:9 landscape BG upgrades even if bg_id already exists locally
         if hit and hit.get("is_16x9") and gas_url:
             ext = Path(str(hit["name"])).suffix.lower()

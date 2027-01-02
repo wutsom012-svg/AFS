@@ -1,15 +1,19 @@
-"""Unit tests for AFS Mode 12 Creation-vs-Skill-Reuse Room Registry & QC Weight Ledger."""
+"""Unit tests for AFS Mode 12 Creation-vs-Skill-Reuse Room Registry, QC Weight Ledger & Pipeline Wiring."""
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
+from unittest import mock
 
 from PIL import Image
 
+from engine.cutout_drama import run_mode12 as rm12
 from engine.cutout_drama import scene_renderer as sr12
 from engine.cutout_drama import skill_reuse_registry as srr
+from engine.cutout_drama import story_writer as sw12
 from scripts import render_3d_room as r3d
 
 
@@ -42,6 +46,18 @@ def _fake_renderer_factory(call_log: List[List[str]]):
 
 
 class TestAfsSkillReuseRegistry(unittest.TestCase):
+    def test_parse_3d_room_bg_spec(self) -> None:
+        self.assertEqual(srr.parse_3d_room_bg_spec("uni_foodshop"), ("uni_foodshop", "wide", "day"))
+        self.assertEqual(srr.parse_3d_room_bg_spec("uni_foodshop_warm_evening"), ("uni_foodshop", "wide", "warm_evening"))
+        self.assertEqual(srr.parse_3d_room_bg_spec("uni_foodshop_ots_left"), ("uni_foodshop", "ots_left", "day"))
+        self.assertEqual(
+            srr.parse_3d_room_bg_spec("uni_foodshop_45deg_night"),
+            ("uni_foodshop", "45deg", "night"),
+        )
+        self.assertEqual(srr.parse_3d_room_bg_spec("bg_uni_dorm_night"), ("uni_dorm", "wide", "night"))
+        self.assertIsNone(srr.parse_3d_room_bg_spec("classroom_day"))
+        self.assertIsNone(srr.parse_3d_room_bg_spec("cafe_day"))
+
     def test_room_registry_creation_then_skill_reuse_skips_playwright(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
@@ -96,7 +112,6 @@ class TestAfsSkillReuseRegistry(unittest.TestCase):
                 self.assertEqual(rec["weight_after"], 1.5)
                 self.assertEqual(rec["reuse_count"], 1)
 
-            # Direct lookup helper works cleanly
             hit = srr.lookup_verified_room_pair(
                 "uni_foodshop",
                 "wide",
@@ -164,7 +179,6 @@ class TestAfsSkillReuseRegistry(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             ledger_path = Path(td) / "qc_weight_ledger.json"
 
-            # Charon passes twice (+2.0), Orus passes once (+1.0), Puck fails 3 times (-1.5 -> quarantined)
             srr.record_qc_outcome(ledger_path, category="voice", item_id="Charon", passed=True, reason="p90_f0_ok")
             srr.record_qc_outcome(ledger_path, category="voice", item_id="Charon", passed=True, reason="p90_f0_ok")
             srr.record_qc_outcome(ledger_path, category="voice", item_id="Orus", passed=True, reason="p90_f0_ok")
@@ -181,8 +195,64 @@ class TestAfsSkillReuseRegistry(unittest.TestCase):
                 category="voice",
                 candidate_ids=["Puck", "Fenrir", "Orus", "Charon"],
             )
-            # Puck (-1.5) is quarantined out; Charon (2.0) > Orus (1.0) > Fenrir (0.0)
             self.assertEqual(ranked, ["Charon", "Orus", "Fenrir"])
+
+    def test_mode12_end_to_end_wiring_story_writer_and_run_mode12_priority0(self) -> None:
+        # 1) story_writer accepts 3D Room Studio bg_ids natively without mapping to classroom_day
+        manifest = {"backgrounds": [{"id": "classroom_day", "path": "backgrounds/classroom_day.png"}], "characters": [], "props": []}
+        resolved_bg, was_fallback = sw12.resolve_background_id("uni_foodshop_ots_left_warm_evening", manifest, warn=False)
+        self.assertEqual(resolved_bg, "uni_foodshop_ots_left_warm_evening")
+        self.assertFalse(was_fallback)
+
+        # 2) run_mode12._ensure_missing_backgrounds Priority 0 resolves BG + _fg_mask & reuses on Round 2
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            asset_root = td_p / "assets"
+            (asset_root / "backgrounds").mkdir(parents=True, exist_ok=True)
+            reg_path = td_p / "room_registry.json"
+            ledger_path = td_p / "qc_ledger.json"
+            calls: List[List[str]] = []
+            fake_render = _fake_renderer_factory(calls)
+
+            bible = {
+                "chapters": [
+                    {
+                        "id": "ch01",
+                        "shots": [
+                            {"shot_id": "ch01_s01", "bg": "uni_foodshop_ots_left_warm_evening"},
+                        ],
+                    }
+                ]
+            }
+            manifest_r1 = {"backgrounds": []}
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "AFS_ROOM_REGISTRY_PATH": str(reg_path),
+                        "AFS_QC_LEDGER_PATH": str(ledger_path),
+                    },
+                    clear=False,
+                ),
+                mock.patch.object(r3d, "render_room_headless", side_effect=fake_render),
+                mock.patch.object(rm12, "_effective_mode12_gas_url", return_value=""),
+            ):
+                resolved_r1 = rm12._ensure_missing_backgrounds(bible, manifest_r1, asset_root)
+                self.assertIn("uni_foodshop_ots_left_warm_evening", resolved_r1)
+                self.assertEqual(len(calls), 1)
+                entry_r1 = manifest_r1["backgrounds"][0]
+                self.assertEqual(entry_r1["source"], "room_studio_3d:created_and_verified")
+                self.assertTrue((asset_root / entry_r1["path"]).is_file())
+                self.assertTrue((asset_root / entry_r1["fg_mask_path"]).is_file())
+
+                # Round 2: fresh manifest hits Skill Reuse cache with 0 new Playwright calls
+                manifest_r2 = {"backgrounds": []}
+                resolved_r2 = rm12._ensure_missing_backgrounds(bible, manifest_r2, asset_root)
+                self.assertIn("uni_foodshop_ots_left_warm_evening", resolved_r2)
+                self.assertEqual(len(calls), 1)
+                entry_r2 = manifest_r2["backgrounds"][0]
+                self.assertEqual(entry_r2["source"], "room_studio_3d:skipped_skill_reused")
+                self.assertTrue((asset_root / entry_r2["fg_mask_path"]).is_file())
 
 
 if __name__ == "__main__":
