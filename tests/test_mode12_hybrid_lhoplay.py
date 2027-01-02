@@ -249,6 +249,17 @@ class TestHybridLhoplaySharedVoiceAndSub(unittest.TestCase):
             self.assertTrue(out3.is_file() and out3.stat().st_size > 1000)
             m_edge.assert_not_called()
 
+        # 4) Stale edge_tts_fallback entries in _line_tts_cache must be ignored when Gemini keys are present
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(td) / "_line_tts_cache"
+            src_w = _write_pcm_wav(Path(td) / "src.wav", deep_125)
+            with mock.patch.object(am12, "get_gemini_api_keys", return_value=[]):
+                am12._save_cached_line_audio(
+                    cdir, "ch01_s01", 0, "narrator", "Puck", "ทดสอบแคช", src_w, "edge_tts_fallback", 1.8
+                )
+            with mock.patch.object(am12, "get_gemini_api_keys", return_value=["AIzaFakeKey1234567890"]):
+                self.assertIsNone(am12._load_cached_line_audio(cdir, "ch01_s01", 0, "Puck", "ทดสอบแคช"))
+
     def test_thai_word_boundary_subtitles_never_split_preorder_and_non_truncating_titles(self) -> None:
         sample = "วันนี้ยอดพรีออเดอร์สินค้าทะลุเป้าหมายเกินหนึ่งพันกล่องภายในสามชั่วโมงแรก"
 

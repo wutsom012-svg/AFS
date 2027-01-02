@@ -1894,6 +1894,11 @@ def _load_cached_line_audio(
         if dur <= 0.05:
             return None
         eng = str(meta.get("engine") or "cached_tts")
+        if classify_tts_engine_family(eng) == "edge_tts":
+            _keys_now = get_gemini_api_keys()
+            _pool_sig = tuple(sorted(_keys_now))
+            if _keys_now and _pool_sig not in _FREE_POOL_RPD_EXHAUSTED_POOLS:
+                return None
         return arr, dur, eng, wav_p
     except Exception:
         return None
@@ -1913,6 +1918,11 @@ def _save_cached_line_audio(
     """Persist synthesized line WAV + metadata into `_line_tts_cache` keyed by `(shot_id, line_idx, sha256(voice + text))`."""
     if not src_wav.is_file():
         return None
+    if classify_tts_engine_family(engine) == "edge_tts":
+        _keys_now = get_gemini_api_keys()
+        _pool_sig = tuple(sorted(_keys_now))
+        if _keys_now and _pool_sig not in _FREE_POOL_RPD_EXHAUSTED_POOLS:
+            return None
     cache_dir.mkdir(parents=True, exist_ok=True)
     stem, digest = compute_line_tts_cache_key(shot_id, line_idx, voice_id, text)
     wav_p = cache_dir / f"{stem}.wav"
