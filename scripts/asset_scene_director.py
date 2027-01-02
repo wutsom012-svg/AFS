@@ -230,14 +230,16 @@ def register_shadian_custom_cast(
 
     for cid, info in res.items():
         v = info.get("voice") or {}
+        _g_voice = str(v.get("voice") or "Fenrir")
         SHADIAN_VOICE_CAST[cid] = {
-            "gemini_voice": str(v.get("voice") or "Fenrir"),
+            "voice": _g_voice,
+            "gemini_voice": _g_voice,
             "edge_voice": str(v.get("edge_voice") or "th-TH-NiwatNeural"),
             "gender": str(v.get("gender") or info.get("gender") or "male"),
             "edge_rate": "+12%",
             "edge_pitch": "+0Hz",
             "label": str(info.get("name") or cid),
-            "style_hint": f"Speak Thai as a {info.get('gender', 'male')} comedy character, expressive and lively",
+            "style_hint": f"Expressive lively Thai {info.get('gender', 'male')} comedy voice",
         }
         if isinstance(catalog, dict) and info.get("emotions"):
             chars_map = catalog.setdefault("characters", {})
@@ -874,7 +876,7 @@ def _synthesize_scene_voice_mp3(text: str, out_mp3: Path, speaker: str = "narrat
     from audiobook_qc_agent import estimate_median_f0_hz
 
     spk_key, prof = resolve_shadian_speaker_voice(speaker)
-    gem_voice = prof["voice"]
+    gem_voice = str(prof.get("voice") or prof.get("gemini_voice") or "Puck")
     expected_gender = _resolve_shadian_expected_gender(spk_key, prof)
     grounded_male_voice = "Orus" if gem_voice == "Charon" else "Charon"
     raw_wav = out_mp3.with_suffix(".raw.wav")
@@ -1256,8 +1258,9 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             str(sc.get("speaker") or ""),
             scene_actors=sc.get("actors") or [],
         )
+        _v_name = str(spk_prof.get("voice") or spk_prof.get("gemini_voice") or "Puck")
         ok_tts, eng_lbl = _synthesize_scene_voice_mp3(txt, ap, speaker=spk_key)
-        voices_summary[spk_key] = spk_prof["voice"]
+        voices_summary[spk_key] = _v_name
         has_audio = ok_tts and ap.exists() and ap.stat().st_size > 500
         if not has_audio:
             qc_failures.append(f"scene#{i}({spk_key}): {eng_lbl}")
@@ -1277,7 +1280,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
                 "id": i,
                 "speaker": spk_key,
                 "speaker_label": spk_prof["label"],
-                "voice_name": spk_prof["voice"],
+                "voice_name": _v_name,
                 "tts_engine": eng_lbl,
                 "narration": txt,
                 "start": sc_start,
@@ -1361,7 +1364,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
                                 "asset_type": "bg",
                                 "name": Path(save_nm).stem,
                                 "target_path": bg_target_rel,
-                                "style_prompt": f"2D anime vertical 9:16 empty background scene, {bg_prompt_str}, no people, no text",
+                                "style_prompt": f"2D anime vertical 9:16 empty background scene, {bg_prompt_str}, no people, no text, no watermark, no letters",
                             }
                         )
 
@@ -1814,6 +1817,7 @@ def build_shadian_html_and_meta(script: Dict[str, Any], catalog: Dict[str, Any],
             for s in cache_segs
             if s.get("scene_image_path") and Path(s["scene_image_path"]).is_file()
         ],
+        "timings": timings,
         "scenes": timings,
     }
     (out_dir / "meta.json").write_text(json.dumps(meta_obj, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1866,7 +1870,8 @@ def main() -> None:
         script = _call_gemini_storyboard(prompt_text)
         SAVED_SCRIPT_PATH.parent.mkdir(parents=True, exist_ok=True)
         SAVED_SCRIPT_PATH.write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"💾 บันทึกบทสตอรีบอร์ดไว้ที่ {SAVED_SCRIPT_PATH.relative_to(REPO_ROOT)}", flush=True)
+        _disp_p = SAVED_SCRIPT_PATH.relative_to(REPO_ROOT) if SAVED_SCRIPT_PATH.is_relative_to(REPO_ROOT) else SAVED_SCRIPT_PATH
+        print(f"💾 บันทึกบทสตอรีบอร์ดไว้ที่ {_disp_p}", flush=True)
 
     if casting_mode == "SCRIPT_FIRST_CASTING":
         missing_items, summary_lines = audit_missing_assets(script, catalog)
@@ -1881,6 +1886,13 @@ def main() -> None:
                 meta_p.unlink()
             print("💡 เปิด Gemini + Tampermonkey V2.3 กด '🔄 โหลด' แล้ว '▶ รันคิวอัตโนมัติ' ปั้นตัวละครที่ขาด -> ไดคัตเสร็จแล้วกดรัน Workflow ซ้ำเพื่อเรนเดอร์ทันที!", flush=True)
             return
+
+    if exec_stage == "SCRIPT_ONLY_REVIEW":
+        meta_p = HF_PROJECT_DIR / "meta.json"
+        if meta_p.exists():
+            meta_p.unlink()
+        print("📝 [Mode 07 SCRIPT_ONLY_REVIEW] บันทึกบทสตอรีบอร์ดเรียบร้อยแล้ว หยุดก่อนเรนเดอร์ตามสั่ง", flush=True)
+        return
 
     build_shadian_html_and_meta(script, catalog, HF_PROJECT_DIR)
     if SAVED_SCRIPT_PATH.exists():

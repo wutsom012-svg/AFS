@@ -975,6 +975,8 @@ def _tts_gemini_single_chunk(text: str, preset_key: str, out_wav: Path, keys: li
                         ),
                     )
                     for part in resp.candidates[0].content.parts:
+                        if getattr(part, "thought", False):
+                            continue
                         if part.inline_data and part.inline_data.data:
                             raw = part.inline_data.data
                             audio_bytes = base64.b64decode(raw) if isinstance(raw, str) else raw
@@ -1069,10 +1071,11 @@ def resolve_scene_voice_preset(scene: dict) -> str:
         return "narrator_female_calm"
     if "DRAMATIC_DEEP" in vt:
         return "narrator_dramatic"
-    speaker_key = scene.get("speaker", "narrator")
+    speaker_key = str(scene.get("speaker", "narrator") or "narrator").strip().lower()
     return scene.get("voice_preset") or (
-        "friend_excited" if speaker_key == "friend" else
+        "friend_excited" if speaker_key in ("friend", "nen", "m06_nen") else
         "ton_smug" if speaker_key == "ton" else
+        "narrator_warm" if speaker_key in ("dharma", "monk", "m06_monk") else
         ("narrator_dramatic" if scene.get("mood") == "sad" else "narrator_warm")
     )
 
@@ -3589,8 +3592,17 @@ def _v897_dharma_postprocess_tts(audio_path, spoken_text: str, voice_hint: str =
                 clean_s = spoken_text.replace("[pause]", " , ").strip()
                 rr = _sp.run([_sys.executable, "-m", "edge_tts", "--voice", "th-TH-NiwatNeural", "--rate=+6%", "--pitch=-2Hz", "--text", clean_s, "--write-media", str(tmp_e)], capture_output=True, text=True, timeout=45)
                 if rr.returncode == 0 and tmp_e.exists() and tmp_e.stat().st_size > 1500:
-                    tmp_e.replace(p)
-                    replaced = True
+                    if p.suffix.lower() == ".wav":
+                        tmp_w = p.with_name(p.stem + "_v897_niwat.wav")
+                        conv = _sp.run(["ffmpeg", "-y", "-v", "error", "-i", str(tmp_e), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(tmp_w)], capture_output=True, text=True, timeout=30)
+                        if conv.returncode == 0 and tmp_w.exists() and tmp_w.stat().st_size > 1500:
+                            tmp_w.replace(p)
+                            replaced = True
+                        else:
+                            tmp_w.unlink(missing_ok=True)
+                    else:
+                        tmp_e.replace(p)
+                        replaced = True
             except Exception as _e_fb:
                 print(f"⚠️ [V8.9.7 Dharma Male Guard] fallback error ({p.name}): {str(_e_fb)[:80]}", flush=True)
             finally:
@@ -3757,7 +3769,15 @@ def _v897_dharma_postprocess_tts(audio_path, spoken_text: str, voice_hint: str =
             try:
                 rr = _sp.run([_sys.executable, "-m", "edge_tts", "--voice", voice_id, "--rate=+6%", "--text", clean_th, "--write-media", str(tmp_fix)], capture_output=True, text=True, timeout=45)
                 if rr.returncode == 0 and tmp_fix.exists() and tmp_fix.stat().st_size > 1500:
-                    tmp_fix.replace(p)
+                    if p.suffix.lower() == ".wav":
+                        tmp_w = p.with_name(p.stem + "_v90_fix.wav")
+                        conv = _sp.run(["ffmpeg", "-y", "-v", "error", "-i", str(tmp_fix), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(tmp_w)], capture_output=True, text=True, timeout=30)
+                        if conv.returncode == 0 and tmp_w.exists() and tmp_w.stat().st_size > 1500:
+                            tmp_w.replace(p)
+                        else:
+                            tmp_w.unlink(missing_ok=True)
+                    else:
+                        tmp_fix.replace(p)
             except Exception:
                 pass
             finally:
