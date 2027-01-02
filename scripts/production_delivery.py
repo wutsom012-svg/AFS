@@ -975,6 +975,13 @@ def run_delivery_production_suite(
     if _env_flag("ENABLE_QC_GATE", True):
         try:
             has_srt = bool(eff_srt is not None and eff_srt.is_file())
+            eff_exp_w = int(profile["expected_width"])
+            eff_exp_h = int(profile["expected_height"])
+            if eff_aspect != str(profile["aspect_ratio"]):
+                if eff_aspect == "9:16":
+                    eff_exp_w, eff_exp_h = 1080, 1920
+                elif eff_aspect == "16:9":
+                    eff_exp_w, eff_exp_h = 1280, 720
             qc_res = qc_gate.run_qc_gate(
                 v_path,
                 srt_path=eff_srt if has_srt else None,
@@ -988,9 +995,9 @@ def run_delivery_production_suite(
                 meta_json_path=meta_json_path or None,
                 intro_duration=float(branding_info.get("intro_duration") or 0.0),
                 outro_duration=float(branding_info.get("outro_duration") or 0.0),
-                expected_aspect_ratio=profile["aspect_ratio"],
-                expected_width=int(profile["expected_width"]),
-                expected_height=int(profile["expected_height"]),
+                expected_aspect_ratio=eff_aspect,
+                expected_width=eff_exp_w,
+                expected_height=eff_exp_h,
                 mastering_metrics=master_info,
             )
             qc_passed = bool(qc_res.passed)

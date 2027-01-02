@@ -641,7 +641,7 @@ def _ensure_rich_shots_per_scene(scenes: List[Dict[str, Any]], target_shots: int
         while len(raw_shots) < target_shots:
             idx_a = len(raw_shots) % len(angle_prefixes)
             raw_shots.append(
-                f"{angle_prefixes[idx_a]} {base_seed}, subtle shift in perspective, dramatic teal and gold lighting, no text"
+                f"{angle_prefixes[idx_a]} {base_seed}, subtle shift in perspective, dramatic teal and gold lighting, no text, no watermark, no letters"
             )
         sc["shots"] = raw_shots[:target_shots]
     return scenes
