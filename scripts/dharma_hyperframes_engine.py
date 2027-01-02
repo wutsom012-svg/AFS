@@ -680,11 +680,15 @@ __FONT_FACES__
 
     /* Layer 4.6: Surreal Dharma Art (Letterbox + Double Exposure) */
     body.surreal-mode { background: #000000 !important; }
-    body.surreal-mode #bg-layer {
+    body.surreal-mode #bg-layer,
+    body.surreal-mode #shots-layer {
       top: 22% !important; bottom: 22% !important; left: 0; right: 0;
       overflow: hidden; border-top: 1px solid rgba(255,255,255,0.08); border-bottom: 1px solid rgba(255,255,255,0.08);
     }
-    body.surreal-mode #paper-frame, body.surreal-mode #mood-grade, body.surreal-mode #title-card { display: none !important; }
+    body.surreal-mode #paper-frame,
+    body.surreal-mode #mood-grade,
+    body.surreal-mode #title-card,
+    body.surreal-mode #opening-title { display: none !important; }
     body.surreal-mode .sub-box {
       bottom: 27% !important; background: transparent !important; backdrop-filter: none !important;
       box-shadow: none !important; border: none !important;
@@ -881,6 +885,10 @@ __FONT_FACES__
       background: rgba(20, 24, 34, 0.94) !important;
       color: #f8d692 !important;
       border: 1.5px solid rgba(246, 210, 128, 0.78) !important;
+    }
+    body.surreal-mode #sub-layer {
+      bottom: 27% !important; background: transparent !important; backdrop-filter: none !important;
+      box-shadow: none !important; border: none !important;
     }
   </style>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" />
@@ -1502,6 +1510,9 @@ def main():
     _exec_stage = str(os.environ.get('EXECUTION_STAGE', 'FULL_VIDEO')).strip().upper()
     if _exec_stage == 'SCRIPT_ONLY_REVIEW':
         _v7_sync_drive_and_sheet(script, str(script.get('story_mode') or os.environ.get('STORY_MODE', '')), [], status_label='รอผู้รู้รีเช็ก')
+        _stale_meta = project_dir / "meta.json"
+        if _stale_meta.exists():
+            _stale_meta.unlink(missing_ok=True)
         print('📝 [SCRIPT_ONLY_REVIEW] บันทึกบทพูด + หลักธรรม + JSON ลงชีตครบ 13 คอลัมน์แล้ว (หยุดก่อนเรนเดอร์ตามสั่ง)', flush=True)
         return
 
@@ -1649,8 +1660,11 @@ def main():
         f"{script.get('hashtags', '#ธรรมใกล้ใจ #หนังสั้น')}"
     )
 
+    _ep_imgs = sorted(assets_dir.glob("bg_*.png"))[:35]
     meta = {
         "episode_code": script.get("episode_code", ""),
+        "mode_code": _hf_mode_code,
+        "aspect_ratio": "9:16",
         "title": script.get("title", ""),
         "dharma_principle": script.get("dharma_principle", ""),
         "sutta_ref": script.get("sutta_ref", ""),
@@ -1663,6 +1677,7 @@ def main():
         "height": HF_H,
         "audio_wav": str(master_wav),
         "final_mp4": final_mp4,
+        "scene_images": [str(p.resolve()) for p in _ep_imgs if p.is_file()],
         "caption": caption,
     }
     (project_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1675,7 +1690,6 @@ def main():
     print(f"✅ [HyperFrames Project Ready] _hf_project/index.html ({total_dur:.1f}s | {len(scene_meta_raw)} ซีน) -> {final_mp4}", flush=True)
     import time as _v7_time
     _now_ts = _v7_time.time()
-    _ep_imgs = sorted(assets_dir.glob("bg_*.png"))[:35]
     _v7_sync_drive_and_sheet(script, str(script.get("story_mode") or os.environ.get("STORY_MODE", "")), _ep_imgs, status_label="ผลิตแล้ว")
 
 
@@ -1687,6 +1701,8 @@ def _v92_attach_dharma_motion_fx():
     import json as _json, os as _os, sys as _sys
     from pathlib import Path as _Path
     try:
+        if _os.environ.get("EXECUTION_STAGE", "").strip().upper() == "SCRIPT_ONLY_REVIEW":
+            return
         _sc = _Path(__file__).resolve().parent
         if str(_sc) not in _sys.path:
             _sys.path.insert(0, str(_sc))
@@ -1709,4 +1725,5 @@ def _v92_attach_dharma_motion_fx():
 
 if __name__ == "__main__":
     main()
-    _v92_attach_dharma_motion_fx()
+    if os.environ.get("EXECUTION_STAGE", "").strip().upper() != "SCRIPT_ONLY_REVIEW":
+        _v92_attach_dharma_motion_fx()

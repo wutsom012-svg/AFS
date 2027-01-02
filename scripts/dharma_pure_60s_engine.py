@@ -48,7 +48,7 @@ PROMPT1_MD_PATH = REPO_ROOT / "prompts" / "dharma_60s_pure_prompt.md"
 EPIC_CINEMA_DHARMA_STYLE = (
     "cinematic historical documentary film still shot on 35mm anamorphic lens, tranquil ancient Indian forest and sandstone stupa atmosphere at twilight, "
     "serene sacred Bodhi tree grove, warm glowing clay earthen oil lamp light, soft misty deep teal evening sky with gentle amber highlights, "
-    "floating golden dust motes, shallow depth of field, rich atmospheric color grading, peaceful minimalist nature composition, vertical 9:16"
+    "floating golden dust motes, shallow depth of field, rich atmospheric color grading, peaceful minimalist nature composition, vertical 9:16, no text, no watermark, no letters"
 )
 
 _CF_DEAD_LOCK = threading.Lock()
@@ -255,6 +255,8 @@ def _try_gemini_tts_chunk(text_th: str, voice_name: str, keys: List[str], out_wa
                         ),
                     )
                     for pt in (resp.candidates[0].content.parts or []):
+                        if getattr(pt, "thought", False):
+                            continue
                         if pt.inline_data and pt.inline_data.data:
                             raw = pt.inline_data.data
                             b = base64.b64decode(raw) if isinstance(raw, str) else bytes(raw)
@@ -673,7 +675,7 @@ def _generate_epic_cinema_shot(prompt_en: str, out_jpg: Path, shot_global_idx: i
                         _CF_DEAD_INDICES.add(acc_idx)
                     print(f"⚡ [CF Pool Acc#{acc_idx+1}] HTTP {r.status_code} -> มาร์กข้ามและสลับบัญชีถัดไปทันที!", flush=True)
                 elif r.status_code == 400:
-                    cur_p = "Tranquil ancient Indian forest clearing with sacred Bodhi tree at twilight, soft glowing clay oil lamp on stone step, calm dark water reflection, misty indigo evening sky, cinematic film still, vertical 9:16"
+                    cur_p = "Tranquil ancient Indian forest clearing with sacred Bodhi tree at twilight, soft glowing clay oil lamp on stone step, calm dark water reflection, misty indigo evening sky, cinematic film still, vertical 9:16, no text, no watermark, no letters"
                     print(f"🧹 [CF Pool Acc#{acc_idx+1}] HTTP 400 -> ล้างพรอมพ์ปลอดภัยแล้วลองบัญชีถัดไป", flush=True)
             except Exception as ex:
                 print(f"⚠️ [CF Pool Acc#{acc_idx+1}] ช็อต #{shot_global_idx:02d}: {str(ex)[:70]}", flush=True)
@@ -711,6 +713,15 @@ def _build_master_audio_wav(out_dir: Path, audio_dir: Path, total_dur: float, bg
         kit_dharma = REPO_ROOT / "assets" / "bgm" / "dharma" / "bgm_dharma_01_River_Meditation.mp3"
         if kit_dharma.is_file() and kit_dharma.stat().st_size > 20000:
             bgm_path = kit_dharma
+    if bgm_path is None:
+        try:
+            import shared_media_core as _smc
+
+            picked = _smc.select_bgm_for_mood("dharma", mode=str(os.environ.get("MODE_CODE") or "10"), min_tracks=1)
+            if picked and Path(picked).is_file() and Path(picked).stat().st_size > 20000:
+                bgm_path = Path(picked)
+        except Exception:
+            pass
     if bgm_path is None:
         for cand_dir in (REPO_ROOT / "assets" / "bgm" / "dharma", REPO_ROOT / "assets" / "bgm"):
             if cand_dir.exists():
@@ -1131,7 +1142,13 @@ def build_pure_dharma_bundle(script: Dict[str, Any], out_dir: Path) -> Path:
         ep_code = "PURE-" + _dt.now(_tz(_td(hours=7))).strftime("%m%d-%H%M")
         script["episode_id"] = ep_code
     _story_mode_val = str(script.get("story_mode") or "DHARMA_60S_PURE")
-    _mode_code = "02" if _story_mode_val.strip().upper() == "TRIPITAKA_SERIES" else ""
+    _mode_code = "02" if _story_mode_val.strip().upper() == "TRIPITAKA_SERIES" else _pure_mode_code
+    _safe_ep_slug = re.sub(r"[^A-Za-z0-9._-]+", "_", ep_code).strip("_.") or "episode"
+    _script_json_path = out_dir / f"{_safe_ep_slug}_script.json"
+    try:
+        _script_json_path.write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
     _srt_path_str = ""
     _bgm_path_str = ""
     try:
@@ -1184,10 +1201,13 @@ def build_pure_dharma_bundle(script: Dict[str, Any], out_dir: Path) -> Path:
         "audio_wav": str(master_wav_path.resolve()),
         "final_mp4": str((REPO_ROOT / f"dharma_{ep_code.lower()}.mp4").resolve()),
         "srt_path": _srt_path_str,
+        "script_path": str(_script_json_path.resolve()) if _script_json_path.is_file() else "",
         "bgm_path": _bgm_path_str,
         "width": 1080,
         "height": 1920,
         "audio_master": "audio/episode_voice_master.wav",
+        "scene_images": [str(p.resolve()) for p in valid_shot_files if p.is_file()],
+        "timings": timings,
         "scenes": timings,
     }
     (out_dir / "meta.json").write_text(json.dumps(meta_obj, ensure_ascii=False, indent=2), encoding="utf-8")
