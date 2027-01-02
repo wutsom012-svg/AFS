@@ -46,6 +46,7 @@ from engine.cutout_drama.story_writer import (
     resolve_local_fallback_bg,
     write_story_artifacts,
 )
+from engine.cutout_drama.visual_director import plan_episode_visuals
 
 
 VALID_PIPELINE_MODES = ("auto_full", "idea_intake", "custom_topic", "script_only", "render_from_script")
@@ -854,6 +855,7 @@ def run_pipeline(
     deliver: bool = False,
     drive_subfolder: str = DRIVE_SUBFOLDER_DEFAULT,
     fps: int = FPS,
+    max_workers: Optional[int] = None,
     use_queue: bool = True,
     episode_id: str = "",
     custom_episode_id: str = "",
@@ -1084,6 +1086,20 @@ def run_pipeline(
         summary["custom_cast"] = resolved_cast
         print(f"🎭 [Mode 12 AutoCast] Resolved {len(resolved_cast)} character(s): {', '.join(resolved_cast)}", flush=True)
 
+    # 1 Free-First Gemini LLM Visual Director pass per episode (deterministic offline fallback if offline/no keys)
+    visual_plan_path = out / "visual_plan.json"
+    script_md_text = md_path.read_text(encoding="utf-8") if md_path.is_file() else ""
+    visual_plan = plan_episode_visuals(
+        bible=bible,
+        manifest=manifest,
+        asset_root=asset_root,
+        script_md=script_md_text,
+        use_llm=True,
+        output_path=visual_plan_path,
+    )
+    summary["visual_plan_json"] = str(visual_plan_path)
+    summary["visual_plan_source"] = str(visual_plan.get("source") or "offline_heuristic")
+
     # Audio synthesis + chapter mixing (hard QC block when delivering live)
     audio_work = out / "_audio_work"
     chapter_timelines: List[Dict[str, Any]] = []
@@ -1103,7 +1119,7 @@ def run_pipeline(
     summary["sfx_fired"] = all_sfx
     print(f"🔊 [Mode 12] TTS engines verified (single-engine OK): {', '.join(all_tts_engines) or 'none'} | SFX fired: {len(all_sfx)}", flush=True)
 
-    # Playwright 24fps 1920x1080 render + lossless chapter concat + 16:9 thumbnail + YouTube meta
+    # Playwright 1920x1080 render (default 15fps + parallel vCPUs) + lossless chapter concat + 16:9 thumbnail + YouTube meta
     ep_tag = (
         f"DAY {queue_entry['day_no']}"
         if (queue_entry and queue_entry.get("day_no"))
@@ -1120,6 +1136,8 @@ def run_pipeline(
         fps=fps,
         target_minutes=int(resolved_minutes),
         episode_tag=ep_tag,
+        visual_plan=visual_plan,
+        max_workers=max_workers,
     )
     summary.update(render_res)
 
@@ -1157,7 +1175,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--manifest_path", default=str(DEFAULT_MANIFEST_PATH), help="Path to assets/cutout_drama/manifest.json")
     p.add_argument("--deliver", action="store_true", help="Upload outputs to Google Drive & notify Telegram Topic 12")
     p.add_argument("--drive_subfolder", default=DRIVE_SUBFOLDER_DEFAULT, help="Google Drive destination subfolder")
-    p.add_argument("--fps", type=int, default=FPS, help="Render FPS (default 24)")
+    p.add_argument("--fps", type=int, default=FPS, help=f"Render FPS (default {FPS})")
+    p.add_argument("--max_workers", type=int, default=None, help="Max parallel render workers (default: auto up to 4 vCPUs)")
     p.add_argument("--no_queue", action="store_true", help="Skip Mode12_Story_Queue lookup in auto_full mode")
     p.add_argument("--series_slot", default="AUTO_NEXT", help="Series slot dropdown ('AUTO_NEXT' | 'S01'..'S05' | 'ONESHOT')")
     p.add_argument("--ep_no", default="AUTO_NEXT", help="Episode number dropdown ('AUTO_NEXT' or '1'..'30')")
@@ -1179,6 +1198,7 @@ def main(argv: List[str] | None = None) -> int:
         deliver=args.deliver,
         drive_subfolder=args.drive_subfolder,
         fps=args.fps,
+        max_workers=args.max_workers,
         use_queue=(not args.no_queue),
         episode_id=args.episode_id,
         custom_episode_id=args.custom_episode_id,

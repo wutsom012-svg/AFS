@@ -255,8 +255,10 @@ jobs:
           name: mode12-cutout-drama-${{ github.run_number }}
           path: |
             output/mode12_run/*.mp4
+            output/mode12_run/*.srt
             output/mode12_run/*_thumb.jpg
             output/mode12_run/story_bible.json
+            output/mode12_run/visual_plan.json
             output/mode12_run/script.md
             output/mode12_run/*_chapters.txt
             output/mode12_run/*_youtube_meta.json

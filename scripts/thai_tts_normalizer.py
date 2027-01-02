@@ -138,8 +138,161 @@ COMMON_ACRONYM_TTS_MAP = (
     ("TCAS", "ทีแคส"),
     ("A-Level", "เอเลเวล"),
     ("O-NET", "โอเน็ต"),
+    ("GPAX", "จีพีเอเอกซ์"),
+    ("GPA", "จีพีเอ"),
+    ("PDF", "พีดีเอฟ"),
     ("calculus", "แคลคูลัส"),
 )
+
+_THAI_DIGITS_WORDS = ("ศูนย์", "หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า")
+_THAI_PLACE_WORDS = ("", "สิบ", "ร้อย", "พัน", "หมื่น", "แสน", "ล้าน")
+
+
+def thai_int_to_words(n: int) -> str:
+    """Convert a non-negative integer (0..9,999,999) into natural spoken Thai words."""
+    val = int(n)
+    if val < 0:
+        return "ลบ" + thai_int_to_words(-val)
+    if val == 0:
+        return "ศูนย์"
+    if val >= 1_000_000:
+        millions, rem = divmod(val, 1_000_000)
+        head = thai_int_to_words(millions) + "ล้าน"
+        return head + (thai_int_to_words(rem) if rem else "")
+    digits = [int(ch) for ch in str(val)]
+    length = len(digits)
+    parts = []
+    for idx, d in enumerate(digits):
+        if d == 0:
+            continue
+        pos = length - idx - 1
+        if pos == 0:
+            if d == 1 and length > 1:
+                parts.append("เอ็ด")
+            else:
+                parts.append(_THAI_DIGITS_WORDS[d])
+        elif pos == 1:
+            if d == 1:
+                parts.append("สิบ")
+            elif d == 2:
+                parts.append("ยี่สิบ")
+            else:
+                parts.append(_THAI_DIGITS_WORDS[d] + "สิบ")
+        else:
+            parts.append(_THAI_DIGITS_WORDS[d] + _THAI_PLACE_WORDS[pos])
+    return "".join(parts)
+
+
+_THAI_NUM_CLASSIFIER_RE = re.compile(
+    r"(?<![A-Za-z0-9./:])(\d{1,5})\s*"
+    r"(วัน|คะแนน|ข้อ|ชุด|ชั่วโมง|นาที|วินาที|คน|ครั้ง|รอบ|บท|หน้า|บาท|เปอร์เซ็นต์|เดือน|ปี)"
+)
+
+
+def normalize_thai_numbers_for_tts(text: str) -> str:
+    """
+    Convert numeric scores (`38/100`), day markers (`Day 1/30`), ratios, times,
+    and numbers paired with Thai units into natural spoken Thai ONLY for TTS.
+    Preserves `ตอนที่ 1` and never mutates subtitle display strings.
+    """
+    s = str(text or "")
+    if not s:
+        return ""
+
+    # Day N/M -> เดย์ <N>ทับ<M>
+    s = re.sub(
+        r"\bDay\s*(\d{1,4})\s*/\s*(\d{1,4})\b",
+        lambda m: f" เดย์ {thai_int_to_words(int(m.group(1)))}ทับ{thai_int_to_words(int(m.group(2)))} ",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Score out of 100 (e.g. 38/100 -> สามสิบแปดเต็มร้อย)
+    s = re.sub(
+        r"(?<![A-Za-z0-9])(\d{1,3})\s*/\s*100(?![0-9])",
+        lambda m: f" {thai_int_to_words(int(m.group(1)))}เต็มร้อย ",
+        s,
+    )
+    # General N/M fractions (e.g. 1/30 -> หนึ่งทับสามสิบ)
+    s = re.sub(
+        r"(?<![A-Za-z0-9])(\d{1,4})\s*/\s*(\d{1,4})(?![0-9])",
+        lambda m: f" {thai_int_to_words(int(m.group(1)))}ทับ{thai_int_to_words(int(m.group(2)))} ",
+        s,
+    )
+    # 24h clock times like 22:00 / 23:30
+    def _clock_rep(m: re.Match) -> str:
+        hh = int(m.group(1))
+        mm = int(m.group(2))
+        if hh > 23 or mm > 59:
+            return m.group(0)
+        if mm == 0:
+            return f" {thai_int_to_words(hh)}นาฬิกา "
+        return f" {thai_int_to_words(hh)}นาฬิกา {thai_int_to_words(mm)}นาที "
+
+    s = re.sub(r"(?<!\d)(\d{1,2}):(\d{2})(?!\d)", _clock_rep, s)
+    # Numbers directly followed by Thai classifiers/units (30 วัน -> สามสิบ วัน)
+    s = _THAI_NUM_CLASSIFIER_RE.sub(
+        lambda m: f"{thai_int_to_words(int(m.group(1)))} {m.group(2)}",
+        s,
+    )
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
+_THAI_EDGE_CASE_SPACER_NAMES = ("พีท", "เมย์", "เจ็ท", "แบงค์")
+
+
+def normalize_thai_pronunciation_edge_cases(
+    text: str,
+    *,
+    phonetic_pete: bool = False,
+) -> str:
+    """
+    Fix Thai TTS short-vowel and loanword pronunciation edge cases in `tts_text` ONLY:
+    - `ติว` (often misread as `ตี` by neural TTS) -> `ติ้ว` (while keeping `ติวเตอร์` -> `ติว เตอร์`).
+    - `พีท` (often syllable-merged as `พี-ทะ` when glued to Thai text) -> isolated with clean
+      word boundaries, and optionally phoneticized to `พีต` for verbatim Gemini TTS payloads.
+    - Common Thai school/exam loanwords (`กสพท`, `ชีท`, `แชท`, `ม็อค`, `ช็อค`, `LINE`, `IG`, `DM`).
+    """
+    s = str(text or "")
+    if not s:
+        return ""
+
+    # Protect ติวเตอร์ before converting standalone/verb ติว -> ติ้ว
+    s = re.sub(r"ติวเตอร์", " ติว เตอร์ ", s)
+    # Fix ติว misread as ตี (e.g. ติวเข้ม, ห้องติว, สายติว, ไปติว, ติวแคลคูลัส)
+    s = re.sub(r"ติว(?!\s*เตอร์)", " ติ้ว ", s)
+
+    # Thai exam & modern loanwords / short-vowel fixes
+    s = re.sub(r"กสพท\.?", " กอ สอ พอ ทอ ", s)
+    s = re.sub(r"ชีท(?=[\u0E00-\u0E7F\s]|$)", "ชีต", s)
+    s = re.sub(r"แชท", "แชต", s)
+    s = re.sub(r"ม็อค", "ม็อก", s)
+    s = re.sub(r"ช็อค", "ช็อก", s)
+    for en_tok, th_tok in (
+        ("LINE", "ไลน์"),
+        ("IG", "ไอจี"),
+        ("DM", "ดีเอ็ม"),
+        ("Mock", "ม็อก"),
+        ("Port", "พอร์ต"),
+    ):
+        s = re.sub(
+            rf"(?<![A-Za-z]){re.escape(en_tok)}(?![A-Za-z])",
+            lambda _m, _rep=th_tok: f" {_rep} ",
+            s,
+            flags=re.IGNORECASE,
+        )
+
+    # Isolate Thai-transliterated nicknames when glued to adjacent Thai characters
+    # so G2P never splits พีทเดิน -> พี-ทะ-เดิน or เมย์มอง -> เม-ย์มอง.
+    for nick in _THAI_EDGE_CASE_SPACER_NAMES:
+        s = re.sub(rf"(?<=[\u0E00-\u0E7F]){re.escape(nick)}", f" {nick}", s)
+        s = re.sub(rf"{re.escape(nick)}(?=[\u0E00-\u0E7F])", f"{nick} ", s)
+
+    if phonetic_pete:
+        # Unambiguous Thai stop coda `-ต` prevents Gemini TTS from reading พีท as พี-ทะ / พีด / พี่
+        s = re.sub(r"พีท", "พีต", s)
+
+    return re.sub(r"\s{2,}", " ", s).strip()
+
 
 # Mode 05 / Psychology Thai-English loanwords (applied cleanly across all modes)
 PSYCH_LOANWORD_TTS_MAP = {
@@ -234,7 +387,7 @@ def normalize_for_tts(
         )
 
     mode_u = str(mode or "ANIME").upper()
-    if "DHARMA" not in mode_u:
+    if "DHARMA" not in mode_u and "MODE12" not in mode_u:
         for en_w in sorted(ANIME_EN_LOANWORD_MAP.keys(), key=len, reverse=True):
             th_w = ANIME_EN_LOANWORD_MAP[en_w]
             s = re.sub(
@@ -248,7 +401,7 @@ def normalize_for_tts(
     mapping.update(HISTORY_17C_TTS_MAP)
     if "DHARMA" in mode_u:
         mapping.update(DHARMA_TTS_MAP)
-    else:
+    elif "MODE12" not in mode_u:
         mapping.update(ANIME_TTS_MAP)
     # Apply JSON pronunciation dictionary on top so Pali/Buddhist/history terms work in every mode.
     mapping.update(load_pronunciation_dict(dict_path))
@@ -258,8 +411,35 @@ def normalize_for_tts(
     # Normalize Thai exclamation spacing before TTS (e.g., เห้ยพีท -> เฮ้ย พีท)
     s = normalize_thai_exclamations_for_tts(s)
 
+    # Expand score fractions / unit numbers and fix short-vowel & nickname edge cases
+    s = normalize_thai_numbers_for_tts(s)
+    s = normalize_thai_pronunciation_edge_cases(s, phonetic_pete=("MODE12" in mode_u))
+
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s
+
+
+def split_display_and_tts_text(
+    raw_text: str,
+    *,
+    mode: str = "MODE12",
+    dict_path: Optional[Union[str, Path]] = None,
+) -> tuple[str, str]:
+    """
+    Strictly separate clean on-screen subtitle `display_text` (preserving real digits like
+    `38/100`, `TGAT`, `A-Level`, `พีท`, `ติว`) from phoneticized `tts_text` (for Gemini TTS ONLY).
+    """
+    display = re.sub(r"[?!]{2,}", "", str(raw_text or "").strip())
+    display = display.replace("?", "").replace("!", "")
+    display = re.sub(r"\s+", " ", display).strip()
+    if not display:
+        return "", ""
+    tts = normalize_for_tts(display, dict_path=dict_path, mode=mode)
+    # Strip mid-word Thai hyphens in Mode 12 speech strings for smooth neural TTS prosody
+    if "MODE12" in str(mode or "").upper():
+        tts = re.sub(r"([\u0E00-\u0E7F])-([\u0E00-\u0E7F])", r"\1\2", tts)
+        tts = re.sub(r"\s{2,}", " ", tts).strip()
+    return display, tts
 
 
 _THAI_EXCLAMATION_SPACER_RULES = (
