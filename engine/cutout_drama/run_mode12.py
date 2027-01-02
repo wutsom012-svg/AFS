@@ -42,6 +42,7 @@ from engine.cutout_drama.story_writer import (
     load_manifest,
     load_script_or_bible,
     normalize_bg_id,
+    normalize_prop_id,
     parse_script_markdown,
     resolve_local_fallback_bg,
     write_story_artifacts,
@@ -209,18 +210,6 @@ def _effective_mode12_gas_url() -> str:
     return (os.environ.get("MODE12_GAS_URL") or os.environ.get("DHARMA_GAS_URL") or "").strip()
 
 
-def normalize_prop_id(raw_id: str) -> str:
-    """Normalize a prop ID: strip extension and optional leading `prop_` prefix to lowercase snake_case."""
-    s = str(raw_id or "").strip().lower()
-    if not s:
-        return ""
-    s = re.sub(r"\.(?:png|jpe?g|webp)$", "", s)
-    s = re.sub(r"[^a-z0-9_]+", "_", s).strip("_")
-    if s.startswith("prop_") and len(s) > 5:
-        s = s[5:]
-    return s
-
-
 def _list_visual_bank_safe(folder_name: str, gas_url: str, repo_root: Path) -> List[Dict[str, Any]]:
     """Safely list image files inside Drive `AFS_Visual_Bank/<folder_name>/` without ever crashing offline."""
     if not gas_url:
@@ -362,6 +351,150 @@ def _build_drive_bg_lookup(
     return lookup
 
 
+def _bg_id_aliases(filename_or_id: str) -> List[str]:
+    """
+    Build all lookup aliases for a background filename or ID:
+    full filename, stem, `bg_`-stripped stem, and `_16x9`-stripped stem.
+    """
+    raw = str(filename_or_id or "").strip().lower()
+    if not raw:
+        return []
+    stem = Path(raw).stem.strip().lower()
+    no_16x9 = re.sub(r"[_-]16x9$", "", stem)
+    no_bg = stem[3:] if stem.startswith("bg_") and len(stem) > 3 else stem
+    base_id = normalize_bg_id(raw)
+    cands = [raw, stem, no_bg, no_16x9, base_id]
+    if base_id:
+        cands.extend([f"bg_{base_id}", f"{base_id}_16x9", f"bg_{base_id}_16x9"])
+    out: List[str] = []
+    for c in cands:
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
+def _preregister_drive_backgrounds(
+    manifest: Dict[str, Any],
+    asset_root: Path,
+) -> List[str]:
+    """
+    Pre-register hydrated local (`02_backgrounds/`, `backgrounds/`) and Drive
+    `AFS_Visual_Bank/02_backgrounds_16x9/` + `02_backgrounds/` backgrounds into
+    `manifest["backgrounds"]` BEFORE `parse_script_markdown(...)` so valid Drive
+    backgrounds (e.g. `bg_penthouse_spotlight_16x9.jpg`) are recognized under full
+    filename, stem, `bg_`-stripped stem, and `_16x9`-stripped stem instead of falling
+    back to `classroom_day`. Does NOT download Drive files yet.
+    """
+    bg_list = manifest.setdefault("backgrounds", [])
+    existing: Dict[str, Dict[str, Any]] = {}
+    for entry in bg_list:
+        if isinstance(entry, dict) and entry.get("id"):
+            norm_b = normalize_bg_id(str(entry["id"]))
+            if norm_b:
+                existing[norm_b] = entry
+                aliases = list(entry.get("aliases") or [])
+                for al in _bg_id_aliases(str(entry["id"])):
+                    if al not in aliases:
+                        aliases.append(al)
+                if aliases:
+                    entry["aliases"] = aliases
+
+    preregistered: List[str] = []
+    exts = (".jpg", ".jpeg", ".png", ".webp")
+    repo_root = Path(__file__).resolve().parents[2]
+
+    # 1) Pre-register any locally hydrated files in `02_backgrounds/` or `backgrounds/`
+    local_scan_dirs = [
+        asset_root / "02_backgrounds",
+        asset_root / "backgrounds",
+        repo_root / "assets" / "backgrounds",
+    ]
+    for d in local_scan_dirs:
+        if not d.is_dir():
+            continue
+        for fp in sorted(d.iterdir()):
+            if not fp.is_file() or fp.suffix.lower() not in exts or fp.stat().st_size <= 1000:
+                continue
+            base_id, has_16x9, _has_bg = _parse_drive_bg_stem(fp.name)
+            if not base_id:
+                continue
+            rel_str = os.path.relpath(fp.resolve(), asset_root.resolve()).replace("\\", "/")
+            aliases = _bg_id_aliases(fp.name)
+            cur = existing.get(base_id)
+            if cur is None:
+                entry = {
+                    "id": base_id,
+                    "path": rel_str,
+                    "source": "local_disk_16x9" if has_16x9 else "local_disk",
+                    "drive_name": fp.name,
+                    "is_16x9": has_16x9,
+                    "aliases": aliases,
+                }
+                bg_list.append(entry)
+                existing[base_id] = entry
+                preregistered.append(base_id)
+            else:
+                cur_aliases = list(cur.get("aliases") or [])
+                for al in aliases:
+                    if al not in cur_aliases:
+                        cur_aliases.append(al)
+                cur["aliases"] = cur_aliases
+                cur_rel = str(cur.get("path") or "").strip()
+                cur_on_disk = bool(cur_rel and (asset_root / cur_rel).is_file() and (asset_root / cur_rel).stat().st_size > 1000)
+                if not cur_on_disk or (has_16x9 and not cur.get("is_16x9")):
+                    cur["path"] = rel_str
+                    cur["source"] = "local_disk_16x9" if has_16x9 else "local_disk"
+                    cur["is_16x9"] = has_16x9
+
+    # 2) Pre-register Drive `02_backgrounds_16x9` and `02_backgrounds` listings (no download yet)
+    gas_url = _effective_mode12_gas_url()
+    if gas_url:
+        drive_16x9_items = _list_visual_bank_safe("02_backgrounds_16x9", gas_url, repo_root)
+        drive_legacy_items = _list_visual_bank_safe("02_backgrounds", gas_url, repo_root)
+        drive_lookup = _build_drive_bg_lookup(drive_16x9_items, drive_legacy_items)
+        for base_id, item in drive_lookup.items():
+            nm = str(item.get("name") or "").strip()
+            fid = str(item.get("id") or "").strip()
+            if not nm or not fid:
+                continue
+            ext = Path(nm).suffix.lower()
+            if ext not in exts:
+                ext = ".jpg"
+            aliases = _bg_id_aliases(nm)
+            cur = existing.get(base_id)
+            if cur is None:
+                entry = {
+                    "id": base_id,
+                    "path": f"backgrounds/{base_id}{ext}",
+                    "source": "drive_02_backgrounds_pending",
+                    "drive_file_id": fid,
+                    "drive_name": nm,
+                    "is_16x9": bool(item.get("is_16x9")),
+                    "aliases": aliases,
+                }
+                bg_list.append(entry)
+                existing[base_id] = entry
+                preregistered.append(base_id)
+            else:
+                cur_aliases = list(cur.get("aliases") or [])
+                for al in aliases:
+                    if al not in cur_aliases:
+                        cur_aliases.append(al)
+                cur["aliases"] = cur_aliases
+                cur["drive_file_id"] = fid
+                cur["drive_name"] = nm
+                if item.get("is_16x9"):
+                    cur["is_16x9"] = True
+
+    if preregistered:
+        print(
+            f"🖼️ [Mode 12 BGs] Pre-registered {len(preregistered)} background(s): {', '.join(preregistered[:20])}"
+            + (f" (+{len(preregistered) - 20} more)" if len(preregistered) > 20 else ""),
+            flush=True,
+        )
+    return preregistered
+
+
 def _ensure_missing_backgrounds(
     bible: Dict[str, Any],
     manifest: Dict[str, Any],
@@ -377,6 +510,7 @@ def _ensure_missing_backgrounds(
     """
     bg_list = manifest.setdefault("backgrounds", [])
     by_norm: Dict[str, Dict[str, Any]] = {}
+    pending_by_norm: Dict[str, Dict[str, Any]] = {}
     local_valid_ids: List[str] = []
     for entry in bg_list:
         if not isinstance(entry, dict) or not entry.get("id"):
@@ -387,6 +521,8 @@ def _ensure_missing_backgrounds(
         if rel and (asset_root / rel).is_file() and (asset_root / rel).stat().st_size > 1000:
             by_norm[norm_b] = entry
             local_valid_ids.append(bid)
+        elif entry.get("source") == "drive_02_backgrounds_pending":
+            pending_by_norm[norm_b] = entry
 
     referenced_ids: List[str] = []
     for ch in bible.get("chapters") or []:
@@ -401,10 +537,19 @@ def _ensure_missing_backgrounds(
                 referenced_ids.append(norm_bg)
 
     if not referenced_ids:
+        bg_list[:] = [
+            b
+            for b in bg_list
+            if not (
+                isinstance(b, dict)
+                and b.get("source") == "drive_02_backgrounds_pending"
+                and not (str(b.get("path") or "").strip() and (asset_root / str(b["path"])).is_file())
+            )
+        ]
         return []
 
     repo_root = Path(__file__).resolve().parents[2]
-    local_dirs = [asset_root / "backgrounds", repo_root / "assets" / "backgrounds"]
+    local_dirs = [asset_root / "02_backgrounds", asset_root / "backgrounds", repo_root / "assets" / "backgrounds"]
     exts = (".png", ".jpg", ".jpeg", ".webp")
     gas_url = _effective_mode12_gas_url()
 
@@ -430,6 +575,14 @@ def _ensure_missing_backgrounds(
     for bg_id in referenced_ids:
         hit = drive_lookup.get(bg_id)
         existing_entry = by_norm.get(bg_id)
+        pending_entry = pending_by_norm.get(bg_id)
+        if hit is None and pending_entry and pending_entry.get("drive_file_id"):
+            hit = {
+                "id": str(pending_entry["drive_file_id"]),
+                "name": str(pending_entry.get("drive_name") or f"{bg_id}.jpg"),
+                "is_16x9": bool(pending_entry.get("is_16x9")),
+                "source": "drive_02_backgrounds_16x9" if pending_entry.get("is_16x9") else "drive_02_backgrounds",
+            }
 
         # Priority 1 & 2: Drive 16:9 landscape BG upgrades even if bg_id already exists locally
         if hit and hit.get("is_16x9") and gas_url:
@@ -444,6 +597,11 @@ def _ensure_missing_backgrounds(
                 if is_upgrade:
                     existing_entry["path"] = rel_str
                     existing_entry["source"] = str(hit.get("source") or "drive_02_backgrounds_16x9")
+                elif pending_entry is not None:
+                    pending_entry["path"] = rel_str
+                    pending_entry["source"] = str(hit.get("source") or "drive_02_backgrounds_16x9")
+                    by_norm[bg_id] = pending_entry
+                    local_valid_ids.append(bg_id)
                 else:
                     entry = {
                         "id": bg_id,
@@ -479,9 +637,14 @@ def _ensure_missing_backgrounds(
         )
         if found_local is not None:
             rel_str = os.path.relpath(found_local.resolve(), asset_root.resolve()).replace("\\", "/")
-            entry = {"id": bg_id, "path": rel_str, "source": "local_disk"}
-            bg_list.append(entry)
-            by_norm[bg_id] = entry
+            if pending_entry is not None:
+                pending_entry["path"] = rel_str
+                pending_entry["source"] = "local_disk"
+                by_norm[bg_id] = pending_entry
+            else:
+                entry = {"id": bg_id, "path": rel_str, "source": "local_disk"}
+                bg_list.append(entry)
+                by_norm[bg_id] = entry
             local_valid_ids.append(bg_id)
             resolved.append(bg_id)
             continue
@@ -494,9 +657,14 @@ def _ensure_missing_backgrounds(
             dest = asset_root / "backgrounds" / f"{bg_id}{ext}"
             if _download_visual_bank_safe(str(hit["id"]), dest, gas_url, repo_root, min_bytes=1000):
                 rel_str = os.path.relpath(dest.resolve(), asset_root.resolve()).replace("\\", "/")
-                entry = {"id": bg_id, "path": rel_str, "source": "drive_02_backgrounds"}
-                bg_list.append(entry)
-                by_norm[bg_id] = entry
+                if pending_entry is not None:
+                    pending_entry["path"] = rel_str
+                    pending_entry["source"] = "drive_02_backgrounds"
+                    by_norm[bg_id] = pending_entry
+                else:
+                    entry = {"id": bg_id, "path": rel_str, "source": "drive_02_backgrounds"}
+                    bg_list.append(entry)
+                    by_norm[bg_id] = entry
                 local_valid_ids.append(bg_id)
                 resolved.append(bg_id)
                 print(
@@ -512,14 +680,31 @@ def _ensure_missing_backgrounds(
         fb_id = resolve_local_fallback_bg(bg_id, local_valid_ids)
         fb_entry = by_norm.get(normalize_bg_id(fb_id))
         if fb_entry and fb_entry.get("path"):
-            alias_entry = {"id": bg_id, "path": fb_entry["path"], "source": f"fallback:{fb_id}"}
-            bg_list.append(alias_entry)
-            by_norm[bg_id] = alias_entry
+            pending_entry = pending_by_norm.get(bg_id)
+            if pending_entry is not None:
+                pending_entry["path"] = fb_entry["path"]
+                pending_entry["source"] = f"fallback:{fb_id}"
+                by_norm[bg_id] = pending_entry
+            else:
+                alias_entry = {"id": bg_id, "path": fb_entry["path"], "source": f"fallback:{fb_id}"}
+                bg_list.append(alias_entry)
+                by_norm[bg_id] = alias_entry
             resolved.append(f"{bg_id}->{fb_id}")
             print(
                 f"⚠️ [Mode 12 BG Hydrate] '{bg_id}' unavailable in Drive 02_backgrounds -> local fallback '{fb_id}'",
                 flush=True,
             )
+
+    # Prune any unreferenced/unhydrated pending Drive BG placeholders so manifest["backgrounds"] stays clean
+    bg_list[:] = [
+        b
+        for b in bg_list
+        if not (
+            isinstance(b, dict)
+            and b.get("source") == "drive_02_backgrounds_pending"
+            and not (str(b.get("path") or "").strip() and (asset_root / str(b["path"])).is_file())
+        )
+    ]
 
     return resolved
 
@@ -529,18 +714,11 @@ def _preregister_drive_props(
     asset_root: Path,
 ) -> List[str]:
     """
-    Pre-register transparent PNG props listed in Drive `AFS_Visual_Bank/04_props/` (`prop_<id>.png` or `<id>.png`)
-    into `manifest["props"]` BEFORE `parse_script_markdown(...)` so valid Drive props are recognized by the parser
-    instead of being stripped as unknown props. Does NOT download files yet.
+    Pre-register transparent PNG props from local (`04_props/`, `props/`) and Drive
+    `AFS_Visual_Bank/04_props/` (`prop_<id>.png` or `<id>.png`) into `manifest["props"]`
+    BEFORE `parse_script_markdown(...)` so valid props are recognized by the parser under
+    `prop_<id>.png`, `prop_<id>`, and `<id>` instead of being stripped. Does NOT download Drive files yet.
     """
-    gas_url = _effective_mode12_gas_url()
-    if not gas_url:
-        return []
-    repo_root = Path(__file__).resolve().parents[2]
-    drive_items = _list_visual_bank_safe("04_props", gas_url, repo_root)
-    if not drive_items:
-        return []
-
     props_list = manifest.setdefault("props", [])
     existing: Dict[str, Dict[str, Any]] = {}
     for entry in props_list:
@@ -549,45 +727,93 @@ def _preregister_drive_props(
             if norm_p:
                 existing[norm_p] = entry
 
-    # Prefer .png and explicit `prop_` / exact names cleanly
-    best_drive: Dict[str, Tuple[int, Dict[str, Any]]] = {}
-    for item in drive_items:
-        if not isinstance(item, dict):
-            continue
-        nm = str(item.get("name") or "").strip()
-        fid = str(item.get("id") or "").strip()
-        if not nm or not fid:
-            continue
-        prop_id = normalize_prop_id(nm)
-        if not prop_id:
-            continue
-        is_png = Path(nm).suffix.lower() == ".png"
-        rank = 0 if is_png else 1
-        if prop_id not in best_drive or rank < best_drive[prop_id][0]:
-            best_drive[prop_id] = (rank, item)
-
     preregistered: List[str] = []
-    for prop_id, (_rank, item) in best_drive.items():
-        nm = str(item.get("name") or "").strip()
-        fid = str(item.get("id") or "").strip()
-        cur = existing.get(prop_id)
-        if cur is None:
-            entry = {
-                "id": prop_id,
-                "path": f"props/{prop_id}.png",
-                "source": "drive_04_props_pending",
-                "drive_file_id": fid,
-                "drive_name": nm,
-            }
-            props_list.append(entry)
-            existing[prop_id] = entry
-            preregistered.append(prop_id)
-        else:
-            rel = str(cur.get("path") or "").strip()
-            on_disk = bool(rel and (asset_root / rel).is_file() and (asset_root / rel).stat().st_size > 100)
-            if not on_disk:
-                cur["drive_file_id"] = fid
-                cur["drive_name"] = nm
+    exts = (".png", ".webp", ".jpg", ".jpeg")
+
+    # 1) Pre-register locally hydrated `04_props/` or `props/` files
+    for local_dir in (asset_root / "04_props", asset_root / "props"):
+        if not local_dir.is_dir():
+            continue
+        for fp in sorted(local_dir.iterdir()):
+            if not fp.is_file() or fp.suffix.lower() not in exts or fp.stat().st_size <= 100:
+                continue
+            prop_id = normalize_prop_id(fp.name)
+            if not prop_id:
+                continue
+            rel_str = os.path.relpath(fp.resolve(), asset_root.resolve()).replace("\\", "/")
+            aliases = list(dict.fromkeys([fp.name, fp.name.lower(), fp.stem.lower(), prop_id, f"prop_{prop_id}", f"prop_{prop_id}.png"]))
+            cur = existing.get(prop_id)
+            if cur is None:
+                entry = {
+                    "id": prop_id,
+                    "path": rel_str,
+                    "source": "local_disk",
+                    "drive_name": fp.name,
+                    "aliases": aliases,
+                }
+                props_list.append(entry)
+                existing[prop_id] = entry
+                preregistered.append(prop_id)
+            else:
+                cur_aliases = list(cur.get("aliases") or [])
+                for al in aliases:
+                    if al not in cur_aliases:
+                        cur_aliases.append(al)
+                cur["aliases"] = cur_aliases
+                cur_rel = str(cur.get("path") or "").strip()
+                if not (cur_rel and (asset_root / cur_rel).is_file() and (asset_root / cur_rel).stat().st_size > 100):
+                    cur["path"] = rel_str
+                    cur["source"] = "local_disk"
+
+    # 2) Pre-register Drive `AFS_Visual_Bank/04_props/` listing (no download yet)
+    gas_url = _effective_mode12_gas_url()
+    if gas_url:
+        repo_root = Path(__file__).resolve().parents[2]
+        drive_items = _list_visual_bank_safe("04_props", gas_url, repo_root)
+        best_drive: Dict[str, Tuple[int, Dict[str, Any]]] = {}
+        for item in drive_items or []:
+            if not isinstance(item, dict):
+                continue
+            nm = str(item.get("name") or "").strip()
+            fid = str(item.get("id") or "").strip()
+            if not nm or not fid:
+                continue
+            prop_id = normalize_prop_id(nm)
+            if not prop_id:
+                continue
+            is_png = Path(nm).suffix.lower() == ".png"
+            rank = 0 if is_png else 1
+            if prop_id not in best_drive or rank < best_drive[prop_id][0]:
+                best_drive[prop_id] = (rank, item)
+
+        for prop_id, (_rank, item) in best_drive.items():
+            nm = str(item.get("name") or "").strip()
+            fid = str(item.get("id") or "").strip()
+            aliases = list(dict.fromkeys([nm, nm.lower(), Path(nm).stem.lower(), prop_id, f"prop_{prop_id}", f"prop_{prop_id}.png"]))
+            cur = existing.get(prop_id)
+            if cur is None:
+                entry = {
+                    "id": prop_id,
+                    "path": f"props/{prop_id}.png",
+                    "source": "drive_04_props_pending",
+                    "drive_file_id": fid,
+                    "drive_name": nm,
+                    "aliases": aliases,
+                }
+                props_list.append(entry)
+                existing[prop_id] = entry
+                preregistered.append(prop_id)
+            else:
+                cur_aliases = list(cur.get("aliases") or [])
+                for al in aliases:
+                    if al not in cur_aliases:
+                        cur_aliases.append(al)
+                cur["aliases"] = cur_aliases
+                rel = str(cur.get("path") or "").strip()
+                on_disk = bool(rel and (asset_root / rel).is_file() and (asset_root / rel).stat().st_size > 100)
+                if not on_disk:
+                    cur["drive_file_id"] = fid
+                    cur["drive_name"] = nm
 
     if preregistered:
         print(
@@ -641,15 +867,19 @@ def _ensure_missing_props(
 
         # Check local disk (`<prop_id>.png` / `prop_<prop_id>.png`) before hitting Drive
         found_local: Optional[Path] = None
-        if props_dir.is_dir():
+        for pdir in (asset_root / "04_props", props_dir):
+            if not pdir.is_dir():
+                continue
             for stem in (prop_id, f"prop_{prop_id}"):
                 for ext in (".png", ".webp", ".jpg", ".jpeg"):
-                    cand = props_dir / f"{stem}{ext}"
+                    cand = pdir / f"{stem}{ext}"
                     if cand.is_file() and cand.stat().st_size > 100:
                         found_local = cand
                         break
                 if found_local is not None:
                     break
+            if found_local is not None:
+                break
         if found_local is not None:
             rel_str = os.path.relpath(found_local.resolve(), asset_root.resolve()).replace("\\", "/")
             if existing is not None:
@@ -758,8 +988,27 @@ def _ensure_missing_cast_sprites(
         rel_p = _emotion_rel_path(emo_info)
         disk_ok = bool(rel_p and (asset_root / rel_p).is_file() and (asset_root / rel_p).stat().st_size > 1000)
         if not disk_ok:
-            alt_p = asset_root.parent / "sprites" / "m12" / cid / f"{emo}.png"
-            if not (alt_p.is_file() and alt_p.stat().st_size > 1000):
+            local_candidates = (
+                asset_root / "03_characters" / f"m12_{cid}_{emo}.png",
+                asset_root.parent / "sprites" / "m12" / cid / f"{emo}.png",
+                asset_root / "sprites" / "m12" / cid / f"{emo}.png",
+            )
+            found_alt = next((p for p in local_candidates if p.is_file() and p.stat().st_size > 1000), None)
+            if found_alt is not None:
+                rel_alt = os.path.relpath(found_alt.resolve(), asset_root.resolve()).replace("\\", "/")
+                if c_entry is None:
+                    spec_meta = all_referenced_specs[cid]
+                    c_entry = {
+                        "id": cid,
+                        "name_th": str(spec_meta.get("name") or cid),
+                        "role": "custom_cast",
+                        "gender": str(spec_meta.get("gender") or "male"),
+                        "emotions": {},
+                    }
+                    manifest.setdefault("characters", []).append(c_entry)
+                    manifest_chars[cid] = c_entry
+                c_entry.setdefault("emotions", {})[emo] = {"path": rel_alt}
+            else:
                 base_spec = _infer_dynamic_cast_spec(cid, emotions=["neutral", emo])
                 if cid == "mom":
                     base_spec["visual_prompt"] = (
@@ -917,7 +1166,12 @@ def run_pipeline(
                 candidate = alt
             else:
                 raise FileNotFoundError(f"Script or story bible not found: {candidate}")
-        bible = load_script_or_bible(candidate, manifest_path=m_path)
+        if candidate.suffix.lower() != ".json":
+            _preregister_drive_backgrounds(manifest, asset_root)
+            _preregister_drive_props(manifest, asset_root)
+            bible = parse_script_markdown(candidate.read_text(encoding="utf-8"), manifest=manifest)
+        else:
+            bible = load_script_or_bible(candidate, manifest_path=m_path)
         if str(target_minutes or "").strip().upper() in ("", "AUTO_FROM_SHEET") and bible.get("target_minutes"):
             resolved_minutes = max(1, int(bible["target_minutes"]))
         bible_path, md_path = write_story_artifacts(bible, out)
@@ -937,7 +1191,13 @@ def run_pipeline(
             bible = generate_story_bible(topic=raw_topic, target_minutes=resolved_minutes, manifest_path=m_path)
         elif eff_script_path:
             intake_source = "local_script"
-            bible = load_script_or_bible(Path(eff_script_path), manifest_path=m_path)
+            sp = Path(eff_script_path)
+            if sp.suffix.lower() != ".json":
+                _preregister_drive_backgrounds(manifest, asset_root)
+                _preregister_drive_props(manifest, asset_root)
+                bible = parse_script_markdown(sp.read_text(encoding="utf-8"), manifest=manifest)
+            else:
+                bible = load_script_or_bible(sp, manifest_path=m_path)
             if str(target_minutes or "").strip().upper() in ("", "AUTO_FROM_SHEET") and bible.get("target_minutes"):
                 resolved_minutes = max(1, int(bible["target_minutes"]))
             bible["target_minutes"] = resolved_minutes
@@ -946,6 +1206,7 @@ def run_pipeline(
                 queue_entry = _fetch_selected_story()
             if queue_entry and queue_entry.get("script_md"):
                 intake_source = "drive_queue"
+                _preregister_drive_backgrounds(manifest, asset_root)
                 _preregister_drive_props(manifest, asset_root)
                 bible = parse_script_markdown(queue_entry["script_md"], manifest=manifest)
                 if queue_entry.get("ep_id"):
@@ -998,7 +1259,13 @@ def run_pipeline(
         return summary
     else:
         if eff_script_path and Path(eff_script_path).exists():
-            bible = load_script_or_bible(Path(eff_script_path), manifest_path=m_path)
+            sp = Path(eff_script_path)
+            if sp.suffix.lower() != ".json":
+                _preregister_drive_backgrounds(manifest, asset_root)
+                _preregister_drive_props(manifest, asset_root)
+                bible = parse_script_markdown(sp.read_text(encoding="utf-8"), manifest=manifest)
+            else:
+                bible = load_script_or_bible(sp, manifest_path=m_path)
             if str(target_minutes or "").strip().upper() in ("", "AUTO_FROM_SHEET") and bible.get("target_minutes"):
                 resolved_minutes = max(1, int(bible["target_minutes"]))
             bible["target_minutes"] = resolved_minutes
@@ -1007,6 +1274,7 @@ def run_pipeline(
             if eff_mode == "auto_full" and use_queue and not eff_script_path:
                 queue_entry = _fetch_selected_story()
             if queue_entry and queue_entry.get("script_md"):
+                _preregister_drive_backgrounds(manifest, asset_root)
                 _preregister_drive_props(manifest, asset_root)
                 bible = parse_script_markdown(queue_entry["script_md"], manifest=manifest)
                 if queue_entry.get("ep_id"):

@@ -171,14 +171,27 @@ _FEMALE_CHAR_ID_HINTS: Tuple[str, ...] = (
 
 
 def normalize_bg_id(raw_bg: str) -> str:
-    """Normalize a background ID: lowercase, strip extension and optional leading `bg_` prefix."""
+    """Normalize a background ID: lowercase, strip extension, optional `_16x9`/`-16x9` suffix, and optional `bg_` prefix."""
     s = str(raw_bg or "").strip().lower()
     if not s:
         return ""
     s = re.sub(r"\.(?:png|jpe?g|webp)$", "", s)
     s = re.sub(r"[^a-z0-9_]+", "_", s).strip("_")
+    s = re.sub(r"_16x9$", "", s)
     if s.startswith("bg_") and len(s) > 3:
         s = s[3:]
+    return s
+
+
+def normalize_prop_id(raw_id: str) -> str:
+    """Normalize a prop ID: strip extension and optional leading `prop_` prefix to lowercase snake_case."""
+    s = str(raw_id or "").strip().lower()
+    if not s:
+        return ""
+    s = re.sub(r"\.(?:png|jpe?g|webp)$", "", s)
+    s = re.sub(r"[^a-z0-9_]+", "_", s).strip("_")
+    if s.startswith("prop_") and len(s) > 5:
+        s = s[5:]
     return s
 
 
@@ -190,20 +203,46 @@ def resolve_background_id(
 ) -> Tuple[str, bool]:
     """
     Resolve a script background ID against manifest backgrounds + `AFS_Visual_Bank/02_backgrounds`.
-    - Strips optional `bg_` prefix (`bg_cafe_day` <-> `cafe_day`).
+    - Strips optional `bg_` prefix, `_16x9` suffix, and image extensions (`bg_penthouse_spotlight_16x9.jpg` <-> `penthouse_spotlight`).
+    - Matches full filename, stem, `bg_`-stripped stem, and `_16x9`-stripped stem from manifest entries & aliases.
     - Never raises on unlisted/new background IDs: deterministically maps to closest valid ID and logs warning.
     Returns `(resolved_id, was_fallback)`.
     """
-    norm = normalize_bg_id(raw_bg)
+    raw_clean = str(raw_bg or "").strip()
+    raw_low = raw_clean.lower()
+    norm = normalize_bg_id(raw_clean)
     exact_map: Dict[str, str] = {}
     for b in (manifest or {}).get("backgrounds", []) or []:
-        if isinstance(b, dict) and b.get("id"):
-            bid = str(b["id"]).strip()
-            exact_map[normalize_bg_id(bid)] = bid
+        if not isinstance(b, dict) or not b.get("id"):
+            continue
+        bid = str(b["id"]).strip()
+        canon_norm = normalize_bg_id(bid)
+        if canon_norm:
+            exact_map[canon_norm] = bid
+        exact_map[bid.lower()] = bid
+        for alias in (b.get("aliases") or []):
+            a_str = str(alias or "").strip().lower()
+            if a_str:
+                exact_map[a_str] = bid
+                a_norm = normalize_bg_id(a_str)
+                if a_norm:
+                    exact_map.setdefault(a_norm, bid)
+        d_name = str(b.get("drive_name") or "").strip().lower()
+        if d_name:
+            exact_map[d_name] = bid
+            d_stem = Path(d_name).stem.lower()
+            if d_stem:
+                exact_map[d_stem] = bid
+            d_norm = normalize_bg_id(d_name)
+            if d_norm:
+                exact_map.setdefault(d_norm, bid)
     known_bgs = set(exact_map.keys()) | set(VISUAL_BANK_BACKGROUND_IDS)
 
-    if not norm:
+    if not norm and not raw_low:
         return exact_map.get("classroom_day", "classroom_day"), True
+
+    if raw_low in exact_map:
+        return exact_map[raw_low], False
 
     if norm in known_bgs:
         return exact_map.get(norm, norm), False
@@ -832,7 +871,8 @@ def validate_shot(
 
     valid_bgs = {normalize_bg_id(b["id"]) for b in manifest.get("backgrounds", []) if isinstance(b, dict) and b.get("id")}
     valid_bgs.update(VISUAL_BANK_BACKGROUND_IDS)
-    valid_props = {p["id"] for p in manifest.get("props", [])}
+    valid_props = {p["id"] for p in manifest.get("props", []) if isinstance(p, dict) and p.get("id")}
+    valid_props_norm = {normalize_prop_id(pid) for pid in valid_props if normalize_prop_id(pid)}
     valid_chars = {c["id"]: set(c.get("emotions", {}).keys()) for c in manifest.get("characters", [])}
     allowed_speakers = set(VALID_SPEAKERS)
     allowed_speakers.update(valid_chars.keys())
@@ -861,7 +901,7 @@ def validate_shot(
             errors.append(f"Unknown emotion {emo!r} for character {cid!r}")
 
     for prop_id in shot.get("props", []):
-        if prop_id not in valid_props:
+        if prop_id not in valid_props and normalize_prop_id(str(prop_id or "")) not in valid_props_norm:
             errors.append(f"Unknown prop id: {prop_id!r}")
 
     raw_lines = shot.get("lines")
@@ -1950,7 +1990,11 @@ def normalize_hanging_tag(raw: Any) -> Dict[str, str]:
 
 
 def normalize_slam_papers(raw: Any) -> List[Dict[str, str]]:
-    """Dual-schema normalizer for `> SLAM:`: supports both plain string lists and `{label, score}` dict lists."""
+    """Dual-schema normalizer for `> SLAM:`: supports plain strings, single dicts, string lists, and `{label, score}` dict lists."""
+    if isinstance(raw, str):
+        raw = [raw]
+    elif isinstance(raw, dict):
+        raw = [raw]
     if not isinstance(raw, list):
         return []
     out: List[Dict[str, str]] = []
@@ -1970,6 +2014,44 @@ def normalize_slam_papers(raw: Any) -> List[Dict[str, str]]:
             else:
                 out.append({"label": "", "score": s})
     return out
+
+
+def _parse_directive_payload(raw_text: str, *, kind: str) -> Any:
+    """
+    Safely parse `> TAG:`, `> SLAM:`, or `> PROP_CAPTION:` payloads.
+    Accepts valid JSON dict/list/string OR plain text (never raises JSONDecodeError).
+    """
+    text = str(raw_text or "").strip()
+    if not text:
+        return [] if kind == "slam" else {}
+    try:
+        parsed = json.loads(text)
+    except (json.JSONDecodeError, ValueError, TypeError):
+        if kind == "tag":
+            return {"title": text}
+        if kind == "slam":
+            return [{"text": text}]
+        return {"text": text}
+    if kind == "tag":
+        if isinstance(parsed, dict):
+            return parsed
+        if isinstance(parsed, str):
+            return {"title": parsed.strip()}
+        if isinstance(parsed, list):
+            parts = [str(x).strip() for x in parsed if str(x).strip()]
+            return {"title": parts[0] if parts else "", "subtitle": " ".join(parts[1:]) if len(parts) > 1 else ""}
+        return {"title": str(parsed).strip()}
+    if kind == "slam":
+        if isinstance(parsed, list):
+            return parsed
+        if isinstance(parsed, dict):
+            return [parsed]
+        if isinstance(parsed, str):
+            return [{"text": parsed.strip()}]
+        return [{"text": str(parsed).strip()}]
+    if isinstance(parsed, dict):
+        return parsed
+    return {"text": str(parsed).strip()}
 
 
 def _resolve_valid_char_emotion(cid: str, emo: str, valid_chars: Dict[str, set]) -> str:
@@ -2060,7 +2142,33 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
         str(c["id"]).strip().lower(): set((c.get("emotions") or {}).keys())
         for c in eff_chars
     }
-    valid_props = {str(p["id"]).strip() for p in effective_manifest.get("props", []) if isinstance(p, dict) and p.get("id")}
+    prop_lookup: Dict[str, str] = {}
+    for p in effective_manifest.get("props", []) or []:
+        if not isinstance(p, dict) or not p.get("id"):
+            continue
+        pid = str(p["id"]).strip()
+        prop_lookup[pid] = pid
+        prop_lookup[pid.lower()] = pid
+        p_norm = normalize_prop_id(pid)
+        if p_norm:
+            prop_lookup[p_norm] = pid
+            prop_lookup[f"prop_{p_norm}"] = pid
+            prop_lookup[f"prop_{p_norm}.png"] = pid
+        d_name = str(p.get("drive_name") or "").strip()
+        if d_name:
+            prop_lookup[d_name] = pid
+            prop_lookup[d_name.lower()] = pid
+            d_norm = normalize_prop_id(d_name)
+            if d_norm:
+                prop_lookup[d_norm] = pid
+        for alias in (p.get("aliases") or []):
+            a_str = str(alias or "").strip()
+            if a_str:
+                prop_lookup[a_str] = pid
+                prop_lookup[a_str.lower()] = pid
+                a_norm = normalize_prop_id(a_str)
+                if a_norm:
+                    prop_lookup[a_norm] = pid
 
     def _ensure_character_known(raw_cid: str, raw_emo: str = "neutral") -> Tuple[str, str]:
         """Register any recurring/extra character on the fly and resolve its emotion cleanly."""
@@ -2102,6 +2210,9 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
 
     def _record_dynamic_char_emotion(cid: str, raw_emo: str) -> str:
         """For auto-discovered dynamic characters (not in original manifest), allow adding canonical emotions."""
+        emo_l = re.sub(r"[^a-z0-9_]+", "_", str(raw_emo or "neutral").strip().lower()).strip("_") or "neutral"
+        if emo_l in valid_chars_map.get(cid, set()):
+            return emo_l
         if cid in cast_by_id and cid not in {str(c.get("id") or "").strip().lower() for c in manifest.get("characters", []) if isinstance(c, dict)}:
             emo = _resolve_valid_char_emotion(cid, raw_emo, {})
             if emo not in valid_chars_map.get(cid, set()):
@@ -2204,8 +2315,14 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
             raw_props = [p.strip() for p in kv.get("props", "").split(",") if p.strip()]
             props: List[str] = []
             for p_id in raw_props:
-                if p_id in valid_props:
-                    props.append(p_id)
+                resolved_prop = (
+                    prop_lookup.get(p_id)
+                    or prop_lookup.get(p_id.lower())
+                    or prop_lookup.get(normalize_prop_id(p_id))
+                )
+                if resolved_prop:
+                    if resolved_prop not in props:
+                        props.append(resolved_prop)
                 else:
                     print(f"⚠️ [Mode 12 Parser] Unknown prop id '{p_id}' -> skipped", flush=True)
 
@@ -2253,11 +2370,17 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
 
         if cur_shot is not None:
             if line.startswith("> TAG:"):
-                cur_shot["hanging_tag"] = normalize_hanging_tag(json.loads(line[len("> TAG:") :].strip()))
+                cur_shot["hanging_tag"] = normalize_hanging_tag(
+                    _parse_directive_payload(line[len("> TAG:") :], kind="tag")
+                )
             elif line.startswith("> SLAM:"):
-                cur_shot["slam_papers"] = normalize_slam_papers(json.loads(line[len("> SLAM:") :].strip()))
+                cur_shot["slam_papers"] = normalize_slam_papers(
+                    _parse_directive_payload(line[len("> SLAM:") :], kind="slam")
+                )
             elif line.startswith("> PROP_CAPTION:"):
-                cur_shot["prop_caption"] = json.loads(line[len("> PROP_CAPTION:") :].strip())
+                cur_shot["prop_caption"] = _parse_directive_payload(
+                    line[len("> PROP_CAPTION:") :], kind="prop_caption"
+                )
             elif not line.startswith("- "):
                 m_ln = _MD_LINE_RE.match(line)
                 if m_ln:

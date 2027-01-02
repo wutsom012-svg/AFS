@@ -610,5 +610,179 @@ class TestRenderSpeedupCachingAndTtsRpdFastFail(unittest.TestCase):
             am12.reset_tts_rpd_fastfail()
 
 
+class TestMode12ParserAndHydrationFixes(unittest.TestCase):
+    """Regression tests for Run #23 Mode 12 parser & Drive hydration bugs."""
+
+    def test_plain_text_tag_and_slam_do_not_crash(self) -> None:
+        from engine.cutout_drama import story_writer as sw
+
+        manifest = sw.load_manifest()
+        md = """# มหาเศรษฐีพันล้าน... ในบัญชีเหลือ 147 บาท
+- target_minutes: 8
+
+## Chapter 1: ฝันพันล้าน [bgm=warm_nostalgic]
+
+SHOT [id=ch01_s01 | template=hanging_profile_card | bg=classroom_day | speaker=narrator | chars=pete:neutral@left | props= | bgm=warm_nostalgic | sfx=none]
+> TAG: พันล้านในจินตนาการ
+> SLAM: เดี๋ยวก่อน! ตัดภาพกลับมา!
+[narrator|narration|neutral] เสียงนาฬิกาปลุกดังลั่นห้องเช่า
+
+SHOT [id=ch01_s02 | template=paper_slam_impact | bg=classroom_day | speaker=narrator | chars=pete:shock@center | props= | bgm=warm_nostalgic | sfx=none]
+> TAG: {"badge": "DAY 1", "title": "ปอนด์"}
+> SLAM: [{"label": "ยอดเงิน", "score": "147 บาท"}]
+[narrator|narration|shock] ตัวเลขในบัญชีทำให้ตาค้าง
+"""
+        bible = sw.parse_script_markdown(md, manifest=manifest)
+        s1 = bible["chapters"][0]["shots"][0]
+        s2 = bible["chapters"][0]["shots"][1]
+
+        self.assertEqual(s1["hanging_tag"]["title"], "พันล้านในจินตนาการ")
+        self.assertEqual(len(s1["slam_papers"]), 1)
+        self.assertEqual(s1["slam_papers"][0]["score"], "เดี๋ยวก่อน! ตัดภาพกลับมา!")
+        self.assertEqual(s2["hanging_tag"]["badge"], "DAY 1")
+        self.assertEqual(s2["hanging_tag"]["title"], "ปอนด์")
+        self.assertEqual(s2["slam_papers"][0]["label"], "ยอดเงิน")
+        self.assertEqual(s2["slam_papers"][0]["score"], "147 บาท")
+
+    def test_prop_png_and_prefix_variants_resolve_without_skipping(self) -> None:
+        from engine.cutout_drama import run_mode12 as rm12
+        from engine.cutout_drama import story_writer as sw
+
+        with tempfile.TemporaryDirectory() as td:
+            asset_root = Path(td)
+            props_dir = asset_root / "04_props"
+            props_dir.mkdir(parents=True, exist_ok=True)
+            (props_dir / "prop_luxury_necktie.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 512)
+
+            manifest = {
+                "backgrounds": [{"id": "classroom_day", "path": "backgrounds/classroom_day.jpg"}],
+                "props": [],
+                "characters": [{"id": "pete", "name_th": "พีท", "gender": "male", "emotions": {"neutral": {"path": "x.png"}}}],
+            }
+            prereg = rm12._preregister_drive_props(manifest, asset_root)
+            self.assertIn("luxury_necktie", prereg)
+
+            md = """# ทดสอบพร็อพ
+## Chapter 1: พร็อพ [bgm=warm_nostalgic]
+
+SHOT [id=ch01_s01 | template=prop_closeup | bg=classroom_day | speaker=narrator | chars=pete:neutral@left | props=prop_luxury_necktie.png | bgm=warm_nostalgic | sfx=none]
+[narrator|narration|neutral] เนกไทหรูวางอยู่บนโต๊ะ
+
+SHOT [id=ch01_s02 | template=prop_closeup | bg=classroom_day | speaker=narrator | chars=pete:neutral@left | props=prop_luxury_necktie | bgm=warm_nostalgic | sfx=none]
+[narrator|narration|neutral] เนกไทเส้นเดิมอีกครั้ง
+
+SHOT [id=ch01_s03 | template=prop_closeup | bg=classroom_day | speaker=narrator | chars=pete:neutral@left | props=luxury_necktie | bgm=warm_nostalgic | sfx=none]
+[narrator|narration|neutral] เนกไทเส้นเดิมครั้งที่สาม
+"""
+            bible = sw.parse_script_markdown(md, manifest=manifest)
+            for sh in bible["chapters"][0]["shots"]:
+                self.assertEqual(sh["props"], ["luxury_necktie"])
+
+            # Verify manifest entry points directly to hydrated 04_props/prop_luxury_necktie.png
+            prop_entry = next(p for p in manifest["props"] if p["id"] == "luxury_necktie")
+            self.assertTrue((asset_root / prop_entry["path"]).is_file())
+
+    def test_drive_backgrounds_preregistration_prevents_classroom_fallback(self) -> None:
+        from engine.cutout_drama import run_mode12 as rm12
+        from engine.cutout_drama import story_writer as sw
+
+        with tempfile.TemporaryDirectory() as td:
+            asset_root = Path(td)
+            bg_dir = asset_root / "02_backgrounds"
+            bg_dir.mkdir(parents=True, exist_ok=True)
+            (bg_dir / "bg_penthouse_spotlight_16x9.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"1" * 2048)
+
+            manifest = {
+                "backgrounds": [{"id": "classroom_day", "path": "backgrounds/classroom_day.jpg"}],
+                "props": [],
+                "characters": [{"id": "pete", "name_th": "พีท", "gender": "male", "emotions": {"neutral": {"path": "x.png"}}}],
+            }
+            prereg = rm12._preregister_drive_backgrounds(manifest, asset_root)
+            self.assertIn("penthouse_spotlight", prereg)
+
+            # All 4 variants must resolve to penthouse_spotlight (NEVER classroom_day)
+            for variant in (
+                "bg_penthouse_spotlight_16x9.jpg",
+                "bg_penthouse_spotlight_16x9",
+                "penthouse_spotlight_16x9",
+                "bg_penthouse_spotlight",
+                "penthouse_spotlight",
+            ):
+                resolved, was_fb = sw.resolve_background_id(variant, manifest, warn=False)
+                self.assertEqual(resolved, "penthouse_spotlight", f"variant={variant}")
+                self.assertFalse(was_fb, f"variant={variant} unexpectedly fell back")
+
+            md = """# ทดสอบฉากหลัง
+## Chapter 1: เพนต์เฮาส์ [bgm=warm_nostalgic]
+
+SHOT [id=ch01_s01 | template=two_shot_dialogue | bg=bg_penthouse_spotlight_16x9.jpg | speaker=narrator | chars=pete:neutral@left | props= | bgm=warm_nostalgic | sfx=none]
+[narrator|narration|neutral] สปอตไลต์ส่องลงกลางเพนต์เฮาส์หรู
+"""
+            bible = sw.parse_script_markdown(md, manifest=manifest)
+            self.assertEqual(bible["chapters"][0]["shots"][0]["bg"], "penthouse_spotlight")
+            bg_entry = next(b for b in manifest["backgrounds"] if b["id"] == "penthouse_spotlight")
+            self.assertTrue((asset_root / bg_entry["path"]).is_file())
+
+    def test_custom_cast_resolves_hydrated_03_characters_sprites(self) -> None:
+        from engine.cutout_drama import run_mode12 as rm12
+        from engine.cutout_drama import story_writer as sw
+
+        with tempfile.TemporaryDirectory() as td:
+            asset_root = Path(td) / "cutout_drama"
+            char_dir = asset_root / "03_characters"
+            char_dir.mkdir(parents=True, exist_ok=True)
+            custom_chars = [
+                ("pond_student", "ปอนด์นักศึกษา", "male", "neutral"),
+                ("pond_ceo", "ปอนด์ซีอีโอ", "male", "confident"),
+                ("mint", "มิ้นท์", "female", "happy"),
+                ("je_nuch", "เจ๊นุช", "female", "angry"),
+                ("hia_krit", "เฮียกฤต", "male", "neutral"),
+            ]
+            # Write valid >1500 byte hydrated PNGs in 03_characters/m12_<char>_<emo>.png
+            for cid, _name, _gender, emo in custom_chars:
+                for e in {emo, "neutral"}:
+                    (char_dir / f"m12_{cid}_{e}.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"A" * 2048)
+
+            cast_lines = "\n".join(
+                f'> CAST: {{"id": "{cid}", "name": "{name}", "gender": "{gender}", "emotions": ["neutral", "{emo}"]}}'
+                for cid, name, gender, emo in custom_chars
+            )
+            md = f"""# ทดสอบตัวละคร S02
+{cast_lines}
+
+## Chapter 1: เปิดตัว [bgm=warm_nostalgic]
+
+SHOT [id=ch01_s01 | template=two_shot_dialogue | bg=classroom_day | speaker=pond_student | chars=pond_student:neutral@left,pond_ceo:confident@right | props= | bgm=warm_nostalgic | sfx=none]
+[pond_student|dialogue|neutral] ผมจะต้องเป็นมหาเศรษฐีให้ได้
+[pond_ceo|dialogue|confident] ลุยเลยไอ้หนุ่ม
+
+SHOT [id=ch01_s02 | template=two_shot_dialogue | bg=classroom_day | speaker=mint | chars=mint:happy@left,je_nuch:angry@right | props= | bgm=warm_nostalgic | sfx=none]
+[mint|dialogue|happy] สู้ๆ นะปอนด์
+[je_nuch|dialogue|angry] จ่ายค่าเช่ามาเดี๋ยวนี้
+
+SHOT [id=ch01_s03 | template=two_shot_dialogue | bg=classroom_day | speaker=hia_krit | chars=hia_krit:neutral@center | props= | bgm=warm_nostalgic | sfx=none]
+[hia_krit|dialogue|neutral] ของดีราคาถูกอยู่ที่นี่
+"""
+            manifest = {
+                "backgrounds": [{"id": "classroom_day", "path": "backgrounds/classroom_day.jpg"}],
+                "props": [],
+                "characters": [
+                    {"id": "ton", "name_th": "ต้น", "gender": "male", "emotions": {"neutral": {"path": "../sprites/m12/ton/neutral.png"}}},
+                    {"id": "may", "name_th": "เมย์", "gender": "female", "emotions": {"neutral": {"path": "../sprites/m12/may/neutral.png"}}},
+                ],
+            }
+            bible = sw.parse_script_markdown(md, manifest=manifest)
+            rm12._ensure_missing_cast_sprites(bible, manifest, asset_root, upload_to_bank=False)
+
+            chars_by_id = {c["id"]: c for c in manifest["characters"]}
+            for cid, _name, _gender, emo in custom_chars:
+                self.assertIn(cid, chars_by_id, f"Missing custom char {cid} in manifest")
+                rel = chars_by_id[cid]["emotions"][emo]["path"]
+                self.assertIn(f"m12_{cid}_{emo}.png", rel)
+                self.assertNotIn("ton/neutral.png", rel)
+                self.assertNotIn("may/neutral.png", rel)
+                self.assertTrue((asset_root / rel).is_file())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -383,11 +383,20 @@ def auto_generate_and_cutout_character(
         local_p = _local_sprite_path(mode_pfx, cid, expr, asset_root=asset_root)
         local_p.parent.mkdir(parents=True, exist_ok=True)
 
-        # 1) Already exists locally
+        # 1) Already exists locally (`sprites/m12/<cid>/<expr>.png` or `03_characters/m12_<cid>_<expr>.png`)
         if local_p.is_file() and local_p.stat().st_size > 1500:
             resolved_emotions[expr] = str(local_p)
             reused_count += 1
             continue
+        if asset_root is not None:
+            for cand_name in (f"{mode_pfx}_{cid}_{expr}.png", bank_name):
+                local_03 = Path(asset_root) / "03_characters" / cand_name
+                if local_03.is_file() and local_03.stat().st_size > 1000:
+                    resolved_emotions[expr] = str(local_03)
+                    reused_count += 1
+                    break
+            if expr in resolved_emotions:
+                continue
 
         # 2) Exists in AFS_Visual_Bank (`03_characters` / `01_characters`) -> download (+ borderless diecut if opaque)
         bank_hit = _find_character_bank_hit(bank_by_name, mode_pfx, cid, expr)
@@ -422,6 +431,10 @@ def auto_generate_and_cutout_character(
                             im_check.convert("RGBA").save(local_p, format="PNG", optimize=True)
                     resolved_emotions[expr] = str(local_p)
                     reused_count += 1
+                    print(
+                        f"🎭 [AutoCast Drive] Hydrated '{bank_hit['name']}' -> {local_p.parent.name}/{local_p.name}",
+                        flush=True,
+                    )
                     continue
             except Exception:
                 pass
