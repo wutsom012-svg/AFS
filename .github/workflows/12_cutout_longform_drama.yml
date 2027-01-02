@@ -244,6 +244,8 @@ jobs:
             output/mode12_run/_shot_cache
             output/mode12_run/chapters
             output/mode12_run/chapter_timelines.json
+            output/mode12_run/script.md
+            output/mode12_run/story_bible.json
           key: mode12-ep-cache-${{ matrix.slot }}-${{ matrix.ep_no }}-${{ github.run_id }}
           restore-keys: |
             mode12-ep-cache-${{ matrix.slot }}-${{ matrix.ep_no }}-
@@ -330,6 +332,8 @@ jobs:
             output/mode12_run/_shot_cache
             output/mode12_run/chapters
             output/mode12_run/chapter_timelines.json
+            output/mode12_run/script.md
+            output/mode12_run/story_bible.json
           key: mode12-ep-cache-${{ matrix.slot }}-${{ matrix.ep_no }}-${{ github.run_id }}
 
       - name: Upload Mode 12 Output Pack Artifact (7d)

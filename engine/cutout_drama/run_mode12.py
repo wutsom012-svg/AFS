@@ -1330,21 +1330,48 @@ def run_pipeline(
 
     if eff_mode == "render_from_script":
         candidate = Path(eff_script_path) if eff_script_path else (out / "script.md")
+        loaded_from_queue = False
         if not candidate.exists():
             alt = out / "story_bible.json"
-            if alt.exists():
+            if not eff_script_path and alt.exists():
                 candidate = alt
+            elif not eff_script_path and use_queue:
+                queue_entry = _fetch_selected_story()
+                if queue_entry and queue_entry.get("script_md"):
+                    _preregister_drive_backgrounds(manifest, asset_root)
+                    _preregister_drive_props(manifest, asset_root)
+                    bible = parse_script_markdown(queue_entry["script_md"], manifest=manifest)
+                    if queue_entry.get("ep_id"):
+                        bible["episode_id"] = queue_entry["ep_id"]
+                    resolved_minutes = resolve_target_minutes(
+                        target_minutes,
+                        mode=eff_mode,
+                        queue_target_minutes=queue_entry.get("target_minutes"),
+                    )
+                    bible["target_minutes"] = resolved_minutes
+                    bible_path, md_path = write_story_artifacts(bible, out)
+                    loaded_from_queue = True
+                    print(
+                        f"🎬 [Mode 12 Render From Script] Fetched REAL Drive script {queue_entry['ep_id']} "
+                        f"because local '{candidate}' was absent "
+                        f"({bible['title']} | {resolved_minutes} min | {bible['total_chapters']} ch | "
+                        f"{bible['total_shots']} shots | {bible['total_thai_chars']} chars)",
+                        flush=True,
+                    )
+                else:
+                    raise FileNotFoundError(f"Script or story bible not found: {candidate}")
             else:
                 raise FileNotFoundError(f"Script or story bible not found: {candidate}")
-        if candidate.suffix.lower() != ".json":
-            _preregister_drive_backgrounds(manifest, asset_root)
-            _preregister_drive_props(manifest, asset_root)
-            bible = parse_script_markdown(candidate.read_text(encoding="utf-8"), manifest=manifest)
-        else:
-            bible = load_script_or_bible(candidate, manifest_path=m_path)
-        if str(target_minutes or "").strip().upper() in ("", "AUTO_FROM_SHEET") and bible.get("target_minutes"):
-            resolved_minutes = max(1, int(bible["target_minutes"]))
-        bible_path, md_path = write_story_artifacts(bible, out)
+        if not loaded_from_queue:
+            if candidate.suffix.lower() != ".json":
+                _preregister_drive_backgrounds(manifest, asset_root)
+                _preregister_drive_props(manifest, asset_root)
+                bible = parse_script_markdown(candidate.read_text(encoding="utf-8"), manifest=manifest)
+            else:
+                bible = load_script_or_bible(candidate, manifest_path=m_path)
+            if str(target_minutes or "").strip().upper() in ("", "AUTO_FROM_SHEET") and bible.get("target_minutes"):
+                resolved_minutes = max(1, int(bible["target_minutes"]))
+            bible_path, md_path = write_story_artifacts(bible, out)
     elif eff_mode == "custom_topic":
         resolved_minutes = resolve_target_minutes(target_minutes, mode="custom_topic")
         bible = generate_story_bible(topic=eff_topic, target_minutes=resolved_minutes, manifest_path=m_path)

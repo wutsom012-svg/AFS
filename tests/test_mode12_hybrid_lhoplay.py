@@ -601,6 +601,60 @@ class TestUpstreamMetadataVisualPresetsAndRepair(unittest.TestCase):
             self.assertEqual(summary["only_shots"], ["ch01_s01"])
             self.assertEqual(m_ren.call_args.kwargs.get("only_shots"), ["ch01_s01"])
 
+    def test_render_from_script_falls_back_to_queue_when_local_script_missing(self) -> None:
+        sample_md = (
+            "# ทดสอบดึงบทจากคิว\n"
+            "## Chapter 1: เปิดฉาก [bgm=warm_nostalgic]\n"
+            "### SHOT [id=ch01_s01 | template=two_shot_dialogue | bg=classroom_day | chars=pete:neutral@left | props= | sfx=none]\n"
+            "[pete|dialogue|neutral] ทดสอบการเรนเดอร์จากบทในคิวเมื่อไม่มีไฟล์ในเครื่อง\n"
+        )
+        fake_queue_entry = {
+            "ep_id": "S02_DAY01",
+            "source": "mock_drive",
+            "row_index": 2,
+            "script_link": "https://example.com/s02",
+            "target_minutes": 4,
+            "script_md": sample_md,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "mode12_run"
+            with (
+                mock.patch.object(rm12, "fetch_next_ready_story", return_value=fake_queue_entry) as m_fetch,
+                mock.patch.object(rm12, "_ensure_missing_backgrounds", return_value=[]),
+                mock.patch.object(rm12, "_ensure_missing_props", return_value=[]),
+                mock.patch.object(rm12, "_ensure_missing_cast_sprites", return_value=[]),
+                mock.patch.object(
+                    rm12,
+                    "mix_chapter_audio",
+                    return_value={
+                        "chapter_id": 1,
+                        "title": "เปิดฉาก",
+                        "audio_wav": str(out_dir / "ch01.wav"),
+                        "duration_sec": 2.0,
+                        "tts_engines": ["gemini_tts"],
+                        "shots": [],
+                    },
+                ),
+                mock.patch.object(rm12, "assert_episode_voice_consistency", return_value={"ok": True}),
+                mock.patch.object(
+                    rm12,
+                    "render_all_chapters",
+                    return_value={"final_mp4": str(out_dir / "out.mp4"), "duration_sec": 2.0},
+                ),
+                mock.patch.object(rm12, "mark_story_rendered", return_value=True),
+            ):
+                summary = rm12.run_pipeline(
+                    mode="render_from_script",
+                    series_slot="S02",
+                    ep_no="1",
+                    output_dir=str(out_dir),
+                    deliver=False,
+                )
+            m_fetch.assert_called_once()
+            self.assertEqual(summary["queue_entry"]["ep_id"], "S02_DAY01")
+            self.assertTrue((out_dir / "script.md").is_file())
+            self.assertTrue((out_dir / "story_bible.json").is_file())
+
     def test_workflow_12_concurrency_5ep_matrix_and_only_shots_contract(self) -> None:
         wf_path = REPO_ROOT / ".github" / "workflows" / "12_cutout_longform_drama.yml"
         raw = wf_path.read_text(encoding="utf-8")
