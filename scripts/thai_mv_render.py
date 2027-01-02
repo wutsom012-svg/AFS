@@ -381,6 +381,40 @@ def run_mode11_pipeline(
     }
 
 
+def _parse_sec_value(raw: Any, default: float) -> float:
+    """Parse seconds safely from float, unit-suffixed string ('45s', '45 วิ'), or 'MM:SS'."""
+    s = str(raw if raw is not None else "").strip()
+    if not s:
+        return float(default)
+    if ":" in s:
+        parts = s.split(":")
+        try:
+            if len(parts) == 2:
+                return max(0.0, float(parts[0]) * 60.0 + float(parts[1]))
+            if len(parts) == 3:
+                return max(0.0, float(parts[0]) * 3600.0 + float(parts[1]) * 60.0 + float(parts[2]))
+        except Exception:
+            return float(default)
+    m = re.search(r"[-+]?\d+(?:\.\d+)?", s)
+    if not m:
+        return float(default)
+    try:
+        return max(0.0, float(m.group(0)))
+    except Exception:
+        return float(default)
+
+
+def _parse_int_safe(raw: Any, default: int) -> int:
+    s = str(raw if raw is not None else "").strip()
+    m = re.search(r"\d+", s)
+    if not m:
+        return int(default)
+    try:
+        return max(1, int(m.group(0)))
+    except Exception:
+        return int(default)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Mode 11 — Thai 2D Aesthetic Lyric MV Shorts Renderer")
     parser.add_argument("--youtube-url", default=os.environ.get("YOUTUBE_URL", ""))
@@ -388,15 +422,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--song-title", default=os.environ.get("SONG_TITLE", ""))
     parser.add_argument("--artist", default=os.environ.get("SONG_ARTIST", ""))
     parser.add_argument("--clip-mode", default=os.environ.get("CLIP_MODE", "auto_hook"))
-    parser.add_argument("--start-sec", type=float, default=float(os.environ.get("START_SEC", "0") or 0))
-    parser.add_argument("--duration-sec", type=float, default=float(os.environ.get("DURATION_SEC", "45") or 45))
+    parser.add_argument("--start-sec", default=os.environ.get("START_SEC", "0"))
+    parser.add_argument("--duration-sec", default=os.environ.get("DURATION_SEC", "45"))
     parser.add_argument("--audio-style", default=os.environ.get("AUDIO_STYLE", "original"))
     parser.add_argument("--custom-lyrics", default=os.environ.get("CUSTOM_LYRICS", ""))
     parser.add_argument("--mood-override", default=os.environ.get("MOOD_OVERRIDE", "auto"))
-    parser.add_argument("--fps", type=int, default=int(os.environ.get("MV_FPS", str(MV_FPS)) or MV_FPS))
+    parser.add_argument("--fps", default=os.environ.get("MV_FPS", str(MV_FPS)))
     parser.add_argument("--no-delivery", action="store_true")
     parser.add_argument("--no-drive", action="store_true")
     args = parser.parse_args(argv)
+
+    start_sec_val = _parse_sec_value(args.start_sec, 0.0)
+    duration_sec_val = _parse_sec_value(args.duration_sec, thai_mv_audio.DEFAULT_CLIP_DURATION_SEC)
+    fps_val = max(15, min(60, _parse_int_safe(args.fps, MV_FPS)))
 
     try:
         res = run_mode11_pipeline(
@@ -405,14 +443,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             song_title=args.song_title,
             artist=args.artist,
             clip_mode=args.clip_mode,
-            start_sec=args.start_sec,
-            duration_sec=args.duration_sec,
+            start_sec=start_sec_val,
+            duration_sec=duration_sec_val,
             audio_style=args.audio_style,
             custom_lyrics=args.custom_lyrics,
             mood_override=args.mood_override,
             run_delivery_suite=(not args.no_delivery),
             upload_drive=(not args.no_drive),
-            fps=args.fps,
+            fps=fps_val,
         )
     except thai_mv_audio.AudioExtractionError as ex:
         print(str(ex), file=sys.stderr, flush=True)

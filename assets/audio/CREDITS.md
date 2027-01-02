@@ -2,18 +2,17 @@
 
 All BGM and SFX assets in this folder are 100% copyright-safe (`CC0-1.0 Public Domain`).
 
-## BGM (`assets/audio/bgm/`)
+## BGM (`assets/bgm/`)
 | File | License | Provenance |
 | :--- | :--- | :--- |
-| `bgm/dharma_calm.mp3` | `CC0-1.0` | FreePD.com — River Meditation (Jason Shaw, CC0-1.0) |
-| `bgm/mystery_history.mp3` | `CC0-1.0` | FreePD.com — Dark Hallway (Kevin MacLeod, CC0-1.0) |
-| `bgm/tense_clock.mp3` | `CC0-1.0` | FreePD.com — Driving Concern (CC0-1.0) |
-| `bgm/drama_tense.mp3` | `CC0-1.0` | FreePD.com — Driving Concern (CC0-1.0) |
-| `bgm/study_focus.mp3` | `CC0-1.0` | FreePD.com — Calm Sketch for Piano (Kevin MacLeod, CC0-1.0) |
-| `bgm/emotional_piano.mp3` | `CC0-1.0` | FreePD.com — Emotional Piano (CC0-1.0) |
-| `bgm/warm_nostalgic.mp3` | `CC0-1.0` | FreePD.com — Piano Magic Motive (Kevin MacLeod, CC0-1.0) |
-| `bgm/comedy_light.mp3` | `CC0-1.0` | FreePD.com — Happy Whistling Ukulele (CC0-1.0) |
-| `bgm/boss_theme.mp3` | `CC0-1.0` | FreePD.com — Strength of the Titans (Kevin MacLeod, CC0-1.0) |
+| `assets/bgm/dharma/bgm_dharma_01_River_Meditation.mp3` | `CC0-1.0` | FreePD.com — River Meditation (Jason Shaw, CC0-1.0) |
+| `assets/bgm/anime/bgm_anime_04_Dark_Hallway.mp3` | `CC0-1.0` | FreePD.com — Dark Hallway (Kevin MacLeod, CC0-1.0) |
+| `assets/bgm/drama/bgm_drama_03_Driving_Concern.mp3` | `CC0-1.0` | FreePD.com — Driving Concern (CC0-1.0) |
+| `assets/bgm/dharma/bgm_dharma_03_Calm_Sketch_for_Piano.mp3` | `CC0-1.0` | FreePD.com — Calm Sketch for Piano (Kevin MacLeod, CC0-1.0) |
+| `assets/bgm/drama/bgm_drama_01_Emotional_Piano.mp3` | `CC0-1.0` | FreePD.com — Emotional Piano (CC0-1.0) |
+| `assets/bgm/dharma/bgm_dharma_04_Piano_Magic_Motive.mp3` | `CC0-1.0` | FreePD.com — Piano Magic Motive (Kevin MacLeod, CC0-1.0) |
+| `assets/bgm/comedy/bgm_comedy_01_Happy_Whistling_Ukulele.mp3` | `CC0-1.0` | FreePD.com — Happy Whistling Ukulele (CC0-1.0) |
+| `assets/bgm/anime/bgm_anime_01_Strength_of_the_Titans.mp3` | `CC0-1.0` | FreePD.com — Strength of the Titans (Kevin MacLeod, CC0-1.0) |
 
 ## SFX (`assets/audio/sfx/`)
 | File | License | Description |

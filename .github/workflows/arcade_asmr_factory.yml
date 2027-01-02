@@ -207,6 +207,7 @@ jobs:
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
       PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
       KEY_PRIORITY: FREE_ONLY
   run_physics_game:
     runs-on: ubuntu-latest
@@ -366,6 +367,7 @@ jobs:
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
       PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
       KEY_PRIORITY: FREE_ONLY
   run_cooking_asmr:
     runs-on: ubuntu-latest
@@ -472,4 +474,5 @@ jobs:
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
       PAID_IMAGE_API_KEY: ${{ secrets.PAID_IMAGE_API_KEY }}
       DHARMA_GAS_URL: ${{ secrets.DHARMA_GAS_URL }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
       KEY_PRIORITY: FREE_ONLY
