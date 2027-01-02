@@ -93,7 +93,7 @@ class TestMode12TtsVerbatimAndVisualBankV2(unittest.TestCase):
         expected_digest = hashlib.sha256("verbatim_v2|Puck|ทดสอบ".encode("utf-8")).hexdigest()
         self.assertEqual(digest, expected_digest)
         self.assertNotEqual(digest, old_digest)
-        self.assertEqual(stem, f"ch01_s01_l00_{expected_digest[:16]}")
+        self.assertEqual(stem, f"ch01_s01_l00_Puck_{expected_digest[:16]}")
 
     def test_drive_bg_lookup_priority_and_16x9_upgrade(self) -> None:
         items_16x9 = [

@@ -14,9 +14,12 @@ Reusable across Mode 12 and Modes 01–11 (100% backward-compatible):
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+import wave
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -36,6 +39,16 @@ MALE_PITCH_GATE_MAX_HZ: float = 190.0
 FEMALE_PITCH_GATE_MIN_HZ: float = 155.0
 DEEPER_MALE_RETRY_VOICES: Tuple[str, ...] = ("Charon", "Orus")
 
+# Explicit character voice overrides shared across Mode 12 and helpers:
+# - Never assign Fenrir to pond_student or pond_ceo (both use Charon primary, Orus fallback).
+# - Explicitly map news_anchor to female voice Kore primary, Aoede fallback so opening lines
+#   ("สวัสดีค่ะ") never fall back to a male narrator voice.
+CHARACTER_VOICE_MAP: Dict[str, Dict[str, str]] = {
+    "pond_student": {"voice": "Charon", "fallback": "Orus", "gender": "male"},
+    "pond_ceo": {"voice": "Charon", "fallback": "Orus", "gender": "male"},
+    "news_anchor": {"voice": "Kore", "fallback": "Aoede", "gender": "female"},
+}
+
 BLOCK_CUE_BREAK: str = "\n\n"
 DEFAULT_SUB_BLOCK_SIZE: int = 3
 DEFAULT_MAX_BLOCK_CUES: int = 12
@@ -54,6 +67,13 @@ def normalize_voice_mode(raw: Any, default: str = DEFAULT_VOICE_MODE) -> str:
     if val in ("SHOT", "SHOT_GROUP"):
         return "PER_SHOT"
     return default if default in VALID_VOICE_MODES else DEFAULT_VOICE_MODE
+
+
+def resolve_character_voice_config(speaker: str) -> Optional[Dict[str, str]]:
+    """Return explicit voice config dict (`voice`, `fallback`, `gender`) for known cast roles."""
+    s_low = str(speaker or "").strip().lower()
+    cfg = CHARACTER_VOICE_MAP.get(s_low)
+    return dict(cfg) if cfg is not None else None
 
 
 def resolve_male_f0_ceiling(speaker: str = "", default_max_hz: float = MALE_PITCH_GATE_MAX_HZ) -> float:
@@ -87,6 +107,294 @@ def resolve_grounded_male_retry_voices(primary_voice: str, max_retries: int = 2)
             if len(out) >= limit:
                 break
     return out[:limit]
+
+
+def resolve_fallback_voices(
+    speaker: str,
+    primary_voice: str,
+    expected_gender: str = "male",
+    max_retries: int = 2,
+) -> List[str]:
+    """
+    Resolve ordered fallback Gemini voices for a speaker respecting explicit cast overrides:
+    - `pond_student` / `pond_ceo` (primary `Charon`) -> `["Orus", ...]` (never `Fenrir`)
+    - `news_anchor` (primary `Kore`) -> `["Aoede", ...]` (female only)
+    """
+    limit = max(1, int(max_retries))
+    pv_low = str(primary_voice or "").strip().lower()
+    g_low = str(expected_gender or "male").strip().lower()
+    cfg = resolve_character_voice_config(speaker)
+    out: List[str] = []
+    if cfg:
+        fb = str(cfg.get("fallback") or "").strip()
+        if fb and fb.lower() != pv_low:
+            out.append(fb)
+        g_low = str(cfg.get("gender") or g_low).strip().lower()
+
+    if g_low == "female":
+        for cand in ("Aoede", "Leda", "Kore"):
+            if cand.lower() != pv_low and cand not in out:
+                out.append(cand)
+            if len(out) >= limit:
+                break
+        return out[:limit]
+
+    for cand in resolve_grounded_male_retry_voices(primary_voice, max_retries=max(limit, 2)):
+        if cand.lower() != pv_low and cand not in out:
+            out.append(cand)
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
+def build_tts_cache_key(
+    shot_id: str,
+    line_idx: int,
+    voice_id: str,
+    text: str,
+    *,
+    salt: str = "verbatim_v2",
+) -> Tuple[str, str]:
+    """
+    Build deterministic line-level TTS cache key `(cache_stem, sha256_hex)` that explicitly
+    includes the resolved voice name (e.g. `Charon`, `Kore`) in BOTH the filename stem and
+    the SHA-256 digest so stale cached `Fenrir`/`Puck` WAVs are never reused after voice changes.
+    """
+    clean_sid = re.sub(r"[^A-Za-z0-9_-]+", "_", str(shot_id or "shot")).strip("_") or "shot"
+    norm_voice = str(voice_id or "").strip()
+    safe_voice = re.sub(r"[^A-Za-z0-9_-]+", "_", norm_voice).strip("_") or "default"
+    norm_text = str(text or "").strip()
+    digest = hashlib.sha256(f"{salt}|{norm_voice}|{norm_text}".encode("utf-8")).hexdigest()
+    return f"{clean_sid}_l{int(line_idx):02d}_{safe_voice}_{digest[:16]}", digest
+
+
+def _load_mono_samples_and_sr(
+    audio_input: Union[str, Path, np.ndarray],
+    sr: int = 48000,
+) -> Tuple[np.ndarray, int]:
+    if isinstance(audio_input, np.ndarray):
+        arr = np.asarray(audio_input, dtype=np.float32)
+        if arr.ndim > 1:
+            arr = arr.mean(axis=1)
+        return arr, int(sr)
+    p = Path(audio_input)
+    if not p.exists() or p.stat().st_size < 400:
+        return np.zeros(0, dtype=np.float32), 0
+    with wave.open(str(p), "rb") as wf:
+        file_sr = int(wf.getframerate() or 0)
+        n_frames = int(wf.getnframes())
+        sw = int(wf.getsampwidth())
+        ch = int(wf.getnchannels() or 1)
+        raw = wf.readframes(n_frames)
+    if file_sr <= 0 or sw != 2 or not raw:
+        return np.zeros(0, dtype=np.float32), 0
+    samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    if ch > 1:
+        samples = samples.reshape(-1, ch).mean(axis=1)
+    return samples, file_sr
+
+
+def estimate_f0_track_hz(
+    audio_input: Union[str, Path, np.ndarray],
+    sr: int = 48000,
+    fmin_hz: float = 75.0,
+    fmax_hz: float = 350.0,
+    expected_gender: str = "",
+) -> List[float]:
+    """
+    Pure-numpy voiced-frame NSDF (McLeod Pitch Method) F0 estimator (75-350 Hz)
+    with 2x/3x octave-doubling harmonic rejection. Returns per-frame voiced F0 values in Hz.
+    """
+    try:
+        samples, eff_input_sr = _load_mono_samples_and_sr(audio_input, sr=sr)
+        if eff_input_sr <= 0 or len(samples) < int(eff_input_sr * 0.10):
+            return []
+
+        step = max(1, int(round(eff_input_sr / 8000.0)))
+        if step > 1:
+            usable = (len(samples) // step) * step
+            if usable < step * 64:
+                return []
+            x = samples[:usable].reshape(-1, step).mean(axis=1)
+            eff_sr = float(eff_input_sr) / float(step)
+        else:
+            x = samples
+            eff_sr = float(eff_input_sr)
+
+        rms_global = float(np.sqrt(np.mean(x * x) + 1e-12))
+        if rms_global < 1e-4:
+            return []
+
+        win = max(64, int(round(eff_sr * 0.045)))
+        hop = max(32, int(round(eff_sr * 0.020)))
+        if len(x) < win:
+            return []
+
+        min_lag = max(1, int(np.floor(eff_sr / float(fmax_hz))))
+        max_lag = min(win - 2, int(np.ceil(eff_sr / float(fmin_hz))))
+        if max_lag <= min_lag:
+            return []
+
+        total_frames = 1 + (len(x) - win) // hop
+        frame_stride = max(1, total_frames // 200)
+        energy_thr = (rms_global * 0.35) ** 2
+        n_fft = 1 << (2 * win - 1).bit_length()
+        lags = np.arange(max_lag + 1, dtype=np.int32)
+        exp_gender = str(expected_gender or "").strip().lower()
+        f0s: List[float] = []
+
+        for fi in range(0, total_frames, frame_stride):
+            i0 = fi * hop
+            frame = x[i0 : i0 + win]
+            zf = frame - float(np.mean(frame))
+            sq = zf * zf
+            e0 = float(np.sum(sq))
+            if e0 < energy_thr * win:
+                continue
+
+            spec = np.fft.rfft(zf, n=n_fft)
+            ac = np.fft.irfft(spec * np.conj(spec), n=n_fft)[: max_lag + 1]
+            cs = np.empty(win + 1, dtype=np.float64)
+            cs[0] = 0.0
+            np.cumsum(sq, out=cs[1:])
+            denom_e = cs[win - lags] + (cs[win] - cs[lags])
+            nsdf = (2.0 * ac) / (denom_e + 1e-12)
+
+            band = nsdf[min_lag : max_lag + 1]
+            max_idx = int(np.argmax(band))
+            max_corr = float(band[max_idx])
+            if max_corr < 0.35:
+                continue
+
+            key_thr = 0.90 * max_corr
+            rel_idx = max_idx
+            for k in range(1, len(band) - 1):
+                vk = float(band[k])
+                if vk >= key_thr and vk >= float(band[k - 1]) and vk >= float(band[k + 1]):
+                    rel_idx = k
+                    break
+
+            best_corr = float(band[rel_idx])
+            cand_lag = min_lag + rel_idx
+
+            for mult in (2, 3):
+                sub_center = cand_lag * mult
+                if sub_center > max_lag:
+                    continue
+                sub_lo = max(min_lag, int(round(sub_center * 0.92)))
+                sub_hi = min(max_lag, int(round(sub_center * 1.08)))
+                if sub_hi <= sub_lo:
+                    continue
+                sub_slice = nsdf[sub_lo : sub_hi + 1]
+                sub_rel = int(np.argmax(sub_slice))
+                sub_corr = float(sub_slice[sub_rel])
+                sub_lag_cand = sub_lo + sub_rel
+                sub_hz_cand = eff_sr / float(sub_lag_cand)
+                margin = 0.02 if (exp_gender == "male" and 75.0 <= sub_hz_cand <= 185.0) else 0.03
+                if sub_corr > best_corr + margin:
+                    cand_lag = sub_lag_cand
+                    rel_idx = cand_lag - min_lag
+                    best_corr = sub_corr
+
+            best_lag = float(cand_lag)
+            if 0 < rel_idx < len(band) - 1:
+                y0 = float(band[rel_idx - 1])
+                y1 = float(band[rel_idx])
+                y2 = float(band[rel_idx + 1])
+                denom = y0 - 2.0 * y1 + y2
+                if abs(denom) > 1e-9:
+                    delta = 0.5 * (y0 - y2) / denom
+                    if abs(delta) <= 1.0:
+                        best_lag += delta
+            if best_lag > 0.0:
+                hz = eff_sr / best_lag
+                if fmin_hz <= hz <= fmax_hz:
+                    f0s.append(hz)
+
+        return f0s
+    except Exception:
+        return []
+
+
+def estimate_f0_stats_hz(
+    audio_input: Union[str, Path, np.ndarray],
+    sr: int = 48000,
+    fmin_hz: float = 75.0,
+    fmax_hz: float = 350.0,
+    expected_gender: str = "",
+) -> Dict[str, float]:
+    """Return `median_f0_hz`, `p90_f0_hz`, and `voiced_frames` for an audio segment or WAV file."""
+    f0s = estimate_f0_track_hz(
+        audio_input,
+        sr=sr,
+        fmin_hz=fmin_hz,
+        fmax_hz=fmax_hz,
+        expected_gender=expected_gender,
+    )
+    if not f0s:
+        return {"median_f0_hz": 0.0, "p90_f0_hz": 0.0, "voiced_frames": 0.0}
+    return {
+        "median_f0_hz": round(float(np.median(f0s)), 1),
+        "p90_f0_hz": round(float(np.percentile(f0s, 90)), 1),
+        "voiced_frames": float(len(f0s)),
+    }
+
+
+def estimate_p90_f0_hz(
+    audio_input: Union[str, Path, np.ndarray],
+    sr: int = 48000,
+    fmin_hz: float = 75.0,
+    fmax_hz: float = 350.0,
+    expected_gender: str = "",
+) -> float:
+    """Return the 90th-percentile (P90) voiced F0 in Hz to catch short high-pitched spikes."""
+    return float(
+        estimate_f0_stats_hz(
+            audio_input,
+            sr=sr,
+            fmin_hz=fmin_hz,
+            fmax_hz=fmax_hz,
+            expected_gender=expected_gender,
+        )["p90_f0_hz"]
+    )
+
+
+def check_voice_pitch_qc(
+    audio_input: Union[str, Path, np.ndarray],
+    *,
+    expected_gender: str = "",
+    male_f0_max_hz: float = MALE_PITCH_GATE_MAX_HZ,
+    female_f0_min_hz: float = FEMALE_PITCH_GATE_MIN_HZ,
+    sr: int = 48000,
+) -> Tuple[bool, str, float]:
+    """
+    Validate sentence/segment pitch using **P90 F0** for male voices (catching short
+    high-pitched spikes that `median F0` misses) and voiced F0 floor for female voices.
+
+    Returns `(ok, reason, p90_f0_hz)`.
+    """
+    exp_g = str(expected_gender or "").strip().lower()
+    stats = estimate_f0_stats_hz(audio_input, sr=sr, expected_gender=exp_g)
+    med_f0 = float(stats["median_f0_hz"])
+    p90_f0 = float(stats["p90_f0_hz"])
+    if exp_g == "male":
+        eff_max = float(male_f0_max_hz or MALE_PITCH_GATE_MAX_HZ)
+        if p90_f0 > eff_max:
+            return (
+                False,
+                f"เสียงชายมีช่วงแหลมสูง (P90 F0={p90_f0:.1f}Hz > {eff_max:.1f}Hz, median={med_f0:.1f}Hz)",
+                p90_f0,
+            )
+    elif exp_g == "female":
+        eff_min = float(female_f0_min_hz or FEMALE_PITCH_GATE_MIN_HZ)
+        if med_f0 > 0.0 and med_f0 < eff_min:
+            return (
+                False,
+                f"เสียงหญิงหลุดต่ำเป็นชาย (median F0={med_f0:.1f}Hz < {eff_min:.1f}Hz, P90={p90_f0:.1f}Hz)",
+                p90_f0,
+            )
+    return True, "OK", p90_f0
+
 
 
 # ---------------------------------------------------------------------------
@@ -733,8 +1041,24 @@ PROTECTED_THAI_UNITS: Tuple[str, ...] = tuple(
     )
 )
 
+_THAI_NUMBER_WORDS_PATTERN = (
+    r"(?:ศูนย์|หนึ่ง|เอ็ด|สอง|ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน|ครึ่ง)"
+)
+_THAI_QUANTITY_UNITS_PATTERN = (
+    r"(?:ชุด|บาท|คน|วัน|คืน|ชั่วโมง|นาที|วินาที|เดือน|ปี|ครั้ง|รอบ|ชิ้น|อัน|ใบ|เล่ม|หน้า|ข้อ|คะแนน|"
+    r"เปอร์เซ็นต์|กล่อง|ถุง|ขวด|แก้ว|จาน|ชาม|เม็ด|ตัว|คัน|หลัง|ห้อง|ชั้น|เมตร|กิโลกรัม|กิโล|กรัม|ลิตร|ตารางเมตร|ไร่)"
+)
+# Atomic Thai number + optional unit/classifier phrases (e.g. `ร้อยสี่สิบชุด`, `สองร้อยบาท`, `140 ชุด`)
+_THAI_NUMBER_PHRASE_PATTERN = (
+    rf"{_THAI_NUMBER_WORDS_PATTERN}{{2,}}(?:\s*{_THAI_QUANTITY_UNITS_PATTERN})?"
+    rf"|{_THAI_NUMBER_WORDS_PATTERN}\s*{_THAI_QUANTITY_UNITS_PATTERN}"
+    rf"|[0-9๐-๙]+(?:[.,/][0-9๐-๙]+)*(?:\s*{_THAI_QUANTITY_UNITS_PATTERN})?"
+)
+
 _PROTECTED_UNIT_RE = re.compile(
     "("
+    + _THAI_NUMBER_PHRASE_PATTERN
+    + "|"
     + "|".join(re.escape(u) for u in PROTECTED_THAI_UNITS)
     + r"|[A-Za-z0-9][A-Za-z0-9/._-]*"
     + ")"
@@ -1023,6 +1347,78 @@ def tokenize_thai_words_safe(
     return [u for u in units if u.strip()]
 
 
+# Explicit dangling Thai conjunctions/prepositions/modifiers that must never end a non-final line or cue.
+DANGLING_CUE_ENDINGS: Tuple[str, ...] = tuple(
+    sorted(
+        {
+            "กำลังจะ",
+            "ที่จะ",
+            "เพราะว่า",
+            "แต่ว่า",
+            "แต่วัด",
+            "เดี๋ยว",
+            "เกือบ",
+            "เพราะ",
+            "แต่",
+            "และ",
+            "ที่",
+            "ว่า",
+            "กับ",
+            "ของ",
+            "หรือ",
+            "เพื่อ",
+            "จาก",
+            "เป็น",
+            "ไม่",
+            "ได้",
+            "จะ",
+            "ซึ่ง",
+            "ถ้า",
+            "เมื่อ",
+            "จน",
+            "โดย",
+            "ตาม",
+            "ใน",
+        },
+        key=len,
+        reverse=True,
+    )
+)
+
+_SAFE_COMPOUND_SUFFIXES: Tuple[str, ...] = (
+    "หน้าที่",
+    "พื้นที่",
+    "สถานที่",
+    "แผนที่",
+    "เต็มที่",
+    "เข้าที่",
+    "ถูกที่",
+    "ทุกที่",
+    "บางที่",
+    "ที่นี่",
+    "ที่นั่น",
+    "ที่ไหน",
+    "รายได้",
+    "ให้ได้",
+    "ไม่ได้",
+    "จำได้",
+    "ทำได้",
+    "อยู่ได้",
+    "รอดได้",
+    "ใจเย็น",
+    "จำเป็น",
+    "ไม่เป็น",
+    "ทำเป็น",
+    "ดูเป็น",
+    "ข้าวของ",
+    "เจ้าของ",
+    "สิ่งของ",
+    "ผู้ปกครอง",
+    "เข้าใจ",
+    "ภายใน",
+)
+
+
 def _load_orphan_guards() -> Tuple[Optional[Callable], Optional[Callable]]:
     try:
         from scripts.thai_tts_normalizer import (
@@ -1041,6 +1437,143 @@ def _load_orphan_guards() -> Tuple[Optional[Callable], Optional[Callable]]:
             return None, None
 
 
+def ends_with_dangling_thai_word(chunk: str, *, tokenize_fn: Any = _UNSET) -> Optional[str]:
+    """
+    Return the dangling conjunction/preposition/modifier ending ``chunk`` (e.g.
+    ``แต่วัด``, ``เดี๋ยว``, ``เกือบ``, ``แต่``, ``และ``, ``เพราะ``, ``ที่``, ``ว่า``, ``กับ``, ``ของ``),
+    or ``None`` if the chunk ends cleanly.
+    """
+    s = str(chunk or "").rstrip()
+    if not s:
+        return None
+
+    # 1. Exact whitespace-separated trailing dangling word (highest confidence).
+    for w in DANGLING_CUE_ENDINGS:
+        if s == w or s.endswith(" " + w):
+            return w
+
+    # 2. Explicit multi-character phrase endings that must never dangle (e.g. `แต่วัด`).
+    for w in ("กำลังจะ", "ที่จะ", "เพราะว่า", "แต่ว่า", "แต่วัด", "เดี๋ยว", "เกือบ"):
+        if s.endswith(w):
+            return w
+
+    # 3. Avoid slicing inside recognized compound nouns/verbs (e.g. `หน้าที่`, `เจ้าของ`, `ไม่ได้`).
+    for safe_word in _SAFE_COMPOUND_SUFFIXES:
+        if s.endswith(safe_word):
+            return None
+
+    # 4. Delegate to shared orphan guard if available (handles pythainlp boundary checks).
+    ends_with_orphan, _ = _load_orphan_guards()
+    if ends_with_orphan is not None:
+        hit = ends_with_orphan(s)
+        if hit:
+            return hit
+
+    # 5. Token-boundary check via pythainlp / fallback for extended dangling words (`เพราะ`, `หรือ`, etc.).
+    tok_fn = _pythainlp_word_tokenize if tokenize_fn is _UNSET else tokenize_fn
+    if tok_fn is not None:
+        try:
+            toks = [t for t in tok_fn(s, engine="newmm", keep_whitespace=True) if t and not t.isspace()]
+            if toks:
+                if len(toks) >= 2 and (toks[-2] + toks[-1]) in DANGLING_CUE_ENDINGS:
+                    return toks[-2] + toks[-1]
+                if toks[-1] in DANGLING_CUE_ENDINGS:
+                    return toks[-1]
+                return None
+        except Exception:
+            pass
+
+    for w in DANGLING_CUE_ENDINGS:
+        if s.endswith(w) and len(s) > len(w):
+            prev_ch = s[-len(w) - 1]
+            if prev_ch in _THAI_LEADING_VOWELS:
+                continue
+            return w
+    return None
+
+
+def _join_dangling_with_next(dangling: str, nxt: str) -> str:
+    nxt_clean = str(nxt or "").lstrip()
+    if not nxt_clean:
+        return dangling
+    if re.match(r"^[A-Za-z0-9]", nxt_clean):
+        return f"{dangling} {nxt_clean}"
+    return f"{dangling}{nxt_clean}"
+
+
+def rebalance_dangling_thai_cues(
+    chunks: Sequence[str],
+    max_chars: int = 44,
+    *,
+    tokenize_fn: Any = _UNSET,
+) -> List[str]:
+    """
+    Move any dangling trailing conjunction/preposition/modifier (``แต่วัด``, ``เดี๋ยว``,
+    ``เกือบ``, ``แต่``, ``และ``, ``เพราะ``, ``ที่``, ``ว่า``, ``กับ``, ``ของ``) from the end
+    of a non-final line/cue to the start of the next line/cue.
+    """
+    out = [str(c or "").strip() for c in (chunks or []) if str(c or "").strip()]
+    if len(out) <= 1:
+        return out
+
+    limit = max(20, int(max_chars))
+    i = 0
+    while i < len(out) - 1:
+        moved = False
+        for _ in range(4):
+            cur = out[i]
+            # Handle multi-line cues by inspecting the last visual line of the cue.
+            if "\n" in cur:
+                parts = cur.split("\n")
+                last_line = parts[-1].rstrip()
+                bad = ends_with_dangling_thai_word(last_line, tokenize_fn=tokenize_fn)
+                if not bad:
+                    break
+                prefix = last_line[: len(last_line) - len(bad)].rstrip()
+                if prefix:
+                    parts[-1] = prefix
+                    out[i] = "\n".join(parts)
+                else:
+                    parts.pop()
+                    if parts:
+                        out[i] = "\n".join(parts)
+                    else:
+                        out.pop(i)
+                        out[i] = _join_dangling_with_next(bad, out[i])
+                        moved = True
+                        break
+                out[i + 1] = _join_dangling_with_next(bad, out[i + 1])
+                moved = True
+            else:
+                bad = ends_with_dangling_thai_word(cur, tokenize_fn=tokenize_fn)
+                if not bad:
+                    break
+                prefix = cur[: len(cur) - len(bad)].rstrip()
+                if not prefix:
+                    out[i + 1] = _join_dangling_with_next(cur, out[i + 1])
+                    out.pop(i)
+                    moved = True
+                    break
+                out[i] = prefix
+                out[i + 1] = _join_dangling_with_next(bad, out[i + 1])
+                moved = True
+        if i >= len(out) - 1:
+            break
+        if (
+            moved
+            and "\n" not in out[i]
+            and len(out[i]) <= 4
+            and i > 0
+            and "\n" not in out[i - 1]
+            and len(out[i - 1]) + 1 + len(out[i]) <= limit + 10
+        ):
+            out[i - 1] = f"{out[i - 1]} {out[i]}".strip()
+            out.pop(i)
+            continue
+        i += 1
+    return [c for c in out if c]
+
+
 def split_thai_subtitle_lines(
     text: str,
     max_chars: int = 44,
@@ -1050,8 +1583,8 @@ def split_thai_subtitle_lines(
 ) -> List[str]:
     """
     Split Thai narration into balanced 1-line subtitle chunks strictly on Thai word boundaries:
-    - Never splits mid-word (e.g. never `ยอดพ / รีออเดอร์`, `ทีแก / ท`, `ครู / สมชาย`)
-    - Never leaves a 1-word orphan line when rebalancing is possible
+    - Never splits mid-word or Thai numbers/quantities (e.g. keeps `ร้อยสี่สิบชุด` together)
+    - Never leaves dangling conjunctions/prepositions/modifiers at the end of a non-final line
     - Supports both raw character budget (backward-compatible) and measured Thai visual width
     """
     clean = re.sub(r"[?!]{2,}", "", str(text or "").strip()).replace("?", "").replace("!", "")
@@ -1106,8 +1639,11 @@ def split_thai_subtitle_lines(
                 elif seg_len < 8:
                     cost += 1400.0
 
-            if not is_last and ends_with_orphan is not None and ends_with_orphan(seg):
-                cost += 6500.0
+            if not is_last:
+                if ends_with_dangling_thai_word(seg, tokenize_fn=tokenize_fn) is not None:
+                    cost += 9000.0
+                elif ends_with_orphan is not None and ends_with_orphan(seg):
+                    cost += 6500.0
 
             if not is_last and units[j - 1].endswith((" ", ",", "…")):
                 cost -= 25.0
@@ -1135,6 +1671,8 @@ def split_thai_subtitle_lines(
 
     if rebalance_orphans is not None and len(lines) >= 2:
         lines = rebalance_orphans(lines, max_chars=int(max_chars)) or lines
+    if len(lines) >= 2:
+        lines = rebalance_dangling_thai_cues(lines, max_chars=int(max_chars), tokenize_fn=tokenize_fn)
 
     return lines
 
@@ -1149,7 +1687,8 @@ def wrap_thai_subtitle_lines(
     """
     Wrap Thai subtitle text on strict word boundaries using measured visual width,
     returning a list of subtitle cue strings each capped at `max_lines` (default 2) lines
-    joined by `\\n`. Never splits mid-word (e.g. never `ยอดพ / รีออเดอร์`).
+    joined by `\\n`. Never splits mid-word or Thai numbers/quantities (`ร้อยสี่สิบชุด`),
+    and never leaves dangling trailing words (`แต่วัด`, `เดี๋ยว`, `เกือบ`, `แต่`, ...).
     """
     clean = re.sub(r"[?!]{2,}", "", str(text or "").strip()).replace("?", "").replace("!", "")
     clean = re.sub(r"\s+", " ", clean).strip()
@@ -1175,7 +1714,98 @@ def wrap_thai_subtitle_lines(
     for i in range(0, len(raw_lines), eff_max_lines):
         group = raw_lines[i : i + eff_max_lines]
         cues.append("\n".join(group))
+    if len(cues) >= 2:
+        cues = rebalance_dangling_thai_cues(
+            cues,
+            max_chars=int(round(eff_width)),
+            tokenize_fn=tokenize_fn,
+        )
     return cues
+
+
+def sync_subtitles_to_audio_durations(
+    cues: Sequence[Dict[str, Any]],
+    audio_durations_sec: Sequence[float],
+    *,
+    start_sec: float = 0.0,
+    gap_sec: float = 0.0,
+) -> List[Dict[str, Any]]:
+    """
+    Lock subtitle cue ``start_sec`` / ``end_sec`` timestamps directly to actual measured
+    audio segment durations so cues never drift from spoken audio.
+
+    - When ``len(cues) == len(audio_durations_sec)``: each cue is locked 1-to-1 to its
+      measured segment duration (``end_sec = start_sec + measured_dur``).
+    - When ``len(audio_durations_sec) == 1`` and ``len(cues) > 1``: distributes strictly
+      across ``[start_sec, start_sec + measured_total]`` weighted by cue text length with
+      zero cumulative drift (``cues[0].start_sec == start_sec``, ``cues[-1].end_sec == end``).
+    """
+    cue_list = [dict(c) for c in (cues or [])]
+    durs = [max(0.0, float(d)) for d in (audio_durations_sec or [])]
+    if not cue_list:
+        return []
+    if not durs:
+        return cue_list
+
+    cursor = float(start_sec)
+    gap = max(0.0, float(gap_sec))
+    out: List[Dict[str, Any]] = []
+
+    if len(cue_list) == len(durs):
+        for cue, dur in zip(cue_list, durs):
+            c_start = cursor
+            c_end = c_start + dur
+            cue["start_sec"] = round(c_start, 3)
+            cue["end_sec"] = round(c_end, 3)
+            cue["duration_sec"] = round(dur, 3)
+            out.append(cue)
+            cursor = c_end + gap
+        return out
+
+    total_dur = sum(durs)
+    line_end = float(start_sec) + total_dur
+    weights = [
+        max(1, len(re.sub(r"\s+", "", str(c.get("display_text") or c.get("text") or ""))))
+        for c in cue_list
+    ]
+    total_w = float(sum(weights))
+    for idx, (cue, w) in enumerate(zip(cue_list, weights)):
+        c_start = cursor
+        seg_dur = total_dur * (w / total_w)
+        c_end = line_end if idx == len(cue_list) - 1 else c_start + seg_dur
+        cue["start_sec"] = round(c_start, 3)
+        cue["end_sec"] = round(c_end, 3)
+        cue["duration_sec"] = round(c_end - c_start, 3)
+        out.append(cue)
+        cursor = c_end
+    return out
+
+
+def build_synced_subtitle_timeline(
+    segments: Sequence[Dict[str, Any]],
+    *,
+    start_sec: float = 0.0,
+    gap_sec: float = 0.0,
+    sr: int = 48000,
+) -> List[Dict[str, Any]]:
+    """
+    Build a drift-free subtitle timeline directly from audio segments. Each segment dict
+    provides ``text`` (or ``display_text``) plus either ``samples`` (numpy array) or
+    ``duration_sec`` (measured float).
+    """
+    cues: List[Dict[str, Any]] = []
+    durs: List[float] = []
+    for seg in segments or []:
+        cue = dict(seg)
+        cue.pop("samples", None)
+        if "samples" in seg and seg["samples"] is not None:
+            seg_sr = int(seg.get("sr") or sr or 48000)
+            dur = len(seg["samples"]) / float(seg_sr)
+        else:
+            dur = max(0.0, float(seg.get("duration_sec") or 0.0))
+        cues.append(cue)
+        durs.append(dur)
+    return sync_subtitles_to_audio_durations(cues, durs, start_sec=start_sec, gap_sec=gap_sec)
 
 
 def wrap_thai_card_title(
