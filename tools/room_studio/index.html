@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AFS LHOPLAY 3D Room Studio</title>
+  <style>
+    :root {
+      --cream-bg: #f8f5ef;
+      --panel-bg: rgba(255, 252, 246, 0.94);
+      --border: #e4dacb;
+      --ink: #35271f;
+      --muted: #7a685b;
+      --accent: #c96b4b;
+      --accent-soft: #f3e2d8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--cream-bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans Thai", "Segoe UI", sans-serif;
+    }
+    #viewport {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background-image:
+        linear-gradient(45deg, #ece5da 25%, transparent 25%),
+        linear-gradient(-45deg, #ece5da 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #ece5da 75%),
+        linear-gradient(-45deg, transparent 75%, #ece5da 75%);
+      background-size: 28px 28px;
+      background-position: 0 0, 0 14px, 14px -14px, -14px 0;
+    }
+    #viewport canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #panel {
+      position: fixed;
+      top: 18px;
+      left: 18px;
+      width: 318px;
+      max-height: calc(100vh - 36px);
+      overflow-y: auto;
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 16px;
+      box-shadow: 0 14px 36px rgba(53, 39, 31, 0.12);
+      backdrop-filter: blur(10px);
+      z-index: 20;
+    }
+    body.headless #panel { display: none; }
+    h1 {
+      margin: 0 0 4px 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .subtitle {
+      margin: 0 0 14px 0;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .section {
+      margin-bottom: 14px;
+    }
+    .label {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    select, button {
+      font-family: inherit;
+      font-size: 13px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: #fffdf9;
+      color: var(--ink);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    select {
+      width: 100%;
+      padding: 8px 10px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 6px;
+    }
+    button {
+      padding: 8px 10px;
+      font-weight: 600;
+    }
+    button:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    button.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fffaf5;
+    }
+    .btn-primary {
+      width: 100%;
+      background: var(--ink);
+      color: #fffaf5;
+      border-color: var(--ink);
+      padding: 10px 12px;
+      margin-top: 6px;
+    }
+    .btn-primary:hover {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .status {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport"></div>
+
+  <aside id="panel">
+    <h1>AFS LHOPLAY 3D Room Studio</h1>
+    <p class="subtitle">Soft Cel-Shaded 2.5D Room Exporter • 1920×1080 PNG + Paired <code>_fg_mask.png</code></p>
+
+    <div class="section">
+      <label class="label" for="room-select">เลือกห้อง (Room Recipe)</label>
+      <select id="room-select"></select>
+    </div>
+
+    <div class="section">
+      <span class="label">มุมกล้องล็อก (4 Locked Angles)</span>
+      <div class="grid-2" id="angle-buttons">
+        <button data-angle="wide" class="active">wide</button>
+        <button data-angle="ots_left">ots_left</button>
+        <button data-angle="ots_right">ots_right</button>
+        <button data-angle="45deg">45deg</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <span class="label">แสงและบรรยากาศ (Lighting)</span>
+      <div class="grid-3" id="light-buttons">
+        <button data-light="day" class="active">Day</button>
+        <button data-light="warm_evening">Evening</button>
+        <button data-light="night">Night</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <button id="toggle-fg" style="width:100%;">พรีวิวเฉพาะ _fg_mask (พื้นใส): ปิด</button>
+      <button id="export-current" class="btn-primary">Export มุมนี้ (2 ไฟล์: BG + _fg_mask)</button>
+      <button id="export-all" class="btn-primary" style="background: var(--accent); border-color: var(--accent);">Export ครบ 4 มุม (8 ไฟล์ 1920×1080)</button>
+    </div>
+
+    <div id="status" class="status">พร้อมใช้งาน</div>
+  </aside>
+
+  <script type="module">
+    import { LhoplayRoomStudio, ROOM_RECIPES, LOCKED_CAMERA_ANGLES, LIGHTING_MODES } from './lhoplay_room_engine.js';
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('headless') === '1') {
+      document.body.classList.add('headless');
+    }
+
+    const studio = new LhoplayRoomStudio(document.getElementById('viewport'));
+    const roomSel = document.getElementById('room-select');
+    const statusEl = document.getElementById('status');
+
+    for (const [id, spec] of Object.entries(ROOM_RECIPES)) {
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = spec.label;
+      roomSel.appendChild(opt);
+    }
+
+    function downloadDataUrl(dataUrl, filename) {
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    roomSel.addEventListener('change', () => {
+      studio.loadRoom(roomSel.value);
+      statusEl.textContent = `โหลดห้อง ${roomSel.value} แล้ว`;
+    });
+
+    document.querySelectorAll('#angle-buttons button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#angle-buttons button').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        studio.setCameraAngle(btn.dataset.angle);
+        statusEl.textContent = `มุมกล้อง: ${btn.dataset.angle}`;
+      });
+    });
+
+    document.querySelectorAll('#light-buttons button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#light-buttons button').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        studio.setLighting(btn.dataset.light);
+        statusEl.textContent = `โทนแสง: ${btn.dataset.light}`;
+      });
+    });
+
+    const toggleFgBtn = document.getElementById('toggle-fg');
+    toggleFgBtn.addEventListener('click', () => {
+      studio.setPreviewFgOnly(!studio.previewFgOnly);
+      toggleFgBtn.textContent = `พรีวิวเฉพาะ _fg_mask (พื้นใส): ${studio.previewFgOnly ? 'เปิด' : 'ปิด'}`;
+      toggleFgBtn.classList.toggle('active', studio.previewFgOnly);
+    });
+
+    document.getElementById('export-current').addEventListener('click', () => {
+      const out = studio.exportAngleDataUrls(studio.currentAngle, 1920, 1080);
+      downloadDataUrl(out.fullPng, out.fullFilename);
+      setTimeout(() => downloadDataUrl(out.fgMaskPng, out.fgMaskFilename), 250);
+      statusEl.textContent = `Export สำเร็จ: ${out.fullFilename} + _fg_mask.png`;
+    });
+
+    document.getElementById('export-all').addEventListener('click', async () => {
+      statusEl.textContent = 'กำลัง Export ครบ 4 มุม (8 ไฟล์)...';
+      for (const ang of LOCKED_CAMERA_ANGLES) {
+        const out = studio.exportAngleDataUrls(ang, 1920, 1080);
+        downloadDataUrl(out.fullPng, out.fullFilename);
+        await new Promise((r) => setTimeout(r, 260));
+        downloadDataUrl(out.fgMaskPng, out.fgMaskFilename);
+        await new Promise((r) => setTimeout(r, 260));
+      }
+      statusEl.textContent = `Export ครบ 8 ไฟล์ (${studio.currentRoomId}) เรียบร้อย!`;
+    });
+
+    // Headless Playwright API for scripts/render_3d_room.py
+    window.__LHOPLAY_ROOM_STUDIO__ = {
+      listRooms: () => Object.keys(ROOM_RECIPES),
+      listAngles: () => [...LOCKED_CAMERA_ANGLES],
+      listLighting: () => [...LIGHTING_MODES],
+      renderAngle: (roomId, angleId, lighting = 'day', width = 1920, height = 1080) => {
+        if (studio.currentRoomId !== roomId) studio.loadRoom(roomId);
+        studio.setLighting(lighting);
+        return studio.exportAngleDataUrls(angleId, width, height);
+      },
+    };
+  </script>
+</body>
+</html>
