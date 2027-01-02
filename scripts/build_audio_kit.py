@@ -3,8 +3,8 @@
 """
 Unified CC0 Audio Kit Builder (`scripts/build_audio_kit.py`).
 
-Populates:
-  - `assets/audio/bgm/` — 9 verified CC0-1.0 Public Domain BGM tracks mapped by mood:
+Populates / Verifies:
+  - `assets/bgm/` — verifies 9 canonical CC0-1.0 Public Domain BGM tracks mapped by mood:
       dharma_calm, mystery_history, tense_clock, drama_tense, study_focus,
       emotional_piano, warm_nostalgic, comedy_light, boss_theme
   - `assets/audio/sfx/` — 19 rich, layered, multi-harmonic stereo 48kHz CC0 SFX stingers:
@@ -16,7 +16,6 @@ Populates:
 from __future__ import annotations
 
 import math
-import shutil
 import wave
 from pathlib import Path
 from typing import Dict, Tuple
@@ -24,7 +23,7 @@ from typing import Dict, Tuple
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-BGM_OUT_DIR = REPO_ROOT / "assets" / "audio" / "bgm"
+BGM_CANONICAL_DIR = REPO_ROOT / "assets" / "bgm"
 SFX_OUT_DIR = REPO_ROOT / "assets" / "audio" / "sfx"
 SR = 48000
 
@@ -405,7 +404,6 @@ ALL_SFX_CUES = (
 
 
 def build_audio_kit() -> None:
-    BGM_OUT_DIR.mkdir(parents=True, exist_ok=True)
     SFX_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     credits_lines = [
@@ -413,18 +411,19 @@ def build_audio_kit() -> None:
         "",
         "All BGM and SFX assets in this folder are 100% copyright-safe (`CC0-1.0 Public Domain`).",
         "",
-        "## BGM (`assets/audio/bgm/`)",
+        "## BGM (`assets/bgm/`)",
         "| File | License | Provenance |",
         "| :--- | :--- | :--- |",
     ]
-    for dst_name, (src_rel, credit) in BGM_SOURCE_MAP.items():
+    seen_bgm: set[str] = set()
+    for _alias_name, (src_rel, credit) in BGM_SOURCE_MAP.items():
         src = REPO_ROOT / src_rel
-        dst = BGM_OUT_DIR / dst_name
         if not src.is_file():
             raise FileNotFoundError(f"Missing CC0 source BGM: {src}")
-        shutil.copy2(src, dst)
-        credits_lines.append(f"| `bgm/{dst_name}` | `CC0-1.0` | {credit} |")
-        print(f"🎵 BGM ready: {dst.relative_to(REPO_ROOT)} ({dst.stat().st_size // 1024} KB)")
+        if src_rel not in seen_bgm:
+            seen_bgm.add(src_rel)
+            credits_lines.append(f"| `{src_rel}` | `CC0-1.0` | {credit} |")
+            print(f"🎵 BGM verified: {src.relative_to(REPO_ROOT)} ({src.stat().st_size // 1024} KB)")
 
     credits_lines.extend([
         "",
@@ -440,7 +439,7 @@ def build_audio_kit() -> None:
         print(f"🔊 SFX ready: {wav_path.relative_to(REPO_ROOT)} ({wav_path.stat().st_size // 1024} KB)")
 
     (REPO_ROOT / "assets" / "audio" / "CREDITS.md").write_text("\n".join(credits_lines) + "\n", encoding="utf-8")
-    print(f"✅ Unified CC0 Audio Kit complete ({len(BGM_SOURCE_MAP)} BGM + {len(ALL_SFX_CUES)} SFX)")
+    print(f"✅ Unified CC0 Audio Kit complete ({len(seen_bgm)} canonical BGM + {len(ALL_SFX_CUES)} SFX)")
 
 
 if __name__ == "__main__":

@@ -880,6 +880,38 @@ console.log(JSON.stringify({
             with self.assertRaises(RuntimeError):
                 gmb.validate_audio_wav(wav_silent)
 
+    def test_mode08_audit_nvidia_wiring_16x9_pillarbox_cooking_aspect_and_clean_bgm_refs(self) -> None:
+        stale_bgm_prefix = "/".join(("assets", "audio", "bgm"))
+        # 1) All 3 jobs in Mode 08 workflow wire NVIDIA_API_KEY and keep Free-Only defaults
+        wf_raw = (ROOT / ".github" / "workflows" / "arcade_asmr_factory.yml").read_text(encoding="utf-8")
+        self.assertNotIn(stale_bgm_prefix, wf_raw)
+        wf = yaml.safe_load(wf_raw)
+        for job_name in ("run_math_battle", "run_physics_game", "run_cooking_asmr"):
+            job_env = wf["jobs"][job_name].get("env") or {}
+            self.assertEqual(job_env.get("NVIDIA_API_KEY"), "${{ secrets.NVIDIA_API_KEY }}", job_name)
+            self.assertEqual(job_env.get("KEY_PRIORITY"), "FREE_ONLY", job_name)
+            self.assertIn("false", str(job_env.get("USE_PAID_IMAGE", "")), job_name)
+
+        # 2) Landscape 16:9 arcade render uses canonical 1080x1920 stage + 16:9 backdrop filter (never crashes headless_sim)
+        phr_src = (SCRIPTS / "physics_hydrogen_render.py").read_text(encoding="utf-8")
+        self.assertIn("stage_w, stage_h = (1080, 1920) if is_landscape else (eff_w, eff_h)", phr_src)
+        self.assertIn("gblur=sigma=28", phr_src)
+
+        # 3) stitch_cooking_asmr exports standard '9:16'/'16:9' aspect ratio tag for COOKING_ASPECT
+        cook_src = (SCRIPTS / "stitch_cooking_asmr.py").read_text(encoding="utf-8")
+        self.assertIn('aspect_ratio_tag = "9:16" if is_portrait else "16:9"', cook_src)
+        self.assertIn('write_gh_env_multiline("COOKING_ASPECT", aspect_ratio_tag)', cook_src)
+
+        # 4) Zero stale BGM directory references in build_audio_kit.py & assets/audio/CREDITS.md
+        bak_src = (SCRIPTS / "build_audio_kit.py").read_text(encoding="utf-8")
+        cred_src = (ROOT / "assets" / "audio" / "CREDITS.md").read_text(encoding="utf-8")
+        self.assertNotIn(stale_bgm_prefix, bak_src)
+        self.assertNotIn(stale_bgm_prefix, cred_src)
+        import build_audio_kit as bak  # noqa: E402
+
+        for _alias, (rel_p, _credit) in bak.BGM_SOURCE_MAP.items():
+            self.assertTrue((ROOT / rel_p).is_file(), f"Missing canonical BGM: {rel_p}")
+
 
 if __name__ == "__main__":
     unittest.main()
