@@ -58,8 +58,9 @@ class TestAuditModes05To07And10(unittest.TestCase):
             on_cfg = doc.get(True) if True in doc else (doc.get("on") or {})
             inputs = ((on_cfg.get("workflow_dispatch") or {}).get("inputs") or {})
             self.assertIs(inputs["use_paid_image"]["default"], False, wf_name)
+            stale_bgm_ref = "/".join(("assets", "audio", "bgm")) + "/"
             self.assertNotIn("HF_TOKEN", raw, wf_name)
-            self.assertNotIn("assets/audio/bgm/", raw, wf_name)
+            self.assertNotIn(stale_bgm_ref, raw, wf_name)
             self.assertIn("NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}", raw, wf_name)
             self.assertIn("GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}", raw, wf_name)
             self.assertIn("GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}", raw, wf_name)
