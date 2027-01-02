@@ -40,6 +40,69 @@ from engine.shared_voice_sub import (
 from . import ENGINE_DIR
 
 TEMPLATE_PATH = ENGINE_DIR / "template.html"
+
+try:
+    from .sprite_style import apply_diecut_outline
+except ImportError:
+    apply_diecut_outline = None
+
+# Canonical 2.5D LHOPLAY compositing stack (strict order: bg < character_sprites < fg_mask < subtitles)
+STAGE_Z_INDEX_STACK: Dict[str, int] = {
+    "bg": 10,
+    "character_sprites": 30,
+    "fg_mask": 34,
+    "subtitles": 80,
+}
+DISABLE_PROP_BADGE_SIDE_OVERLAY = True
+DISABLE_FLOATING_PROP_OVERLAYS = True
+
+
+def find_paired_fg_mask(bg_path: Path) -> Optional[Path]:
+    """Locate an optional paired `<stem>_fg_mask.png` next to `bg_path`; return None when absent."""
+    p = Path(bg_path)
+    cand = p.with_name(f"{p.stem}_fg_mask.png")
+    return cand if cand.is_file() else None
+
+
+def composite_scene_layers(
+    bg_img: Any,
+    character_layers: List[Tuple[Any, int, int]],
+    fg_mask_img: Optional[Any] = None,
+    *,
+    apply_outline: bool = True,
+) -> Any:
+    """
+    Composite a 2.5D LHOPLAY frame in strict z-order:
+      `bg (z=10) -> character_sprites clamped to 10%-90% safe zone (z=30) -> fg_mask (z=34)`.
+    Gracefully skips `fg_mask_img` when `None` (backward-compatible).
+    Never applies `apply_diecut_outline` to `bg_img` or `fg_mask_img`.
+    """
+    if Image is None:
+        raise RuntimeError("Pillow is required for composite_scene_layers")
+    canvas = bg_img.convert("RGBA").copy()
+    w, h = canvas.size
+    safe_left = int(round(w * 0.10))
+    safe_right = int(round(w * 0.90))
+
+    for sprite_img, x_px, y_px in character_layers:
+        if sprite_img is None:
+            continue
+        sp = sprite_img.convert("RGBA")
+        if apply_outline and apply_diecut_outline is not None:
+            sp = apply_diecut_outline(sp)
+        sw, _sh = sp.size
+        max_x = max(safe_left, safe_right - sw)
+        clamped_x = max(safe_left, min(max_x, int(x_px)))
+        canvas.alpha_composite(sp, dest=(clamped_x, int(y_px)))
+
+    if fg_mask_img is not None:
+        fg = fg_mask_img.convert("RGBA")
+        if fg.size != (w, h):
+            fg = fg.resize((w, h), Image.LANCZOS)
+        canvas.alpha_composite(fg, dest=(0, 0))
+
+    return canvas
+
 FPS = 15
 DEFAULT_X264_PRESET = "veryfast"
 DEFAULT_JPEG_QUALITY = 86
@@ -86,16 +149,46 @@ class ShotAssetCache:
         self._mem_images[key] = rgb
         return rgb
 
+    def get_resized_fg_mask(
+        self,
+        src_path: Path,
+        size: Tuple[int, int] = (WIDTH, HEIGHT),
+    ) -> Any:
+        """Load & cache an RGBA foreground occluder mask resized to `size` (never applies die-cut outline)."""
+        if Image is None:
+            raise RuntimeError("Pillow is required for ShotAssetCache")
+        sp = Path(src_path).resolve()
+        key = (str(sp), int(size[0]), int(size[1]), "fg_mask")
+        cached = self._mem_images.get(key)
+        if cached is not None:
+            self.hits += 1
+            return cached
+        self.misses += 1
+        with Image.open(sp) as im:
+            rgba = im.convert("RGBA")
+            if rgba.size != (int(size[0]), int(size[1])):
+                rgba = rgba.resize((int(size[0]), int(size[1])), Image.LANCZOS)
+            else:
+                rgba = rgba.copy()
+        self._mem_images[key] = rgba
+        return rgba
+
     def get_resized_sprite(
         self,
         src_path: Path,
         max_height: int = 1000,
+        *,
+        is_character: bool = True,
     ) -> Any:
-        """Load & cache an RGBA character/prop sprite scaled proportionally to `<= max_height`."""
+        """Load & cache an RGBA character/prop sprite scaled proportionally to `<= max_height`.
+        Applies `apply_diecut_outline` ONLY to character sprites when available.
+        """
         if Image is None:
             raise RuntimeError("Pillow is required for ShotAssetCache")
         sp = Path(src_path).resolve()
-        key = (str(sp), 0, int(max_height), "sprite")
+        outline_active = bool(is_character and apply_diecut_outline is not None)
+        kind_tag = "char_outlined" if outline_active else ("char" if is_character else "sprite")
+        key = (str(sp), 0, int(max_height), kind_tag)
         cached = self._mem_images.get(key)
         if cached is not None:
             self.hits += 1
@@ -109,6 +202,8 @@ class ShotAssetCache:
                 rgba = rgba.resize((new_w, int(max_height)), Image.LANCZOS)
             else:
                 rgba = rgba.copy()
+            if outline_active:
+                rgba = apply_diecut_outline(rgba)
         self._mem_images[key] = rgba
         return rgba
 
@@ -136,23 +231,35 @@ class ShotAssetCache:
         try:
             with Image.open(sp) as im:
                 w, h = im.size
-                if w <= max_width and h <= max_height:
+                apply_char_outline = bool(kind == "character" and apply_diecut_outline is not None)
+                if w <= max_width and h <= max_height and not apply_char_outline:
                     self._disk_paths[key] = sp
                     return sp
                 self.cache_dir.mkdir(parents=True, exist_ok=True)
-                digest = hashlib.sha1(f"{sp}|{w}x{h}|{max_width}x{max_height}|{kind}".encode("utf-8")).hexdigest()[:12]
+                outline_sig = "outlined" if apply_char_outline else "raw"
+                digest = hashlib.sha1(f"{sp}|{w}x{h}|{max_width}x{max_height}|{kind}|{outline_sig}".encode("utf-8")).hexdigest()[:12]
                 if kind == "bg":
                     out_p = self.cache_dir / f"bg_{sp.stem}_{digest}.jpg"
                     if not out_p.is_file():
                         rgb = im.convert("RGB").resize((max_width, max_height), Image.LANCZOS)
                         rgb.save(out_p, format="JPEG", quality=90, optimize=True)
+                elif kind == "fg_mask":
+                    out_p = self.cache_dir / f"fgm_{sp.stem}_{digest}.png"
+                    if not out_p.is_file():
+                        rgba = im.convert("RGBA").resize((max_width, max_height), Image.LANCZOS)
+                        rgba.save(out_p, format="PNG", optimize=True)
                 else:
-                    scale = min(float(max_width) / float(max(1, w)), float(max_height) / float(max(1, h)))
+                    scale = min(1.0, float(max_width) / float(max(1, w)), float(max_height) / float(max(1, h)))
                     nw = max(1, int(round(w * scale)))
                     nh = max(1, int(round(h * scale)))
-                    out_p = self.cache_dir / f"sp_{sp.stem}_{digest}.png"
+                    prefix = "ch" if kind == "character" else "sp"
+                    out_p = self.cache_dir / f"{prefix}_{sp.stem}_{digest}.png"
                     if not out_p.is_file():
-                        rgba = im.convert("RGBA").resize((nw, nh), Image.LANCZOS)
+                        rgba = im.convert("RGBA")
+                        if (nw, nh) != (w, h):
+                            rgba = rgba.resize((nw, nh), Image.LANCZOS)
+                        if apply_char_outline:
+                            rgba = apply_diecut_outline(rgba)
                         rgba.save(out_p, format="PNG", optimize=True)
                 self._disk_paths[key] = out_p
                 return out_p
@@ -177,6 +284,17 @@ class ShotAssetCache:
             cached = self.ensure_cached_disk_file(src, kind="bg", max_width=WIDTH, max_height=HEIGHT)
             if cached != src:
                 b_copy["path"] = os.path.relpath(cached, root).replace("\\", "/")
+            # Auto-discover or preserve optional paired `<stem>_fg_mask.png` (gracefully skipped when absent)
+            fg_src: Optional[Path] = None
+            if b_copy.get("fg_mask_path"):
+                cand_fg = (root / str(b_copy["fg_mask_path"])).resolve()
+                if cand_fg.is_file():
+                    fg_src = cand_fg
+            if fg_src is None:
+                fg_src = find_paired_fg_mask(src)
+            if fg_src is not None and fg_src.is_file():
+                cached_fg = self.ensure_cached_disk_file(fg_src, kind="fg_mask", max_width=WIDTH, max_height=HEIGHT)
+                b_copy["fg_mask_path"] = os.path.relpath(cached_fg, root).replace("\\", "/")
             new_bgs.append(b_copy)
         out["backgrounds"] = new_bgs
 
@@ -205,7 +323,7 @@ class ShotAssetCache:
                 if not rp:
                     continue
                 src = (root / rp).resolve()
-                cached = self.ensure_cached_disk_file(src, kind="sprite", max_width=1000, max_height=1050)
+                cached = self.ensure_cached_disk_file(src, kind="character", max_width=1000, max_height=1050)
                 if cached != src:
                     rel_c = os.path.relpath(cached, root).replace("\\", "/")
                     if isinstance(einfo, dict):
@@ -619,10 +737,37 @@ def prepare_stage_chapter_payload(
     norm_shots: List[Dict[str, Any]] = []
     for sh in chapter_timeline.get("shots", []):
         sh_copy = dict(sh)
+        from .visual_director import is_placeholder_stat_card
+
         tpl = str(sh_copy.get("template") or "two_shot_dialogue").strip().lower()
         vpreset = str(sh_copy.get("visual_preset") or "").strip().lower()
-        if tpl in ("prop_closeup", "prop_badge_side") or vpreset == "prop_badge_side":
+        if DISABLE_PROP_BADGE_SIDE_OVERLAY and vpreset == "prop_badge_side":
+            sh_copy["visual_preset"] = "wide_pan_ltr"
+            vpreset = "wide_pan_ltr"
+        if tpl == "prop_closeup":
             sh_copy["prop_caption"] = derive_dynamic_prop_caption(sh_copy, chapter_title=ch_title)
+        sh_copy["disable_prop_badge_side"] = DISABLE_PROP_BADGE_SIDE_OVERLAY
+        sh_copy["disable_floating_props"] = DISABLE_FLOATING_PROP_OVERLAYS
+        if "stat_card" in sh_copy and is_placeholder_stat_card(sh_copy.get("stat_card")):
+            sh_copy.pop("stat_card", None)
+            if sh_copy.get("visual_preset") == "motion_stat_card":
+                sh_copy["visual_preset"] = "wide_pan_ltr"
+        if str(sh_copy.get("dynamic_bg") or "").startswith("flux_broll_"):
+            sh_copy.pop("dynamic_bg", None)
+        if isinstance(sh_copy.get("visual_beats"), list):
+            clean_vbs = []
+            for vb in sh_copy["visual_beats"]:
+                if not isinstance(vb, dict):
+                    continue
+                vb_c = dict(vb)
+                if DISABLE_PROP_BADGE_SIDE_OVERLAY and str(vb_c.get("visual_preset") or "").lower() == "prop_badge_side":
+                    vb_c["visual_preset"] = "wide_pan_ltr"
+                if "stat_card" in vb_c and is_placeholder_stat_card(vb_c.get("stat_card")):
+                    vb_c.pop("stat_card", None)
+                    if str(vb_c.get("visual_preset") or "").lower() == "motion_stat_card":
+                        vb_c["visual_preset"] = "wide_pan_ltr"
+                clean_vbs.append(vb_c)
+            sh_copy["visual_beats"] = clean_vbs
         # Ensure subtitles are cleanly wrapped on Thai word boundaries (<= 2 lines per cue)
         raw_subs = sh_copy.get("subtitles") or []
         if raw_subs:

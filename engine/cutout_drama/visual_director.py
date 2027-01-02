@@ -52,6 +52,28 @@ LHOPLAY_VISUAL_PRESETS: Tuple[str, ...] = (
     "silhouette_mystery",
 )
 DEFAULT_CAMERA_PACE_SEC: float = 4.0
+
+# MVP Pack 1 AI-slop kill switches (clean LHOPLAY 2.5D compositing only)
+DISABLE_PROP_BADGE_SIDE_OVERLAY = True
+DISABLE_FLOATING_PROP_OVERLAYS = True
+
+
+def is_placeholder_stat_card(stat_card: Optional[Dict[str, Any]]) -> bool:
+    """Return True if `stat_card` is empty or a generic `0 -> 100%` placeholder badge."""
+    if not isinstance(stat_card, dict) or not stat_card:
+        return True
+    val = str(stat_card.get("value") or "").strip()
+    frm = str(stat_card.get("from") or "").strip()
+    to = str(stat_card.get("to") or "").strip()
+    unit = str(stat_card.get("unit") or "").strip()
+    if val:
+        return val.replace(" ", "") == "100%"
+    if not to:
+        return True
+    if frm in ("", "0") and to == "100" and unit == "%":
+        return True
+    return False
+
 DEFAULT_FLUX_INSERT_BUDGET: int = 4
 
 # Semantic Thai/English keyword rules for matching real `04_props/*.png` assets
@@ -675,38 +697,42 @@ def build_offline_visual_plan(
                         visual_preset = m_cam
                     if matched_dir.get("prop") and _norm_prop_id(str(matched_dir["prop"])) in available_props:
                         line_prop = _norm_prop_id(str(matched_dir["prop"]))
-                        prop_pos = "badge_side"
+                        prop_pos = "none" if DISABLE_FLOATING_PROP_OVERLAYS else "badge_side"
                     if matched_dir.get("flux_prompt"):
                         flux_prompt = str(matched_dir["flux_prompt"]).strip()
                     if any(matched_dir.get(k) for k in ("stat_label", "stat_value", "stat_from", "stat_to")):
-                        stat_card = {
+                        cand_card = {
                             "label": str(matched_dir.get("stat_label") or matched_dir.get("caption") or "").strip(),
                             "value": str(matched_dir.get("stat_value") or "").strip(),
                             "from": str(matched_dir.get("stat_from") or "").strip(),
                             "to": str(matched_dir.get("stat_to") or "").strip(),
                             "unit": str(matched_dir.get("stat_unit") or "").strip(),
                         }
-                        if not visual_preset:
-                            visual_preset = "motion_stat_card"
+                        if not is_placeholder_stat_card(cand_card):
+                            stat_card = cand_card
+                            if not visual_preset:
+                                visual_preset = "motion_stat_card"
+
+                if DISABLE_PROP_BADGE_SIDE_OVERLAY and visual_preset == "prop_badge_side":
+                    visual_preset = "wide_pan_ltr"
 
                 if not visual_preset:
-                    if tpl in LHOPLAY_VISUAL_PRESETS:
+                    if tpl in LHOPLAY_VISUAL_PRESETS and not (DISABLE_PROP_BADGE_SIDE_OVERLAY and tpl == "prop_badge_side"):
                         visual_preset = tpl
                     elif tpl == "prop_closeup":
-                        visual_preset = "prop_badge_side"
+                        visual_preset = "wide_pan_ltr"
                     elif len(on_screen_ids) >= 2 and ltype == "dialogue":
                         visual_preset = "two_shot_punch"
-                    elif line_prop:
-                        visual_preset = "prop_badge_side"
                     elif li == 0:
                         visual_preset = "wide_pan_ltr"
                     else:
                         visual_preset = "wide_pan_rtl" if (li % 2 == 1) else "pull_out_reveal"
 
+                eff_prop_pos = "none" if DISABLE_FLOATING_PROP_OVERLAYS else prop_pos
                 beat_rec: Dict[str, Any] = {
                     "line_index": li,
-                    "prop_id": line_prop,
-                    "prop_position": "badge_side" if (visual_preset == "prop_badge_side" and line_prop) else prop_pos,
+                    "prop_id": "" if DISABLE_FLOATING_PROP_OVERLAYS else line_prop,
+                    "prop_position": eff_prop_pos,
                     "character_events": char_events,
                     "exited_chars": sorted(exited_set),
                     "upcoming_speakers": sorted(upcoming_here),
@@ -1030,7 +1056,10 @@ def sanitize_visual_plan(
 
 _RECURRING_FACE_STRIP_RE = re.compile(
     r"\b(?:pete|may|ton|kru_somchai|mom|pond|pond_ceo|pond_student|mint|je_nuch|hia_krit|jet|bank|tutor_nat|"
-    r"portrait|face|faces|headshot|selfie|close-?up\s+face)\b",
+    r"human|humans|person|people|man|men|woman|women|boy|girl|student|ceo|boss|anchor|reporter|"
+    r"character|characters|figure|crowd|body|head|eyes|smile|smiling|"
+    r"portrait|face|faces|headshot|selfie|close-?up\s+face|"
+    r"chinese|hanzi|kanji|neon\s+sign|shop\s+sign|signboard|billboard|banner|menu\s+board|chinese\s+text|asian\s+sign)\b",
     re.IGNORECASE,
 )
 
@@ -1038,11 +1067,11 @@ _RECURRING_FACE_STRIP_RE = re.compile(
 def build_safe_flux_broll_prompt(raw_prompt: str, shot: Optional[Dict[str, Any]] = None) -> str:
     """
     Build a 100% English, AGENTS.md-compliant 16:9 B-roll prompt for Cloudflare FLUX (`flux_insert`):
-    - Strictly hands, props, low-angle doors/shoes, silhouettes, exteriors, or environment details.
-    - NEVER depicts recurring main character faces/portraits.
-    - Strips any Thai characters and always ends with `, no character faces, no text, no watermark, no letters`.
+    - Strictly inanimate props, hands, low-angle doors/objects, or clean blank-wall environment details.
+    - NEVER depicts human faces/characters and NEVER generates Chinese/East-Asian signage.
+    - Strips Thai & CJK characters and always ends with `, no character faces, no text, no watermark, no letters`.
     """
-    cleaned = re.sub(r"[\u0E00-\u0E7F]+", " ", str(raw_prompt or ""))
+    cleaned = re.sub(r"[\u0E00-\u0E7F\u3000-\u9FFF\uF900-\uFAFF\uAC00-\uD7AF]+", " ", str(raw_prompt or ""))
     cleaned = _RECURRING_FACE_STRIP_RE.sub(" ", cleaned)
     cleaned = re.sub(r"\b(?:8k|masterpiece|ultra\s*detailed|best\s*quality)\b", " ", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.;:-")
@@ -1051,15 +1080,16 @@ def build_safe_flux_broll_prompt(raw_prompt: str, shot: Optional[Dict[str, Any]]
         bg_words = str((shot or {}).get("bg") or "modern interior").replace("_", " ").strip()
         props_list = [str(p).replace("_", " ").strip() for p in ((shot or {}).get("props") or []) if p]
         subject = (
-            f"close-up of hands interacting with {props_list[0]} on a desk inside {bg_words}"
+            f"close-up of {props_list[0]} resting on a clean wooden surface inside {bg_words}"
             if props_list
-            else f"low-angle cinematic establishing insert of {bg_words}, dramatic doorway light and architectural details"
+            else f"low-angle cinematic establishing insert of {bg_words}, dramatic doorway light and clean architectural details"
         )
         cleaned = subject
 
     return (
         f"Korean webtoon 2D painterly cinema 16:9 B-roll insert, {cleaned}, "
-        f"atmospheric depth lighting, hands props environment or silhouette framing only, "
+        f"atmospheric depth lighting, inanimate props or clean environment framing only, "
+        f"no humans, no people, no characters, no Chinese signs, no Asian signage, "
         f"no character faces, no text, no watermark, no letters"
     )
 
@@ -1160,16 +1190,17 @@ def hydrate_flux_insert_broll(
                     bg_list.append({"id": broll_id, "path": rel_path, "source": "cf_flux_broll_free"})
                     existing_bg_ids.add(broll_id)
                 target_obj["flux_broll_id"] = broll_id
-                target_obj["dynamic_bg"] = broll_id
+                # Guard: NEVER assign FLUX B-roll as `dynamic_bg` behind cutout characters
+                if str(target_obj.get("dynamic_bg") or "").startswith("flux_broll_"):
+                    target_obj.pop("dynamic_bg", None)
                 generated_ids.append(broll_id)
                 print(f"🎨 [Mode 12 FLUX B-Roll] Hydrated free 16:9 insert '{broll_id}' -> {rel_path}", flush=True)
             else:
-                # Graceful fallback: downgrade to scene BG + compact side prop badge (never blank/crash)
-                target_obj["visual_preset"] = "prop_badge_side"
-                target_obj["flux_fallback"] = "prop_badge_side"
-                if target_obj.get("prop_id") or target_obj.get("primary_prop"):
-                    target_obj["prop_position"] = "badge_side"
-                print(f"ℹ️ [Mode 12 FLUX B-Roll] '{broll_id}' unavailable -> fallback to BG + prop_badge_side", flush=True)
+                # Graceful fallback: clean camera pan on real room BG (no prop_badge_side white box overlay)
+                target_obj["visual_preset"] = "wide_pan_ltr"
+                target_obj["flux_fallback"] = "wide_pan_ltr"
+                target_obj["prop_position"] = "none"
+                print(f"ℹ️ [Mode 12 FLUX B-Roll] '{broll_id}' unavailable -> fallback to wide_pan_ltr", flush=True)
 
     return generated_ids
 
@@ -1218,7 +1249,9 @@ def build_anti_ppt_visual_beats(
             # Check if hydrated flux_broll_id exists on matching line beat
             matched_pb = plan_beats[min(idx, len(plan_beats) - 1)] if plan_beats else {}
             if mode_p == "flux_insert" and not matched_pb.get("flux_broll_id"):
-                mode_p = "prop_badge_side"
+                mode_p = "wide_pan_ltr"
+            if DISABLE_PROP_BADGE_SIDE_OVERLAY and mode_p == "prop_badge_side":
+                mode_p = "wide_pan_ltr"
             vb: Dict[str, Any] = {
                 "start_sec": round(start_s + rel_st, 3),
                 "end_sec": round(start_s + rel_en, 3),
@@ -1227,16 +1260,20 @@ def build_anti_ppt_visual_beats(
             }
             if matched_pb.get("flux_broll_id"):
                 vb["flux_broll_id"] = str(matched_pb["flux_broll_id"])
-            if bd.get("prop"):
+            if bd.get("prop") and not DISABLE_FLOATING_PROP_OVERLAYS:
                 vb["prop_id"] = str(bd["prop"])
             if any(bd.get(k) for k in ("stat_label", "stat_value", "stat_from", "stat_to")):
-                vb["stat_card"] = {
+                cand_sc = {
                     "label": str(bd.get("stat_label") or bd.get("caption") or "").strip(),
                     "value": str(bd.get("stat_value") or "").strip(),
                     "from": str(bd.get("stat_from") or "").strip(),
                     "to": str(bd.get("stat_to") or "").strip(),
                     "unit": str(bd.get("stat_unit") or "").strip(),
                 }
+                if not is_placeholder_stat_card(cand_sc):
+                    vb["stat_card"] = cand_sc
+                elif vb["visual_preset"] == "motion_stat_card":
+                    vb["visual_preset"] = "wide_pan_ltr"
             out_beats.append(vb)
         if out_beats:
             return out_beats
@@ -1244,10 +1281,8 @@ def build_anti_ppt_visual_beats(
     # 2) Build per-beat windows capped at `pace` (3.0–5.0s) so no long beat ever goes static
     if len(chars) >= 2:
         cycle = ("two_shot_punch", "wide_pan_ltr", "two_shot_punch", "pull_out_reveal", "wide_pan_rtl")
-    elif tpl == "prop_closeup" or (shot.get("props") or []):
-        cycle = ("prop_badge_side", "wide_pan_ltr", "prop_badge_side", "pull_out_reveal")
     else:
-        cycle = ("wide_pan_ltr", "pull_out_reveal", "wide_pan_rtl", "prop_badge_side")
+        cycle = ("wide_pan_ltr", "pull_out_reveal", "wide_pan_rtl", "two_shot_punch")
 
     n_beats = max(1, int(round(dur / pace)))
     if dur > pace * 1.15 and n_beats < 2:
@@ -1264,7 +1299,9 @@ def build_anti_ppt_visual_beats(
         if preset not in LHOPLAY_VISUAL_PRESETS or (i > 0 and visual_beats and preset == visual_beats[-1]["visual_preset"] and preset != "flux_insert"):
             preset = cycle[i % len(cycle)]
         if preset == "flux_insert" and not pb.get("flux_broll_id"):
-            preset = "prop_badge_side"
+            preset = "wide_pan_ltr"
+        if DISABLE_PROP_BADGE_SIDE_OVERLAY and preset == "prop_badge_side":
+            preset = cycle[i % len(cycle)]
         vb_item: Dict[str, Any] = {
             "start_sec": round(b_st, 3),
             "end_sec": round(b_en, 3),
@@ -1273,10 +1310,12 @@ def build_anti_ppt_visual_beats(
         }
         if pb.get("flux_broll_id"):
             vb_item["flux_broll_id"] = str(pb["flux_broll_id"])
-        if pb.get("prop_id"):
+        if pb.get("prop_id") and not DISABLE_FLOATING_PROP_OVERLAYS:
             vb_item["prop_id"] = str(pb["prop_id"])
-        if pb.get("stat_card"):
+        if pb.get("stat_card") and not is_placeholder_stat_card(pb.get("stat_card")):
             vb_item["stat_card"] = dict(pb["stat_card"])
+        elif vb_item["visual_preset"] == "motion_stat_card":
+            vb_item["visual_preset"] = cycle[i % len(cycle)]
         visual_beats.append(vb_item)
     return visual_beats
 

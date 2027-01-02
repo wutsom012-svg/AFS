@@ -149,6 +149,26 @@
     filter: drop-shadow(0 5px 10px rgba(16, 10, 6, 0.42));
   }
 
+  /* Layer 2.45: Paired 3D Room Foreground Occluder Mask (_fg_mask.png, z-index 34, exact camera match) */
+  #layer-fg-mask {
+    z-index: 34;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  #fg-mask-img {
+    position: absolute;
+    left: -96px;
+    top: -54px;
+    width: 2112px;
+    height: 1188px;
+    object-fit: cover;
+    object-position: center center;
+    transform-origin: 50% 48%;
+    will-change: transform, opacity;
+    opacity: 0;
+    pointer-events: none;
+  }
+
   /* Layer 2.5: Foreground Depth Layer — Desk / Table / Balcony Railing (z-index 34, 1.22x parallax)
      Renders IN FRONT OF hero characters so cast sits/stands naturally INSIDE the room! */
   #layer-fg-desk {
@@ -613,31 +633,34 @@
   /* Clean 1-to-2-Line Cinema Thai Subtitle (word-boundary wrapped, zero mid-word clipping) */
   #subtitle-wrap {
     position: absolute;
-    left: 110px;
-    right: 110px;
-    bottom: 34px;
+    left: 120px;
+    right: 120px;
+    bottom: 54px;
     z-index: 80;
     display: flex;
     justify-content: center;
     align-items: center;
     opacity: 0;
+    pointer-events: none;
   }
   #subtitle-pill {
-    max-width: 1640px;
-    padding: 12px 34px 14px 34px;
-    border-radius: 16px;
-    background: rgba(18, 13, 10, 0.82);
-    border: 1.5px solid rgba(255, 246, 228, 0.20);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
-    color: #fffaf0;
-    font-size: 36px;
-    font-weight: 700;
+    max-width: 1620px;
+    padding: 6px 24px;
+    border-radius: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: #ffffff;
+    font-size: 38px;
+    font-weight: 800;
     line-height: 1.32;
     text-align: center;
     white-space: pre-line;
     word-break: keep-all;
     overflow-wrap: break-word;
-    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+    -webkit-text-stroke: 1.5px rgba(10, 10, 14, 0.88);
+    paint-order: stroke fill;
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.92), 0 0 10px rgba(0, 0, 0, 0.65);
     letter-spacing: 0.2px;
   }
 
@@ -670,23 +693,10 @@
 
   /* LHOPLAY Preset: Compact Floating Side Prop Badge (characters stay 100% inside 10%-90% safe zone) */
   #prop-badge-side {
-    position: absolute;
-    right: 110px;
-    top: 116px;
-    width: 390px;
-    z-index: 73;
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    background: rgba(252, 246, 234, 0.96);
-    border: 5px solid #faf7f0;
-    outline: 3px solid #382419;
-    border-radius: 22px;
-    padding: 16px 20px;
-    box-shadow: 0 20px 44px rgba(14, 9, 5, 0.46);
-    opacity: 0;
-    pointer-events: none;
-    transform-origin: 85% 20%;
+    display: none !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
   }
   #prop-badge-img-wrap {
     flex: 0 0 112px;
@@ -986,6 +996,11 @@
       <img id="hero-char-3" class="hero-char" alt="" />
     </div>
 
+    <!-- Layer 2.45: Paired 3D Room Foreground Occluder Mask (_fg_mask.png, z-index 34) -->
+    <div id="layer-fg-mask" class="layer">
+      <img id="fg-mask-img" alt="" />
+    </div>
+
     <!-- Layer 2.5: Foreground Depth Desk / Table / Railing (z-index 34, 1.22x parallax) -->
     <div id="layer-fg-desk" class="layer">
       <div id="fg-desk-surface"></div>
@@ -1146,6 +1161,7 @@
     chapter: null,
     watermark: '@mititamnan',
     bgMap: {},
+    fgMaskMap: {},
     propMap: {},
     charMap: {},
   };
@@ -1214,6 +1230,8 @@
     layerMid: document.getElementById('layer-mid'),
     midLeft: document.getElementById('mid-char-left'),
     midRight: document.getElementById('mid-char-right'),
+    fgMaskLayer: document.getElementById('layer-fg-mask'),
+    fgMaskImg: document.getElementById('fg-mask-img'),
     fgDeskLayer: document.getElementById('layer-fg-desk'),
     fgDeskSurface: document.getElementById('fg-desk-surface'),
     fgDeskAccL: document.getElementById('fg-desk-accent-left'),
@@ -1327,6 +1345,7 @@
     dom.layerMid.style.zIndex = '20';
     dom.midLeft.style.opacity = '0';
     dom.midRight.style.opacity = '0';
+    if (dom.fgMaskImg) { dom.fgMaskImg.style.opacity = '0'; dom.fgMaskImg.style.transform = ''; }
     dom.fgDeskLayer.style.opacity = '0';
     dom.fgDeskLayer.style.transform = 'translate3d(0px, 0px, 0)';
     dom.fgDeskSurface.className = '';
@@ -2240,16 +2259,7 @@
 
       applyForegroundDesk(bgId, hasDeskBg, camX, 240);
 
-      const deskPropId = (speakerState.activeCue && speakerState.activeCue.active_prop) || props[0] || '';
-      if (deskPropId && STATE.propMap[deskPropId]) {
-        const pEl = dom.heroProps[0];
-        setImgSrc(pEl, STATE.propMap[deskPropId]);
-        pEl.style.left = '50%';
-        pEl.style.bottom = '155px';
-        pEl.style.height = '220px';
-        pEl.style.opacity = '0.96';
-        pEl.style.transform = `translate3d(calc(-50% + ${(-camX * 1.12).toFixed(2)}px), 0px, 0)`;
-      }
+      // Floating belly/mid-screen prop overlay disabled (clean LHOPLAY 2.5D stage)
     } else if (tpl === 'group_classroom_pan') {
       const panEase = easeInOutSine(prog);
       const slotsX = [210, 590, 970, 1320];
@@ -2370,19 +2380,9 @@
           charAnchors[ch.id] = { x: safeLeft + cW * 0.5, y: 235 };
         });
 
-        // Compact floating side prop badge inside safe zone (never occluding or clipping characters)
-        if (propSrc) {
-          setImgSrc(dom.propBadgeImg, propSrc);
-          dom.propBadgeImg.style.display = 'block';
-        } else {
-          dom.propBadgeImg.style.display = 'none';
-        }
-        dom.propBadgeKicker.textContent = cap.tag || fbProp.tag;
-        autoFitThaiTitle(dom.propBadgeTitle, cap.headline || fbProp.headline, cap.headline_font_px ? Math.min(28, cap.headline_font_px) : 26, 18, 14);
-        dom.propBadgeSub.textContent = cap.subline || '';
-        const bIn = easeOutBack(clamp01((localT - 0.10) / 0.38), 1.15);
-        dom.propBadgeSide.style.opacity = `${clamp01((localT - 0.06) / 0.24).toFixed(3)}`;
-        dom.propBadgeSide.style.transform = `translate3d(${lerp(54, 0, clamp01(bIn)).toFixed(2)}px, 0px, 0) scale(${lerp(0.90, 1.0, clamp01(bIn)).toFixed(4)})`;
+        // prop_badge_side white top-right box overlay disabled (clean LHOPLAY 2.5D stage)
+        dom.propBadgeSide.style.display = 'none';
+        dom.propBadgeSide.style.opacity = '0';
       } else {
         // Pure prop spotlight shot (0 characters): center-left prop + safe-zone auto-fitted caption card
         const pEl = dom.heroProps[0];
@@ -2475,26 +2475,30 @@
         charAnchors[chars[0].id] = { x: safeL + cW * 0.5, y: 235 };
       }
 
-      const scSpec = (speakerState.activeCue && speakerState.activeCue.stat_card) || shot.stat_card || {
-        label: (shot.prop_caption && shot.prop_caption.tag) || 'อัปเดตตัวเลขสำคัญ',
-        from: '0',
-        to: '100',
-        unit: '%',
-      };
-      const animP = easeOutCubic(clamp01((localT - 0.12) / Math.min(2.2, dur * 0.72)));
-      let dispVal = String(scSpec.value || '').trim();
-      const numFrom = Number(String(scSpec.from ?? '').replace(/,/g, ''));
-      const numTo = Number(String(scSpec.to ?? '').replace(/,/g, ''));
-      if (!dispVal && Number.isFinite(numFrom) && Number.isFinite(numTo) && String(scSpec.to ?? '').trim() !== '') {
-        const curN = Math.round(lerp(numFrom, numTo, animP));
-        dispVal = `${curN.toLocaleString('en-US')}${scSpec.unit ? ' ' + scSpec.unit : ''}`;
+      const scSpec = (speakerState.activeCue && speakerState.activeCue.stat_card) || shot.stat_card || null;
+      const isPlaceholderStat = !scSpec || (
+        !String(scSpec.value || '').trim() &&
+        (String(scSpec.to ?? '').trim() === '' ||
+         (String(scSpec.from ?? '0').trim() === '0' && String(scSpec.to ?? '').trim() === '100' && String(scSpec.unit || '').trim() === '%'))
+      ) || String(scSpec.value || '').replace(/\s+/g, '') === '100%';
+      if (!isPlaceholderStat) {
+        const animP = easeOutCubic(clamp01((localT - 0.12) / Math.min(2.2, dur * 0.72)));
+        let dispVal = String(scSpec.value || '').trim();
+        const numFrom = Number(String(scSpec.from ?? '').replace(/,/g, ''));
+        const numTo = Number(String(scSpec.to ?? '').replace(/,/g, ''));
+        if (!dispVal && Number.isFinite(numFrom) && Number.isFinite(numTo) && String(scSpec.to ?? '').trim() !== '') {
+          const curN = Math.round(lerp(numFrom, numTo, animP));
+          dispVal = `${curN.toLocaleString('en-US')}${scSpec.unit ? ' ' + scSpec.unit : ''}`;
+        }
+        if (dispVal && dispVal.replace(/\s+/g, '') !== '100%') {
+          autoFitThaiTitle(dom.statLabel, scSpec.label || 'สถิติสำคัญ', 22, 16, 20);
+          autoFitThaiTitle(dom.statValue, dispVal, 60, 32, 12);
+          dom.statBarFill.style.width = `${(100 * animP).toFixed(1)}%`;
+          const cardIn = easeOutBack(clamp01((localT - 0.08) / 0.36), 1.15);
+          dom.statCard.style.opacity = `${clamp01((localT - 0.05) / 0.22).toFixed(3)}`;
+          dom.statCard.style.transform = `translate3d(${lerp(54, 0, clamp01(cardIn)).toFixed(2)}px, 0px, 0) scale(${lerp(0.92, 1.0, clamp01(cardIn)).toFixed(4)})`;
+        }
       }
-      autoFitThaiTitle(dom.statLabel, scSpec.label || 'สถิติสำคัญ', 22, 16, 20);
-      autoFitThaiTitle(dom.statValue, dispVal || '100%', 60, 32, 12);
-      dom.statBarFill.style.width = `${(100 * animP).toFixed(1)}%`;
-      const cardIn = easeOutBack(clamp01((localT - 0.08) / 0.36), 1.15);
-      dom.statCard.style.opacity = `${clamp01((localT - 0.05) / 0.22).toFixed(3)}`;
-      dom.statCard.style.transform = `translate3d(${lerp(54, 0, clamp01(cardIn)).toFixed(2)}px, 0px, 0) scale(${lerp(0.92, 1.0, clamp01(cardIn)).toFixed(4)})`;
     } else if (tpl === 'silhouette_mystery') {
       // Dramatic rim-lit silhouette mystery reveal
       const zoomP = easeInOutSine(prog);
@@ -2548,22 +2552,20 @@
           const numFrom = Number(String(scSpec.from ?? '').replace(/,/g, ''));
           const numTo = Number(String(scSpec.to ?? '').replace(/,/g, ''));
           if (!dispVal && Number.isFinite(numFrom) && Number.isFinite(numTo) && String(scSpec.to ?? '').trim() !== '') {
-            dispVal = `${Math.round(lerp(numFrom, numTo, animP)).toLocaleString('en-US')}${scSpec.unit ? ' ' + scSpec.unit : ''}`;
+            if (!(String(scSpec.from ?? '0').trim() === '0' && String(scSpec.to ?? '').trim() === '100' && String(scSpec.unit || '').trim() === '%')) {
+              dispVal = `${Math.round(lerp(numFrom, numTo, animP)).toLocaleString('en-US')}${scSpec.unit ? ' ' + scSpec.unit : ''}`;
+            }
           }
-          autoFitThaiTitle(dom.statLabel, scSpec.label || 'อัปเดตสำคัญ', 22, 16, 20);
-          autoFitThaiTitle(dom.statValue, dispVal || '100%', 58, 30, 12);
-          dom.statBarFill.style.width = `${(100 * animP).toFixed(1)}%`;
-          dom.statCard.style.opacity = `${clamp01(vbDt / 0.22).toFixed(3)}`;
-        } else if (vp === 'prop_badge_side' && dom.propBadgeSide.style.opacity === '0') {
-          const bProp = activeBeat.prop_id || (speakerState.activeCue && speakerState.activeCue.active_prop) || props[0] || '';
-          if (bProp && STATE.propMap[bProp]) {
-            setImgSrc(dom.propBadgeImg, STATE.propMap[bProp]);
-            dom.propBadgeImg.style.display = 'block';
-            dom.propBadgeKicker.textContent = (shot.prop_caption && shot.prop_caption.tag) || 'จุดสำคัญ';
-            autoFitThaiTitle(dom.propBadgeTitle, (shot.prop_caption && shot.prop_caption.headline) || bProp.replace(/_/g, ' '), 24, 17, 14);
-            dom.propBadgeSub.textContent = (shot.prop_caption && shot.prop_caption.subline) || '';
-            dom.propBadgeSide.style.opacity = `${clamp01(vbDt / 0.22).toFixed(3)}`;
+          if (dispVal && dispVal.replace(/\s+/g, '') !== '100%') {
+            autoFitThaiTitle(dom.statLabel, scSpec.label || 'อัปเดตสำคัญ', 22, 16, 20);
+            autoFitThaiTitle(dom.statValue, dispVal, 58, 30, 12);
+            dom.statBarFill.style.width = `${(100 * animP).toFixed(1)}%`;
+            dom.statCard.style.opacity = `${clamp01(vbDt / 0.22).toFixed(3)}`;
           }
+        } else if (vp === 'prop_badge_side') {
+          // prop_badge_side overlay disabled
+          dom.propBadgeSide.style.display = 'none';
+          dom.propBadgeSide.style.opacity = '0';
         } else if (vp === 'wide_pan_ltr' || vp === 'wide_pan_rtl' || vp === 'pull_out_reveal') {
           const curTf = dom.camRig.style.transform || '';
           if (vp === 'pull_out_reveal') {
@@ -2579,50 +2581,30 @@
       }
     }
 
-    // Visual Director: stage dynamic per-line 04_props/*.png on non-prop_closeup shots right at the exact beat mentioned
-    if (tpl !== 'prop_closeup' && speakerState.activeCue && speakerState.activeCue.active_prop) {
-      const beatPropId = speakerState.activeCue.active_prop;
-      const beatPropSrc = STATE.propMap[beatPropId];
-      if (beatPropSrc && !(tpl === 'two_shot_dialogue' && dom.heroProps[0].style.opacity !== '0')) {
-        const pEl = dom.heroProps[1];
-        const beatDt = Math.max(0, tGlobal - speakerState.activeCueStart);
-        const popIn = easeOutBack(clamp01(beatDt / 0.32), 1.2);
-        let pos = speakerState.activeCue.prop_position || 'center_desk';
-        const isSoloCenterChar = (chars.length === 1 && (!chars[0].slot || chars[0].slot === 'center'));
-        if (pos === 'center_desk' && isSoloCenterChar) {
-          // Never overlap a solo centered character's chest/tie: shift to clean lower-right badge slot
-          pos = 'right';
-        }
-        setImgSrc(pEl, beatPropSrc);
-        pEl.style.bottom = '160px';
-        pEl.style.height = isSoloCenterChar ? '235px' : '265px';
-        if (pos === 'left') {
-          pEl.style.left = '120px';
-          pEl.style.right = '';
-        } else if (pos === 'right') {
-          pEl.style.right = '120px';
-          pEl.style.left = '';
-        } else {
-          pEl.style.left = '50%';
-          pEl.style.right = '';
-        }
-        pEl.style.opacity = `${clamp01(beatDt / 0.18).toFixed(3)}`;
-        const xOff = pos === 'center_desk' ? `calc(-50% + ${(-camX * 0.9).toFixed(2)}px)` : '0px';
-        pEl.style.transform = `translate3d(${xOff}, ${lerp(28, 0, clamp01(popIn)).toFixed(2)}px, 0) scale(${lerp(0.84, 1.0, clamp01(popIn)).toFixed(4)})`;
-      }
-    }
+    // Floating belly/mid-screen per-line prop overlay disabled (clean LHOPLAY 2.5D stage)
 
-    // Visual Director: optional per-beat dynamic_bg with smooth ~0.25s crossfade
-    if (speakerState.activeCue && speakerState.activeCue.dynamic_bg) {
-      const dynBgSrc = STATE.bgMap[speakerState.activeCue.dynamic_bg];
-      if (dynBgSrc) {
-        const beatDt = Math.max(0, tGlobal - speakerState.activeCueStart);
-        const fadeP = easeInOutSine(clamp01(beatDt / 0.25));
-        setImgSrc(dom.bgImg, dynBgSrc);
-        dom.bgImg.style.opacity = `${lerp(0.72, 1.0, fadeP).toFixed(3)}`;
-      }
+    // Visual Director: optional per-beat dynamic_bg (NEVER route flux_broll_* behind cutout characters)
+    let activeBgId = bgId;
+    const rawDynBg = speakerState.activeCue && speakerState.activeCue.dynamic_bg ? String(speakerState.activeCue.dynamic_bg) : '';
+    if (rawDynBg && !rawDynBg.startsWith('flux_broll_') && STATE.bgMap[rawDynBg]) {
+      const beatDt = Math.max(0, tGlobal - speakerState.activeCueStart);
+      const fadeP = easeInOutSine(clamp01(beatDt / 0.25));
+      setImgSrc(dom.bgImg, STATE.bgMap[rawDynBg]);
+      dom.bgImg.style.opacity = `${lerp(0.72, 1.0, fadeP).toFixed(3)}`;
+      activeBgId = rawDynBg;
     } else {
       dom.bgImg.style.opacity = '1';
+    }
+
+    // Paired 3D Room Foreground Occluder Mask (_fg_mask.png): exact camera match over sprites, graceful skip when absent
+    const fgMaskSrc = (activeBgId && STATE.fgMaskMap[activeBgId]) || '';
+    if (dom.fgMaskImg && fgMaskSrc) {
+      setImgSrc(dom.fgMaskImg, fgMaskSrc);
+      dom.fgMaskImg.style.opacity = '1';
+      dom.fgMaskImg.style.transform = dom.bgImg.style.transform || '';
+      dom.fgDeskLayer.style.opacity = '0';
+    } else if (dom.fgMaskImg) {
+      dom.fgMaskImg.style.opacity = '0';
     }
 
     // Visual Director: per-line camera_motion + camera_preset (wide, medium, closeup_speaker, two_shot, pan_left, pan_right, dramatic_zoom)
@@ -2723,8 +2705,12 @@
       STATE.watermark = config.watermark || '@mititamnan';
 
       STATE.bgMap = {};
+      STATE.fgMaskMap = {};
       for (const b of config.manifest.backgrounds || []) {
         STATE.bgMap[b.id] = `${STATE.assetBase}/${b.path}`;
+        if (b.fg_mask_path) {
+          STATE.fgMaskMap[b.id] = `${STATE.assetBase}/${b.fg_mask_path}`;
+        }
       }
       STATE.propMap = {};
       for (const p of config.manifest.props || []) {
