@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import BGM_MOODS, DEFAULT_MANIFEST_PATH, SFX_CUES, SHOT_TEMPLATES
+from . import ALL_SHOT_TEMPLATES, BGM_MOODS, DEFAULT_MANIFEST_PATH, SFX_CUES, SHOT_TEMPLATES
 
 try:
     from pythainlp.tokenize import word_tokenize as _thai_tokenize
@@ -762,111 +762,17 @@ def _tokenize_thai_atomic(clean: str) -> List[str]:
 
 def split_thai_subtitle_lines(text: str, max_chars: int = 44) -> List[str]:
     """
-    Split Thai narration into balanced 1-line subtitle chunks on word/phrase boundaries:
-    - Never splits mid-word (protects `ทีแกท`, `สามสิบ`, `ครูสมชาย`, `โดนแดด`, etc.)
+    Split Thai narration into balanced 1-line subtitle chunks on word/phrase boundaries
+    via `engine.shared_voice_sub`:
+    - Never splits mid-word (protects `ยอดพรีออเดอร์`, `พรีออเดอร์`, `ทีแกท`, `สามสิบ`, `ครูสมชาย`, `โดนแดด`, etc.)
     - Never leaves a 1-word orphan line when rebalancing is possible
     """
+    from ..shared_voice_sub import split_thai_subtitle_lines as _shared_split_thai_subtitle_lines
+
     clean = sanitize_thai_narration(text)
     if not clean:
         return []
-    if len(clean) <= max_chars:
-        return [clean]
-
-    units = _tokenize_thai_atomic(clean)
-    if len(units) <= 1:
-        return [clean]
-
-    n = len(units)
-    hard_cap = max_chars + 6
-
-    def _join_range(a: int, b: int) -> str:
-        return "".join(units[a:b]).strip()
-
-    # Import shared Thai orphan-word guard (Mode 05/06/07/12)
-    try:
-        from scripts.thai_tts_normalizer import (
-            ends_with_thai_orphan_word,
-            rebalance_thai_subtitle_orphans,
-        )
-    except Exception:
-        try:
-            from thai_tts_normalizer import (
-                ends_with_thai_orphan_word,
-                rebalance_thai_subtitle_orphans,
-            )
-        except Exception:
-            ends_with_thai_orphan_word = None
-            rebalance_thai_subtitle_orphans = None
-
-    # Dynamic programming over word-boundary units to find balanced lines with zero 1-word orphans
-    # dp[i] = (min_cost, split_index) for units[i:]
-    inf = 10**12
-    dp_cost: List[float] = [inf] * (n + 1)
-    dp_next: List[int] = [n] * (n + 1)
-    dp_cost[n] = 0.0
-
-    target_ideal = max(14.0, float(max_chars) * 0.78)
-
-    for i in range(n - 1, -1, -1):
-        for j in range(i + 1, n + 1):
-            seg = _join_range(i, j)
-            seg_len = len(seg)
-            if j > i + 1 and seg_len > hard_cap:
-                break
-            word_count = j - i
-            is_last = j == n
-
-            cost = 0.0
-            if seg_len > max_chars:
-                # Allow tiny overflow only if unavoidable
-                cost += (seg_len - max_chars) ** 2 * 40.0 + 120.0
-            else:
-                # Prefer balanced lines rather than greedy long + tiny orphan
-                diff = target_ideal - seg_len
-                if diff > 0:
-                    cost += (diff ** 2) * (1.2 if not is_last else 0.75)
-
-            # Strong orphan guard: avoid 1-unit or very short lines (< 9 chars) when multi-line
-            if not (i == 0 and is_last):
-                if word_count == 1 and seg_len < 12:
-                    cost += 2200.0
-                elif seg_len < 8:
-                    cost += 1400.0
-
-            # Hanging Thai connector/auxiliary guard: never end a non-final chunk on orphan connectors
-            if not is_last and ends_with_thai_orphan_word is not None and ends_with_thai_orphan_word(seg):
-                cost += 6500.0
-
-            # Prefer breaking right after explicit space / punctuation
-            if not is_last and units[j - 1].endswith((" ", ",", "…")):
-                cost -= 25.0
-
-            total = cost + dp_cost[j]
-            if total < dp_cost[i]:
-                dp_cost[i] = total
-                dp_next[i] = j
-
-    lines: List[str] = []
-    cur = 0
-    while cur < n:
-        nxt = dp_next[cur]
-        if nxt <= cur:
-            nxt = cur + 1
-        seg = _join_range(cur, nxt)
-        if seg:
-            lines.append(seg)
-        cur = nxt
-
-    # Final safety orphan merge if last line is tiny and fits comfortably on previous line
-    if len(lines) >= 2 and len(lines[-1]) <= 10 and len(lines[-2]) + 1 + len(lines[-1]) <= hard_cap:
-        sep = "" if (lines[-2][-1:] in _THAI_NON_BREAK_PREFIXES) else " "
-        lines[-2] = f"{lines[-2]}{sep}{lines[-1]}".strip()
-        lines.pop()
-
-    if rebalance_thai_subtitle_orphans is not None and len(lines) >= 2:
-        lines = rebalance_thai_subtitle_orphans(lines, max_chars=max_chars) or lines
-
-    return lines
+    return _shared_split_thai_subtitle_lines(clean, max_chars=max_chars, tokenize_fn=_thai_tokenize)
 
 
 def validate_shot(
@@ -877,7 +783,7 @@ def validate_shot(
     """Validate a single shot dictionary against manifest & Mode 12 schema."""
     errors: List[str] = []
     tpl = shot.get("template")
-    if tpl not in SHOT_TEMPLATES:
+    if tpl not in ALL_SHOT_TEMPLATES:
         errors.append(f"Invalid shot template: {tpl!r}")
 
     valid_bgs = {normalize_bg_id(b["id"]) for b in manifest.get("backgrounds", []) if isinstance(b, dict) and b.get("id")}
@@ -1746,7 +1652,7 @@ def _try_gemini_generate_chapters(
                     clean_shots: List[Dict[str, Any]] = []
                     for si, sh in enumerate(ch.get("shots", []), start=1):
                         sh["shot_id"] = sh.get("shot_id") or f"ch{ci:02d}_s{si:02d}"
-                        if sh.get("template") not in SHOT_TEMPLATES:
+                        if sh.get("template") not in ALL_SHOT_TEMPLATES:
                             sh["template"] = "two_shot_dialogue"
                         if sh.get("bg") not in valid_bgs:
                             sh["bg"] = "classroom_day"
@@ -1830,6 +1736,131 @@ def generate_story_bible(
     return bible
 
 
+_BEAT_DIRECTIVE_BRACKET_RE = re.compile(r"^>\s*BEAT\s*\[(.+)\]\s*$", re.IGNORECASE)
+_BEAT_DIRECTIVE_COLON_RE = re.compile(r"^>\s*BEAT\s*:\s*(.+)$", re.IGNORECASE)
+
+
+def _parse_beat_time_spec(raw_t: str) -> Tuple[Optional[float], Optional[float]]:
+    """
+    Parse `t=...` in a `> BEAT [...]` directive:
+    - `'4.5'` or `'4.5s'` -> `(4.5, None)`
+    - `'0-4s'` or `'4.0-8.5'` -> `(0.0, 4.0)`
+    - `'0:04'` or `'1:12.5'` -> `(4.0, None)`
+    """
+    s = str(raw_t or "").strip().lower()
+    if not s:
+        return None, None
+
+    def _one(tok: str) -> Optional[float]:
+        t_clean = tok.strip().rstrip("s").strip()
+        if not t_clean:
+            return None
+        if ":" in t_clean:
+            parts = t_clean.split(":")
+            try:
+                if len(parts) == 2:
+                    return float(parts[0]) * 60.0 + float(parts[1])
+                if len(parts) == 3:
+                    return float(parts[0]) * 3600.0 + float(parts[1]) * 60.0 + float(parts[2])
+            except ValueError:
+                return None
+        try:
+            return float(t_clean)
+        except ValueError:
+            return None
+
+    m_range = re.match(r"^([0-9:.]+)\s*s?\s*(?:-|–|—|\.\.|to)\s*([0-9:.]+)\s*s?$", s)
+    if m_range:
+        return _one(m_range.group(1)), _one(m_range.group(2))
+    return _one(s), None
+
+
+def parse_beat_directive(raw_line: str, *, after_line_index: int = 0) -> Optional[Dict[str, Any]]:
+    """
+    Parse a `> BEAT [t=... | mode=... | cam=... | ...]` directive line into a structured dict.
+    100% safe against malformed inputs (returns None if not a `> BEAT` directive).
+    """
+    line = str(raw_line or "").strip()
+    m = _BEAT_DIRECTIVE_BRACKET_RE.match(line)
+    if not m:
+        m = _BEAT_DIRECTIVE_COLON_RE.match(line)
+    if not m:
+        return None
+    body = m.group(1).strip()
+    if not body:
+        return None
+
+    kv: Dict[str, str] = {}
+    free_notes: List[str] = []
+    for chunk in body.split("|"):
+        part = chunk.strip()
+        if not part:
+            continue
+        if "=" in part:
+            k, v = part.split("=", 1)
+            kv[k.strip().lower().replace("-", "_")] = v.strip()
+        else:
+            free_notes.append(part)
+
+    t_raw = kv.get("t") or kv.get("time") or ""
+    t_start, t_end = _parse_beat_time_spec(t_raw)
+    mode_val = (kv.get("mode") or kv.get("preset") or kv.get("shot_preset") or "").strip().lower()
+    cam_val = (kv.get("cam") or kv.get("camera") or kv.get("camera_motion") or "").strip().lower()
+    prop_val = normalize_prop_id(kv.get("prop") or kv.get("prop_id") or "")
+    flux_prompt = (kv.get("flux_prompt") or kv.get("broll") or kv.get("prompt") or "").strip()
+
+    beat: Dict[str, Any] = {
+        "raw": line,
+        "after_line_index": max(0, int(after_line_index)),
+        "t_raw": t_raw,
+        "t_start": t_start,
+        "t_end": t_end,
+        "mode": mode_val,
+        "cam": cam_val,
+    }
+    if prop_val:
+        beat["prop"] = prop_val
+    if flux_prompt:
+        beat["flux_prompt"] = flux_prompt
+    for extra_k in (
+        "bg",
+        "speaker",
+        "emotion",
+        "stat_label",
+        "stat_value",
+        "stat_from",
+        "stat_to",
+        "stat_unit",
+        "caption",
+        "note",
+    ):
+        if kv.get(extra_k):
+            beat[extra_k] = kv[extra_k]
+    if free_notes and not beat.get("note"):
+        beat["note"] = " | ".join(free_notes)
+    return beat
+
+
+def format_beat_directive(beat: Dict[str, Any]) -> str:
+    """Serialize a parsed beat directive dict back into canonical `> BEAT [...]` markdown."""
+    parts: List[str] = []
+    if beat.get("t_raw"):
+        parts.append(f"t={beat['t_raw']}")
+    elif beat.get("t_start") is not None:
+        if beat.get("t_end") is not None:
+            parts.append(f"t={beat['t_start']}-{beat['t_end']}s")
+        else:
+            parts.append(f"t={beat['t_start']}s")
+    if beat.get("mode"):
+        parts.append(f"mode={beat['mode']}")
+    if beat.get("cam"):
+        parts.append(f"cam={beat['cam']}")
+    for k in ("prop", "flux_prompt", "bg", "speaker", "emotion", "stat_label", "stat_value", "stat_from", "stat_to", "stat_unit", "caption", "note"):
+        if beat.get(k):
+            parts.append(f"{k}={beat[k]}")
+    return f"> BEAT [{' | '.join(parts)}]" if parts else ""
+
+
 def story_bible_to_markdown(bible: Dict[str, Any]) -> str:
     """Export story_bible.json to a clean human-editable multi-chapter script.md."""
     lines: List[str] = [
@@ -1839,8 +1870,16 @@ def story_bible_to_markdown(bible: Dict[str, Any]) -> str:
         f"- series_id: `{bible.get('series_id', 'series_01_tcas_30days')}`",
         f"- target_minutes: `{bible.get('target_minutes', 25)}`",
         f"- total_thai_chars: `{bible.get('total_thai_chars', 0)}`",
-        "",
     ]
+    for meta_k in ("director_style", "voice_mode", "flux_insert_budget", "camera_pace_sec", "director_notes"):
+        val = bible.get(meta_k)
+        if val is not None and str(val).strip() != "":
+            lines.append(f"- {meta_k}: `{val}`")
+    if bible.get("repair_shots"):
+        r_val = ",".join(bible["repair_shots"]) if isinstance(bible["repair_shots"], list) else str(bible["repair_shots"])
+        if r_val.strip():
+            lines.append(f"- repair_shots: `{r_val}`")
+    lines.append("")
     cast_manifest_chars: List[Dict[str, Any]] = []
     seen_cast_ids: set[str] = set()
     for c_spec in bible.get("cast") or []:
@@ -1879,6 +1918,11 @@ def story_bible_to_markdown(bible: Dict[str, Any]) -> str:
                 lines.append(f"> SLAM: {json.dumps(sh['slam_papers'], ensure_ascii=False)}")
             if sh.get("prop_caption"):
                 lines.append(f"> PROP_CAPTION: {json.dumps(sh['prop_caption'], ensure_ascii=False)}")
+            for bd in sh.get("beat_directives") or []:
+                if isinstance(bd, dict):
+                    b_line = format_beat_directive(bd)
+                    if b_line:
+                        lines.append(b_line)
             shot_cast_manifest: Optional[Dict[str, Any]] = None
             if cast_manifest_chars or sh.get("characters"):
                 local_chars = list(cast_manifest_chars)
@@ -2255,6 +2299,18 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
                 parsed_lines.append(pending_line)
             pending_line = None
 
+    director_style: Optional[str] = None
+    voice_mode: Optional[str] = None
+    flux_insert_budget: Optional[int] = None
+    camera_pace_sec: Optional[float] = None
+    director_notes: str = ""
+    repair_shots: List[str] = []
+
+    def _extract_header_val(raw_hdr_line: str) -> str:
+        after_colon = raw_hdr_line.split(":", 1)[1].strip() if ":" in raw_hdr_line else ""
+        m_bt = re.search(r"`([^`]+)`", after_colon)
+        return (m_bt.group(1) if m_bt else after_colon).strip().strip('"').strip("'")
+
     def flush_shot() -> None:
         nonlocal cur_shot, narr_buf, parsed_lines, pending_line
         flush_pending_line()
@@ -2285,15 +2341,50 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
         if line.startswith("# ") and not line.startswith("## "):
             title = line[2:].strip()
             continue
-        if line.startswith("- target_minutes:"):
+        low_line = line.lower()
+        if low_line.startswith("- target_minutes:"):
             m = re.search(r"(\d+)", line)
             if m:
                 target_minutes = int(m.group(1))
             continue
-        if line.startswith("- series_id:"):
-            m = re.search(r"`([^`]+)`", line)
-            if m:
-                series_id = m.group(1).strip()
+        if low_line.startswith("- series_id:"):
+            val = _extract_header_val(line)
+            if val:
+                series_id = val
+            continue
+        if low_line.startswith("- director_style:"):
+            val = _extract_header_val(line)
+            if val:
+                director_style = val
+            continue
+        if low_line.startswith("- voice_mode:"):
+            val = _extract_header_val(line)
+            if val:
+                voice_mode = val.upper()
+            continue
+        if low_line.startswith("- flux_insert_budget:"):
+            val = _extract_header_val(line)
+            try:
+                flux_insert_budget = max(0, min(20, int(float(val))))
+            except (TypeError, ValueError):
+                pass
+            continue
+        if low_line.startswith("- camera_pace_sec:"):
+            val = _extract_header_val(line)
+            try:
+                camera_pace_sec = max(2.0, min(12.0, float(val)))
+            except (TypeError, ValueError):
+                pass
+            continue
+        if low_line.startswith("- director_notes:"):
+            val = _extract_header_val(line)
+            if val:
+                director_notes = val
+            continue
+        if low_line.startswith("- repair_shots:"):
+            val = _extract_header_val(line)
+            if val:
+                repair_shots = [tok.strip() for tok in re.split(r"[\s,;]+", val) if tok.strip()]
             continue
 
         ch_match = re.match(
@@ -2356,7 +2447,7 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
                     print(f"⚠️ [Mode 12 Parser] Unknown prop id '{p_id}' -> skipped", flush=True)
 
             raw_tpl = kv.get("template", "two_shot_dialogue").strip()
-            if raw_tpl not in SHOT_TEMPLATES:
+            if raw_tpl not in ALL_SHOT_TEMPLATES:
                 print(f"⚠️ [Mode 12 Parser] Unknown template '{raw_tpl}' -> fallback to 'two_shot_dialogue'", flush=True)
                 tpl_clean = "two_shot_dialogue"
             else:
@@ -2413,6 +2504,11 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
                 cur_shot["prop_caption"] = _parse_directive_payload(
                     line[len("> PROP_CAPTION:") :], kind="prop_caption"
                 )
+            elif re.match(r"^>\s*BEAT\b", line, re.IGNORECASE):
+                flush_pending_line()
+                beat_obj = parse_beat_directive(line, after_line_index=len(parsed_lines))
+                if beat_obj is not None:
+                    cur_shot.setdefault("beat_directives", []).append(beat_obj)
             elif not line.startswith("- "):
                 m_ln = _MD_LINE_RE.match(line)
                 if m_ln:
@@ -2450,6 +2546,18 @@ def parse_script_markdown(md_text: str, manifest: Optional[Dict[str, Any]] = Non
         "total_thai_chars": total_chars,
         "chapters": chapters,
     }
+    if director_style is not None:
+        bible["director_style"] = director_style
+    if voice_mode is not None:
+        bible["voice_mode"] = voice_mode
+    if flux_insert_budget is not None:
+        bible["flux_insert_budget"] = flux_insert_budget
+    if camera_pace_sec is not None:
+        bible["camera_pace_sec"] = camera_pace_sec
+    if director_notes:
+        bible["director_notes"] = director_notes
+    if repair_shots:
+        bible["repair_shots"] = repair_shots
     if cast_by_id:
         bible["cast"] = list(cast_by_id.values())
     errs = validate_story_bible(bible, effective_manifest)

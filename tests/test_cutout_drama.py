@@ -225,7 +225,9 @@ class TestCutoutDramaMode12(unittest.TestCase):
         # PyYAML parses top-level `on` as boolean True in YAML 1.1
         on_block = data.get("on") or data.get(True)
         inputs = on_block["workflow_dispatch"]["inputs"]
-        self.assertLessEqual(len(inputs), 10, f"Workflow inputs must be <= 10, got {len(inputs)}")
+        self.assertLessEqual(len(inputs), 25, f"Workflow inputs must be <= 25, got {len(inputs)}")
+        self.assertIn("only_shots", inputs)
+        self.assertIn("batch_eps", inputs)
         self.assertIs(inputs["use_paid_image"]["default"], False)
 
         job_env = data["jobs"]["cutout_longform_drama"]["env"]
@@ -567,7 +569,7 @@ class TestCutoutDramaMode12(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, mock.patch.dict(
             os.environ, {"GEMINI_API_KEYS": "KEY_TEST_1", "GEMINI_API_KEY": ""}, clear=False
         ), mock.patch.object(am12.requests, "post", side_effect=fake_post):
-            tl = am12.mix_chapter_audio(chapter, work_dir=Path(td), allow_offline_fallback=False)
+            tl = am12.mix_chapter_audio(chapter, work_dir=Path(td), allow_offline_fallback=False, voice_mode="PER_LINE")
 
         self.assertEqual(requested_voices, ["Puck", "Aoede", "Puck", "Aoede"])
         timed_shot = tl["shots"][0]

@@ -42,6 +42,19 @@ except ImportError:
     signal = None  # type: ignore[assignment]
 
 from . import REPO_ROOT
+from ..shared_voice_sub import (
+    BLOCK_CUE_BREAK,
+    DEFAULT_SUB_BLOCK_SIZE,
+    DEFAULT_VOICE_MODE,
+    MALE_PITCH_GATE_MAX_HZ,
+    force_slice_audio_by_timestamps,
+    normalize_voice_mode,
+    resolve_grounded_male_retry_voices as _shared_resolve_grounded_male_retry_voices,
+    resolve_male_f0_ceiling as _shared_resolve_male_f0_ceiling,
+    slice_block_audio_to_cues,
+    synthesize_speaker_block_with_fallback,
+    wrap_thai_subtitle_lines,
+)
 from .story_writer import (
     enforce_narrator_speaker_rule,
     normalize_shot_lines,
@@ -873,7 +886,8 @@ def _synthesize_gemini_tts_shot(
         )
 
     clean_char_len = len(re.sub(r"\s+", "", tts_text))
-    max_expected_dur = max(4.2, clean_char_len / 5.2 + 2.8)
+    block_cues_est = max(1, raw_input_text.count("\n\n") + 1)
+    max_expected_dur = max(4.2, clean_char_len / 5.2 + 2.8 + 0.55 * (block_cues_est - 1))
     pace_enabled = _should_pace_gemini_calls(pool)
     total_rounds = max(1, int(max_rounds))
     base_backoff = max(0.0, float(backoff_base_sec))
@@ -1394,7 +1408,7 @@ def _check_mode12_wav_qc(
     wav_path: Path,
     clean_text: str,
     expected_gender: str = "",
-    male_f0_max_hz: float = 165.0,
+    male_f0_max_hz: float = MALE_PITCH_GATE_MAX_HZ,
 ) -> Tuple[bool, str, float]:
     """Validate synthesized Mode 12 WAV via `audiobook_qc_agent._analyze_wav_health(..., qc_profile='MODE12')`."""
     _ensure_scripts_on_path()
@@ -1419,18 +1433,13 @@ TEEN_MALE_SPEAKERS = ("pete", "ton", "jet")
 
 
 def _resolve_mode12_male_f0_ceiling(speaker: str) -> float:
-    """Teen male M.6 roles (pete/ton/jet) naturally speak slightly higher (up to 185 Hz) on excited lines."""
-    spk = str(speaker or "").strip().lower()
-    if spk in TEEN_MALE_SPEAKERS:
-        return 185.0
-    return 165.0
+    """Male pitch gate ceiling raised to 190.0 Hz for natural Thai male tones (via engine.shared_voice_sub)."""
+    return _shared_resolve_male_f0_ceiling(speaker, default_max_hz=MALE_PITCH_GATE_MAX_HZ)
 
 
 def _resolve_grounded_male_retry_voices(primary_voice: str) -> List[str]:
-    """Return up to 2 deeper grounded male Gemini voices distinct from `primary_voice`."""
-    pool = ["Charon", "Fenrir", "Orus"]
-    out = [v for v in pool if v != primary_voice]
-    return out[:2]
+    """Return up to 2 deeper grounded male Gemini voices (`Charon` -> `Orus`, never repeating `Fenrir`)."""
+    return _shared_resolve_grounded_male_retry_voices(primary_voice)
 
 
 def synthesize_shot_voice(
@@ -1445,13 +1454,14 @@ def synthesize_shot_voice(
     line_type: str = "narration",
     allow_edge_fallback: bool = True,
     allow_rpd_edge_rescue: bool = False,
+    preserve_block_breaks: bool = False,
 ) -> Tuple[np.ndarray, float, str]:
     """
-    Synthesize a single line/shot's Thai voice audio and return (samples_48k, duration_sec, engine_used).
+    Synthesize a single line/shot or coherent `PER_CHAR_BLOCK` take and return (samples_48k, duration_sec, engine_used).
     1) Primary: Gemini TTS (`gemini-3.8-flash-lite-tts`) -> `build_thai_tts_audio_filter` -> `_analyze_wav_health`
-       (including acoustic F0 pitch/gender gate: adult male <= 165 Hz, teen male `pete`/`ton`/`jet` <= 185 Hz, female >= 155 Hz).
+       (including acoustic F0 pitch/gender gate: male <= 190.0 Hz, female >= 155.0 Hz).
        - If a male line fails F0 ceiling, automatically retries up to 2 times across deeper grounded male voices
-         (`Charon` -> `Fenrir` / `Orus`) with pure Thai and pitch-safe `speed=1.0`.
+         (`Charon` -> `Orus`, never repeating `Fenrir`) with pure Thai and pitch-safe `speed=1.0`.
        - If QC rejects for non-pitch reasons (e.g. prompt-leak duration), retries with pure Thai text (and up to 2
          grounded male retries if that retry hits the male pitch ceiling).
     2) Fallback: Edge-TTS (`th-TH-NiwatNeural` / `th-TH-PremwadeeNeural`) ONLY when `allow_edge_fallback=True`
@@ -1459,10 +1469,13 @@ def synthesize_shot_voice(
     3) Hard QC block when `allow_offline_fallback=False` (live/delivery runs) so broken/gender-drifted/mixed audio
        is NEVER delivered to Telegram.
     """
-    raw_line_parts = [sanitize_thai_narration(p) for p in re.split(r"\r?\n+", str(text or ""))]
+    raw_str = str(text or "")
+    has_double_break = "\n\n" in raw_str or preserve_block_breaks
+    raw_line_parts = [sanitize_thai_narration(p) for p in re.split(r"\r?\n+", raw_str)]
     raw_line_parts = [p for p in raw_line_parts if p]
-    clean = sanitize_thai_narration(text)
-    clean_with_breaks = "\n".join(raw_line_parts) if len(raw_line_parts) >= 2 else clean
+    clean = sanitize_thai_narration(raw_str)
+    joiner = BLOCK_CUE_BREAK if (has_double_break and len(raw_line_parts) >= 2) else "\n"
+    clean_with_breaks = joiner.join(raw_line_parts) if len(raw_line_parts) >= 2 else clean
     eff_speaker, primary_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
     expected_gender = _resolve_mode12_expected_gender(eff_speaker)
     male_f0_ceiling = _resolve_mode12_male_f0_ceiling(eff_speaker)
@@ -1644,7 +1657,8 @@ def synthesize_shot_voice(
 
     # 3) Offline cadence fallback (tests / airgapped ONLY)
     engine = "offline_cadence_fallback"
-    est_dur = max(1.4, min(10.0, len(clean) / 14.5))
+    cue_cap = max(1, len(raw_line_parts))
+    est_dur = max(1.4, min(10.0 * cue_cap, len(clean) / 14.5))
     samples = np.zeros(int(SAMPLE_RATE * est_dur), dtype=np.float32)
     _write_wav_mono(out_wav, samples, sr=SAMPLE_RATE)
     return samples, est_dur, engine
@@ -1660,19 +1674,27 @@ def build_subtitle_cues(
     line_type: str = "narration",
     emotion: str = "neutral",
     line_index: int = 0,
+    max_lines: int = 2,
 ) -> List[Dict[str, Any]]:
     """
-    Distribute 1-line Thai subtitle chunks from clean `display_text` (preserving real digits
-    like `38/100`, `TGAT`, `A-Level` — NEVER rendering phoneticized TTS spellings) weighted
-    by spoken phonetic length across the line's actual synthesized audio duration to eliminate
-    mid-phrase drift.
+    Distribute Thai word-boundary wrapped subtitle cues (capped at `max_lines=2` lines per cue,
+    never splitting mid-word e.g. never `ยอดพ / รีออเดอร์`) from clean `display_text`
+    (preserving real digits like `38/100`, `TGAT`, `A-Level`) weighted by spoken phonetic length
+    across the line's actual synthesized audio duration.
     """
-    chunks = split_thai_subtitle_lines(text, max_chars=max_chars)
+    # Use measured visual width (~0.66x char budget per line when 2 lines allowed) so each cue fits
+    # cleanly on 1-2 lines while long sentences still pace across multiple timed cues.
+    eff_max_lines = max(1, int(max_lines))
+    if eff_max_lines >= 2:
+        line_vis_w = max(18.0, min(30.0, float(max_chars) * 0.66))
+        chunks = wrap_thai_subtitle_lines(text, max_line_width=line_vis_w, max_lines=eff_max_lines)
+    else:
+        chunks = split_thai_subtitle_lines(text, max_chars=max_chars)
     if not chunks:
         return []
     weights: List[int] = []
     for c in chunks:
-        spoken_c = prepare_mode12_tts_speech_text(c) or c
+        spoken_c = prepare_mode12_tts_speech_text(c.replace("\n", " ")) or c
         spoken_len = len(re.sub(r"\s+", "", spoken_c))
         weights.append(max(4, spoken_len))
     total_w = float(sum(weights))
@@ -1966,13 +1988,18 @@ def mix_chapter_audio(
     use_line_cache: bool = True,
     strict_single_engine: Optional[bool] = None,
     group_consecutive_same_speaker: bool = True,
+    voice_mode: Optional[str] = None,
+    sub_block_size: int = DEFAULT_SUB_BLOCK_SIZE,
 ) -> Dict[str, Any]:
     """
-    Synthesize all lines across all shots in a chapter with strict per-line narrator vs. character
-    voice binding (zero voice bleed across consecutive lines), consecutive same-speaker line grouping
-    (reduces Gemini RPM pressure), single-engine consistency lock (ZERO silent Gemini<->Edge mixing),
-    line-level TTS caching keyed by `(shot_id, line_idx, sha256(voice + text))`, crisp 0.16s–0.20s
-    turn-taking gaps, and -20 dB sidechain-ducked local BGM + Foley SFX.
+    Synthesize all lines across all shots in a chapter with:
+    - Default `PER_CHAR_BLOCK` voice mode: groups uncached lines per `(speaker, type, voice_id)`
+      across the chapter into one coherent TTS take with explicit pause breaks between cues,
+      then slices back to individual cue clips via silence/forced-timestamp matching (5-8x fewer API
+      calls + rock-steady speaker timbre). Automatically falls back *only for a mismatched speaker*
+      to 3-4 line sub-blocks (never hard-crashing).
+    - Strict per-line narrator vs. character voice binding (zero voice bleed), single-engine
+      consistency lock, line-level TTS caching, crisp turn-taking gaps, and -20 dB ducked BGM + SFX.
     """
     ch_id = int(chapter["chapter_id"])
     ch_dir = Path(work_dir) / f"ch{ch_id:02d}_audio"
@@ -1983,6 +2010,13 @@ def mix_chapter_audio(
     has_gemini_keys = bool(get_gemini_api_keys())
     # When Gemini keys exist and strict single-engine mode is on, NEVER silently mix EdgeTTS mid-episode
     line_allow_edge_fallback = not (eff_strict and has_gemini_keys)
+
+    raw_vmode = (
+        voice_mode
+        if voice_mode is not None
+        else (chapter.get("voice_mode") or os.getenv("MODE12_VOICE_MODE") or DEFAULT_VOICE_MODE)
+    )
+    eff_voice_mode = normalize_voice_mode(raw_vmode, default=DEFAULT_VOICE_MODE)
 
     lead_in_sec = 0.35
     between_shot_pause_sec = 0.38
@@ -1997,7 +2031,10 @@ def mix_chapter_audio(
     cache_hits = 0
     cache_misses = 0
     ch_bgm = str(chapter.get("bgm") or "warm_nostalgic")
+    per_char_block_stats: List[Dict[str, Any]] = []
 
+    # Prepare normalized & voice-bound lines for every shot in the chapter
+    prepared_shots: List[Tuple[Dict[str, Any], str, str, str, List[Dict[str, Any]]]] = []
     for shot in chapter["shots"]:
         shot_id = shot["shot_id"]
         shot_mood = str(shot.get("bgm") or ch_bgm)
@@ -2031,67 +2068,106 @@ def mix_chapter_audio(
         raw_lines = normalize_shot_lines(shot, manifest=dynamic_manifest)
         if not raw_lines:
             continue
-
-        shot_start = max(0.0, cursor - 0.14) if not timed_shots else cursor - 0.10
-        voice_start = cursor
-        line_cursor = voice_start
-
-        timed_lines: List[Dict[str, Any]] = []
-        speaker_cues: List[Dict[str, Any]] = []
-        sub_cues: List[Dict[str, Any]] = []
-        shot_line_audio: List[Tuple[float, np.ndarray]] = []
-
-        # Explicitly reset and bind speaker/voice state for EVERY single line (zero voice bleed)
         bound_lines = [bind_line_voice_state(raw_ln, fallback_emotion=fallback_emo) for raw_ln in raw_lines]
-        groups = (
-            group_consecutive_shot_lines(bound_lines, max_chars=GEMINI_TTS_MAX_GROUP_CHARS)
-            if group_consecutive_same_speaker
-            else [[(i, b)] for i, b in enumerate(bound_lines)]
-        )
+        prepared_shots.append((shot, shot_id, shot_mood, shot_tpl, bound_lines))
 
-        # Synthesize per consecutive same-speaker group (reduces Gemini TTS RPM while preserving exact per-line WAVs/cache)
-        resolved_audio: Dict[int, Tuple[np.ndarray, float, str, bool, Path]] = {}
-        for grp in groups:
-            # First check if EVERY line in the group already has a valid cache hit
-            grp_cached: List[Optional[Tuple[np.ndarray, float, str, Path]]] = []
-            for li, b in grp:
+    # Chapter-wide audio map keyed by (shot_idx, line_idx) -> (samples, dur, engine, was_cached, wav_path)
+    chapter_resolved_audio: Dict[Tuple[int, int], Tuple[np.ndarray, float, str, bool, Path]] = {}
+
+    if eff_voice_mode == "PER_CHAR_BLOCK":
+        # 1) Check line-level cache first across the entire chapter; collect uncached cues per speaker
+        speaker_buckets: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
+        speaker_order: List[Tuple[str, str, str]] = []
+        for s_idx, (_shot, shot_id, shot_mood, shot_tpl, bound_lines) in enumerate(prepared_shots):
+            for li, b in enumerate(bound_lines):
                 c_hit = (
                     _load_cached_line_audio(line_cache_dir, shot_id, li, b["voice_id"], b["text"])
                     if use_line_cache
                     else None
                 )
-                # Ignore stale EdgeTTS cache entries when Gemini TTS is strictly locked for this episode
                 if c_hit is not None and not line_allow_edge_fallback and classify_tts_engine_family(c_hit[2]) == "edge_tts":
                     c_hit = None
-                grp_cached.append(c_hit)
-
-            if all(c is not None for c in grp_cached):
-                for (li, b), c_hit in zip(grp, grp_cached):
-                    assert c_hit is not None
+                if c_hit is not None:
                     samples, v_dur, eng, cached_wav = c_hit
                     line_wav = ch_dir / f"{shot_id}_l{li:02d}_{b['speaker']}.wav"
                     shutil.copyfile(cached_wav, line_wav)
                     cache_hits += 1
-                    resolved_audio[li] = (samples, v_dur, eng, True, line_wav)
-                continue
+                    engines_used.add(eng)
+                    chapter_resolved_audio[(s_idx, li)] = (samples, v_dur, eng, True, line_wav)
+                    continue
 
-            _can_rpd_edge_rescue = not any(classify_tts_engine_family(e) == "gemini_tts" for e in engines_used)
-            if len(grp) == 1:
-                li, b = grp[0]
-                line_wav = ch_dir / f"{shot_id}_l{li:02d}_{b['speaker']}.wav"
-                cache_misses += 1
-                samples, v_dur, eng = synthesize_shot_voice(
-                    b["text"],
-                    speaker=b["speaker"],
-                    out_wav=line_wav,
-                    allow_offline_fallback=allow_offline_fallback,
-                    mood=shot_mood,
-                    emotion=b["emotion"],
-                    template=shot_tpl,
-                    line_type=b["type"],
-                    allow_edge_fallback=line_allow_edge_fallback,
-                    allow_rpd_edge_rescue=_can_rpd_edge_rescue,
+                bucket_key = (str(b["speaker"]), str(b["type"]), str(b["voice_id"]))
+                if bucket_key not in speaker_buckets:
+                    speaker_buckets[bucket_key] = []
+                    speaker_order.append(bucket_key)
+                speaker_buckets[bucket_key].append(
+                    {
+                        "shot_idx": s_idx,
+                        "shot_id": shot_id,
+                        "line_idx": li,
+                        "bound": b,
+                        "text": b["text"],
+                        "tts_text": b.get("tts_text") or b["text"],
+                        "mood": shot_mood,
+                        "template": shot_tpl,
+                    }
                 )
+
+        # 2) Synthesize each speaker's uncached lines as a coherent chapter block with automatic 3-4 line guardrail
+        for b_idx, bucket_key in enumerate(speaker_order):
+            spk, ltype, _vid = bucket_key
+            bucket_cues = speaker_buckets[bucket_key]
+            cache_misses += len(bucket_cues)
+            call_counter = {"n": 0}
+
+            def _make_block_synth(
+                _spk: str = spk,
+                _ltype: str = ltype,
+                _b_idx: int = b_idx,
+                _cc: Dict[str, int] = call_counter,
+            ):
+                def _synth_fn(text_blob: str, blk_cues: List[Dict[str, Any]]) -> Tuple[np.ndarray, str]:
+                    _cc["n"] += 1
+                    first_c = blk_cues[0]
+                    first_b = first_c["bound"]
+                    blk_wav = ch_dir / f"ch{ch_id:02d}_blk{_b_idx:02d}_{_spk}_{_cc['n']:02d}.wav"
+                    _can_rpd_edge_rescue = not any(classify_tts_engine_family(e) == "gemini_tts" for e in engines_used)
+                    samples_blk, _dur_blk, eng_blk = synthesize_shot_voice(
+                        text_blob,
+                        speaker=_spk,
+                        out_wav=blk_wav,
+                        allow_offline_fallback=allow_offline_fallback,
+                        mood=str(first_c.get("mood") or ch_bgm),
+                        emotion=str(first_b.get("emotion") or "neutral"),
+                        template=str(first_c.get("template") or ""),
+                        line_type=_ltype,
+                        allow_edge_fallback=line_allow_edge_fallback,
+                        allow_rpd_edge_rescue=_can_rpd_edge_rescue,
+                        preserve_block_breaks=(len(blk_cues) > 1),
+                    )
+                    engines_used.add(eng_blk)
+                    return samples_blk, eng_blk
+
+                return _synth_fn
+
+            cue_clips, blk_stats = synthesize_speaker_block_with_fallback(
+                bucket_cues,
+                _make_block_synth(),
+                speaker=spk,
+                sr=SAMPLE_RATE,
+                sub_block_size=sub_block_size,
+                cue_break=BLOCK_CUE_BREAK,
+            )
+            per_char_block_stats.append(blk_stats)
+
+            for item, (seg_arr, seg_eng) in zip(bucket_cues, cue_clips):
+                s_idx = int(item["shot_idx"])
+                shot_id = str(item["shot_id"])
+                li = int(item["line_idx"])
+                b = item["bound"]
+                line_wav = ch_dir / f"{shot_id}_l{li:02d}_{b['speaker']}.wav"
+                _write_wav_mono(line_wav, seg_arr, sr=SAMPLE_RATE)
+                seg_dur = len(seg_arr) / float(SAMPLE_RATE)
                 if use_line_cache and line_wav.is_file():
                     _save_cached_line_audio(
                         line_cache_dir,
@@ -2101,37 +2177,70 @@ def mix_chapter_audio(
                         voice_id=b["voice_id"],
                         text=b["text"],
                         src_wav=line_wav,
-                        engine=eng,
-                        dur_sec=v_dur,
+                        engine=seg_eng,
+                        dur_sec=seg_dur,
                     )
-                resolved_audio[li] = (samples, v_dur, eng, False, line_wav)
-            else:
-                # Grouped consecutive same-speaker call (1 Gemini TTS request for multiple back-to-back lines <= 220 chars)
-                first_li, first_b = grp[0]
-                merged_text = "\n".join(b["text"] for _, b in grp)
-                grp_wav = ch_dir / f"{shot_id}_g{first_li:02d}_{first_b['speaker']}.wav"
-                cache_misses += len(grp)
-                grp_samples, _grp_dur, eng = synthesize_shot_voice(
-                    merged_text,
-                    speaker=first_b["speaker"],
-                    out_wav=grp_wav,
-                    allow_offline_fallback=allow_offline_fallback,
-                    mood=shot_mood,
-                    emotion=first_b["emotion"],
-                    template=shot_tpl,
-                    line_type=first_b["type"],
-                    allow_edge_fallback=line_allow_edge_fallback,
-                    allow_rpd_edge_rescue=_can_rpd_edge_rescue,
-                )
-                split_chunks = _split_grouped_audio_by_lines(
-                    grp_samples,
-                    [b.get("tts_text") or b["text"] for _, b in grp],
-                    sr=SAMPLE_RATE,
-                )
-                for (li, b), seg_arr in zip(grp, split_chunks):
+                chapter_resolved_audio[(s_idx, li)] = (seg_arr, seg_dur, seg_eng, False, line_wav)
+
+    for s_idx, (shot, shot_id, shot_mood, shot_tpl, bound_lines) in enumerate(prepared_shots):
+        shot_start = max(0.0, cursor - 0.14) if not timed_shots else cursor - 0.10
+        voice_start = cursor
+        line_cursor = voice_start
+
+        timed_lines: List[Dict[str, Any]] = []
+        speaker_cues: List[Dict[str, Any]] = []
+        sub_cues: List[Dict[str, Any]] = []
+        shot_line_audio: List[Tuple[float, np.ndarray]] = []
+
+        resolved_audio: Dict[int, Tuple[np.ndarray, float, str, bool, Path]] = {}
+        if eff_voice_mode == "PER_CHAR_BLOCK":
+            for li in range(len(bound_lines)):
+                resolved_audio[li] = chapter_resolved_audio[(s_idx, li)]
+        else:
+            groups = (
+                group_consecutive_shot_lines(bound_lines, max_chars=GEMINI_TTS_MAX_GROUP_CHARS)
+                if (group_consecutive_same_speaker and eff_voice_mode != "PER_LINE")
+                else [[(i, b)] for i, b in enumerate(bound_lines)]
+            )
+            for grp in groups:
+                grp_cached: List[Optional[Tuple[np.ndarray, float, str, Path]]] = []
+                for li, b in grp:
+                    c_hit = (
+                        _load_cached_line_audio(line_cache_dir, shot_id, li, b["voice_id"], b["text"])
+                        if use_line_cache
+                        else None
+                    )
+                    if c_hit is not None and not line_allow_edge_fallback and classify_tts_engine_family(c_hit[2]) == "edge_tts":
+                        c_hit = None
+                    grp_cached.append(c_hit)
+
+                if all(c is not None for c in grp_cached):
+                    for (li, b), c_hit in zip(grp, grp_cached):
+                        assert c_hit is not None
+                        samples, v_dur, eng, cached_wav = c_hit
+                        line_wav = ch_dir / f"{shot_id}_l{li:02d}_{b['speaker']}.wav"
+                        shutil.copyfile(cached_wav, line_wav)
+                        cache_hits += 1
+                        resolved_audio[li] = (samples, v_dur, eng, True, line_wav)
+                    continue
+
+                _can_rpd_edge_rescue = not any(classify_tts_engine_family(e) == "gemini_tts" for e in engines_used)
+                if len(grp) == 1:
+                    li, b = grp[0]
                     line_wav = ch_dir / f"{shot_id}_l{li:02d}_{b['speaker']}.wav"
-                    _write_wav_mono(line_wav, seg_arr, sr=SAMPLE_RATE)
-                    seg_dur = len(seg_arr) / float(SAMPLE_RATE)
+                    cache_misses += 1
+                    samples, v_dur, eng = synthesize_shot_voice(
+                        b["text"],
+                        speaker=b["speaker"],
+                        out_wav=line_wav,
+                        allow_offline_fallback=allow_offline_fallback,
+                        mood=shot_mood,
+                        emotion=b["emotion"],
+                        template=shot_tpl,
+                        line_type=b["type"],
+                        allow_edge_fallback=line_allow_edge_fallback,
+                        allow_rpd_edge_rescue=_can_rpd_edge_rescue,
+                    )
                     if use_line_cache and line_wav.is_file():
                         _save_cached_line_audio(
                             line_cache_dir,
@@ -2142,9 +2251,48 @@ def mix_chapter_audio(
                             text=b["text"],
                             src_wav=line_wav,
                             engine=eng,
-                            dur_sec=seg_dur,
+                            dur_sec=v_dur,
                         )
-                    resolved_audio[li] = (seg_arr, seg_dur, eng, False, line_wav)
+                    resolved_audio[li] = (samples, v_dur, eng, False, line_wav)
+                else:
+                    first_li, first_b = grp[0]
+                    merged_text = "\n".join(b["text"] for _, b in grp)
+                    grp_wav = ch_dir / f"{shot_id}_g{first_li:02d}_{first_b['speaker']}.wav"
+                    cache_misses += len(grp)
+                    grp_samples, _grp_dur, eng = synthesize_shot_voice(
+                        merged_text,
+                        speaker=first_b["speaker"],
+                        out_wav=grp_wav,
+                        allow_offline_fallback=allow_offline_fallback,
+                        mood=shot_mood,
+                        emotion=first_b["emotion"],
+                        template=shot_tpl,
+                        line_type=first_b["type"],
+                        allow_edge_fallback=line_allow_edge_fallback,
+                        allow_rpd_edge_rescue=_can_rpd_edge_rescue,
+                    )
+                    split_chunks = _split_grouped_audio_by_lines(
+                        grp_samples,
+                        [b.get("tts_text") or b["text"] for _, b in grp],
+                        sr=SAMPLE_RATE,
+                    )
+                    for (li, b), seg_arr in zip(grp, split_chunks):
+                        line_wav = ch_dir / f"{shot_id}_l{li:02d}_{b['speaker']}.wav"
+                        _write_wav_mono(line_wav, seg_arr, sr=SAMPLE_RATE)
+                        seg_dur = len(seg_arr) / float(SAMPLE_RATE)
+                        if use_line_cache and line_wav.is_file():
+                            _save_cached_line_audio(
+                                line_cache_dir,
+                                shot_id=shot_id,
+                                line_idx=li,
+                                speaker=b["speaker"],
+                                voice_id=b["voice_id"],
+                                text=b["text"],
+                                src_wav=line_wav,
+                                engine=eng,
+                                dur_sec=seg_dur,
+                            )
+                        resolved_audio[li] = (seg_arr, seg_dur, eng, False, line_wav)
 
         for li, bound in enumerate(bound_lines):
             ln_speaker = bound["speaker"]
@@ -2228,10 +2376,10 @@ def mix_chapter_audio(
         shot_voice_dur = max(0.1, voice_end - voice_start)
         shot_buf = np.zeros(int(math.ceil(shot_voice_dur * SAMPLE_RATE)), dtype=np.float32)
         for rel_s, seg in shot_line_audio:
-            s_idx = int(round(rel_s * SAMPLE_RATE))
-            e_idx = min(len(shot_buf), s_idx + len(seg))
-            if e_idx > s_idx:
-                shot_buf[s_idx:e_idx] += seg[: e_idx - s_idx]
+            s_idx_a = int(round(rel_s * SAMPLE_RATE))
+            e_idx_a = min(len(shot_buf), s_idx_a + len(seg))
+            if e_idx_a > s_idx_a:
+                shot_buf[s_idx_a:e_idx_a] += seg[: e_idx_a - s_idx_a]
         _write_wav_mono(ch_dir / f"{shot_id}.wav", shot_buf, sr=SAMPLE_RATE)
 
         # Give special templates like eyelid_wakeup / paper_slam_montage comfortable breathing room
@@ -2318,6 +2466,8 @@ def mix_chapter_audio(
         "title": chapter["title"],
         "bgm": ch_bgm,
         "bgm_file": str(bgm_path) if bgm_path else "",
+        "voice_mode": eff_voice_mode,
+        "per_char_block_stats": per_char_block_stats,
         "tts_engines": sorted(engines_used),
         "sfx_events": [{"time_sec": round(t, 3), "sfx": c} for t, c in sfx_events],
         "line_cache_hits": cache_hits,

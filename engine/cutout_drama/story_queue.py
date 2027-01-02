@@ -142,6 +142,46 @@ def find_first_script_ready(rows: List[Dict[str, Any]], series_slot: str = "") -
     return None
 
 
+DEFAULT_DIRECTOR_STYLE = "lhoplay_hybrid"
+DEFAULT_VOICE_MODE = "PER_CHAR_BLOCK"
+DEFAULT_FLUX_INSERT_BUDGET = 4
+DEFAULT_CAMERA_PACE_SEC = 4.0
+
+
+def parse_repair_shots(raw: Any) -> List[str]:
+    """Parse comma/semicolon/whitespace-separated shot IDs (e.g. 'ch02_s03, ch03_s01') into a clean deduplicated list."""
+    if isinstance(raw, (list, tuple, set)):
+        tokens = [str(x or "").strip() for x in raw]
+    else:
+        tokens = re.split(r"[\s,;]+", str(raw or "").strip())
+    out: List[str] = []
+    seen = set()
+    for tok in tokens:
+        t = tok.strip()
+        if not t or t.upper() in ("NONE", "NULL", "N/A", "-"):
+            continue
+        key = t.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(t)
+    return out
+
+
+def _get_row_ci(raw_row: Dict[str, Any], *names: str) -> Any:
+    """Case-insensitive / underscore-tolerant row lookup for optional Sheet columns."""
+    if not isinstance(raw_row, dict):
+        return ""
+    for nm in names:
+        if nm in raw_row and str(raw_row[nm] or "").strip() != "":
+            return raw_row[nm]
+    lower_map = {str(k).strip().lower().replace(" ", "_"): v for k, v in raw_row.items() if k is not None}
+    for nm in names:
+        key = nm.strip().lower().replace(" ", "_")
+        if key in lower_map and str(lower_map[key] or "").strip() != "":
+            return lower_map[key]
+    return ""
+
+
 def _normalize_queue_entry(raw_row: Dict[str, Any], script_md: str, *, source: str, spreadsheet_id: str, sheet_name: str) -> Dict[str, Any]:
     ep_id = str(raw_row.get("EP_ID") or raw_row.get("ep_id") or "").strip()
     topic = str(raw_row.get("Topic") or raw_row.get("topic") or "").strip()
@@ -151,6 +191,24 @@ def _normalize_queue_entry(raw_row: Dict[str, Any], script_md: str, *, source: s
         target_minutes = max(1, int(float(str(raw_mins).strip())))
     except (TypeError, ValueError):
         target_minutes = 8
+
+    # Optional columns L:Q (100% backward-compatible defaults when absent or blank)
+    director_style = str(_get_row_ci(raw_row, "Director_Style", "director_style") or DEFAULT_DIRECTOR_STYLE).strip() or DEFAULT_DIRECTOR_STYLE
+    voice_mode = str(_get_row_ci(raw_row, "Voice_Mode", "voice_mode") or DEFAULT_VOICE_MODE).strip().upper() or DEFAULT_VOICE_MODE
+    raw_flux_budget = _get_row_ci(raw_row, "FLUX_Insert_Budget", "flux_insert_budget")
+    try:
+        flux_insert_budget = max(0, min(20, int(float(str(raw_flux_budget).strip())))) if str(raw_flux_budget).strip() != "" else DEFAULT_FLUX_INSERT_BUDGET
+    except (TypeError, ValueError):
+        flux_insert_budget = DEFAULT_FLUX_INSERT_BUDGET
+    raw_pace = _get_row_ci(raw_row, "Camera_Pace_Sec", "camera_pace_sec")
+    try:
+        camera_pace_sec = max(2.0, min(12.0, float(str(raw_pace).strip()))) if str(raw_pace).strip() != "" else DEFAULT_CAMERA_PACE_SEC
+    except (TypeError, ValueError):
+        camera_pace_sec = DEFAULT_CAMERA_PACE_SEC
+    director_notes = str(_get_row_ci(raw_row, "Director_Notes", "director_notes") or "").strip()
+    raw_repair = _get_row_ci(raw_row, "Repair_Shots", "repair_shots")
+    repair_shots = parse_repair_shots(raw_repair)
+
     return {
         "source": source,
         "spreadsheet_id": spreadsheet_id,
@@ -166,6 +224,14 @@ def _normalize_queue_entry(raw_row: Dict[str, Any], script_md: str, *, source: s
         "script_link": script_link,
         "script_doc_id": extract_google_doc_id(script_link),
         "script_md": str(script_md or "").lstrip("\ufeff"),
+        # Columns L:Q Hybrid LHOPLAY Director Metadata
+        "director_style": director_style,
+        "voice_mode": voice_mode,
+        "flux_insert_budget": flux_insert_budget,
+        "camera_pace_sec": camera_pace_sec,
+        "director_notes": director_notes,
+        "repair_shots": repair_shots,
+        "repair_shots_raw": ",".join(repair_shots),
     }
 
 

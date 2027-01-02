@@ -729,14 +729,14 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
             self.assertEqual(eng, f"gemini_tts:{am12.GEMINI_TTS_MODEL}")
             self.assertEqual(m_gem.call_count, 1)
 
-        # 2) If Attempt 1 (Puck) and Retry 1 (Charon) both fail pitch, Retry 2 (Fenrir @ speed=1.0) rescues without RuntimeError
+        # 2) If Attempt 1 (Puck) and Retry 1 (Charon) both fail pitch, Retry 2 (Orus @ speed=1.0) rescues without RuntimeError
         voices_seen: list[str | None] = []
         speeds_seen: list[float] = []
 
         def fake_gem_two_retries(clean_text: str, **kwargs):
             vo = kwargs.get("voice_override")
             voices_seen.append(vo)
-            if vo == "Fenrir":
+            if vo == "Orus":
                 return deep_122, f"gemini_tts:{am12.GEMINI_TTS_MODEL}"
             return high_220, f"gemini_tts:{am12.GEMINI_TTS_MODEL}"
 
@@ -760,7 +760,7 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
                 )
             self.assertGreater(dur2, 1.0)
             self.assertEqual(eng2, f"gemini_tts:{am12.GEMINI_TTS_MODEL}")
-            self.assertEqual(voices_seen, [None, "Charon", "Fenrir"])
+            self.assertEqual(voices_seen, [None, "Charon", "Orus"])
             self.assertEqual(speeds_seen, [1.08, 1.0, 1.0])
 
     def test_mode12_explicit_episode_id_refuses_storywriter_fallback_and_matches_drive_variants(self) -> None:
@@ -919,7 +919,7 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
         # YAML 1.1 parses `on:` as boolean True
         on_block = data.get("on") or data.get(True)
         inputs = on_block["workflow_dispatch"]["inputs"]
-        self.assertEqual(len(inputs), 10)
+        self.assertEqual(len(inputs), 12)
         self.assertEqual(
             list(inputs.keys()),
             [
@@ -933,6 +933,8 @@ class TestCI97AndMode12Run11Fixes(unittest.TestCase):
                 "drive_subfolder",
                 "use_paid_image",
                 "send_delivery",
+                "only_shots",
+                "batch_eps",
             ],
         )
 

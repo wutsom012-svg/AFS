@@ -6,6 +6,17 @@ ENGINE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = ENGINE_DIR.parent.parent
 DEFAULT_MANIFEST_PATH = REPO_ROOT / "assets" / "cutout_drama" / "manifest.json"
 
+LHOPLAY_SHOT_PRESETS = (
+    "two_shot_punch",
+    "wide_pan_ltr",
+    "wide_pan_rtl",
+    "pull_out_reveal",
+    "flux_insert",
+    "prop_badge_side",
+    "motion_stat_card",
+    "silhouette_mystery",
+)
+
 SHOT_TEMPLATES = (
     "spotlight_monologue",
     "eyelid_wakeup",
@@ -15,6 +26,8 @@ SHOT_TEMPLATES = (
     "group_classroom_pan",
     "prop_closeup",
 )
+
+ALL_SHOT_TEMPLATES = SHOT_TEMPLATES + LHOPLAY_SHOT_PRESETS
 
 BGM_MOODS = (
     "warm_nostalgic",

@@ -39,8 +39,20 @@ VISUAL_DIRECTOR_MODELS: Tuple[str, ...] = (
 )
 GEMINI_API_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 
-VALID_CAMERA_MOTIONS = ("none", "zoom_in_tension", "micro_shake_shock", "slow_push", "gentle_pan")
-VALID_PROP_POSITIONS = ("none", "center_desk", "left", "right", "closeup")
+VALID_CAMERA_MOTIONS = ("none", "zoom_in_tension", "micro_shake_shock", "slow_push", "gentle_pan", "wide_pan_ltr", "wide_pan_rtl", "pull_out_reveal")
+VALID_PROP_POSITIONS = ("none", "center_desk", "left", "right", "closeup", "badge_side")
+LHOPLAY_VISUAL_PRESETS: Tuple[str, ...] = (
+    "two_shot_punch",
+    "wide_pan_ltr",
+    "wide_pan_rtl",
+    "pull_out_reveal",
+    "flux_insert",
+    "prop_badge_side",
+    "motion_stat_card",
+    "silhouette_mystery",
+)
+DEFAULT_CAMERA_PACE_SEC: float = 4.0
+DEFAULT_FLUX_INSERT_BUDGET: int = 4
 
 # Semantic Thai/English keyword rules for matching real `04_props/*.png` assets
 _PROP_KEYWORD_RULES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
@@ -627,7 +639,7 @@ def build_offline_visual_plan(
                                 base_emo_by_id.get(target_char, "neutral"),
                             )
 
-                # 5) Subtle camera motion + dynamic camera preset per line
+                # 5) Subtle camera motion + dynamic camera preset + LHOPLAY visual preset per line
                 cam_motion = _infer_camera_motion(txt, raw_emo, li, total_lines)
                 if ltype == "dialogue" and spk in on_screen_ids and spk not in exited_set:
                     if raw_emo in ("shock", "angry", "determined", "smirk"):
@@ -643,31 +655,99 @@ def build_offline_visual_plan(
                 else:
                     cam_preset = "medium" if li % 2 == 0 else "two_shot"
 
-                beats.append(
-                    {
-                        "line_index": li,
-                        "prop_id": line_prop,
-                        "prop_position": prop_pos,
-                        "character_events": char_events,
-                        "exited_chars": sorted(exited_set),
-                        "upcoming_speakers": sorted(upcoming_here),
-                        "pip_speaker": pip_speaker,
-                        "emotion_overrides": emo_overrides,
-                        "camera_motion": cam_motion,
-                        "camera_preset": cam_preset,
-                    }
+                # Map explicit `> BEAT [...]` directive targeting this line if present
+                shot_beat_dirs = [b for b in (sh.get("beat_directives") or []) if isinstance(b, dict)]
+                matched_dir = next(
+                    (b for b in shot_beat_dirs if int(b.get("after_line_index", -1)) == li),
+                    None,
                 )
+                visual_preset = ""
+                flux_prompt = ""
+                stat_card: Optional[Dict[str, Any]] = None
+                if matched_dir:
+                    m_mode = str(matched_dir.get("mode") or "").strip().lower()
+                    if m_mode in LHOPLAY_VISUAL_PRESETS:
+                        visual_preset = m_mode
+                    m_cam = str(matched_dir.get("cam") or "").strip().lower()
+                    if m_cam in VALID_CAMERA_MOTIONS:
+                        cam_motion = m_cam
+                    elif m_cam in LHOPLAY_VISUAL_PRESETS and not visual_preset:
+                        visual_preset = m_cam
+                    if matched_dir.get("prop") and _norm_prop_id(str(matched_dir["prop"])) in available_props:
+                        line_prop = _norm_prop_id(str(matched_dir["prop"]))
+                        prop_pos = "badge_side"
+                    if matched_dir.get("flux_prompt"):
+                        flux_prompt = str(matched_dir["flux_prompt"]).strip()
+                    if any(matched_dir.get(k) for k in ("stat_label", "stat_value", "stat_from", "stat_to")):
+                        stat_card = {
+                            "label": str(matched_dir.get("stat_label") or matched_dir.get("caption") or "").strip(),
+                            "value": str(matched_dir.get("stat_value") or "").strip(),
+                            "from": str(matched_dir.get("stat_from") or "").strip(),
+                            "to": str(matched_dir.get("stat_to") or "").strip(),
+                            "unit": str(matched_dir.get("stat_unit") or "").strip(),
+                        }
+                        if not visual_preset:
+                            visual_preset = "motion_stat_card"
+
+                if not visual_preset:
+                    if tpl in LHOPLAY_VISUAL_PRESETS:
+                        visual_preset = tpl
+                    elif tpl == "prop_closeup":
+                        visual_preset = "prop_badge_side"
+                    elif len(on_screen_ids) >= 2 and ltype == "dialogue":
+                        visual_preset = "two_shot_punch"
+                    elif line_prop:
+                        visual_preset = "prop_badge_side"
+                    elif li == 0:
+                        visual_preset = "wide_pan_ltr"
+                    else:
+                        visual_preset = "wide_pan_rtl" if (li % 2 == 1) else "pull_out_reveal"
+
+                beat_rec: Dict[str, Any] = {
+                    "line_index": li,
+                    "prop_id": line_prop,
+                    "prop_position": "badge_side" if (visual_preset == "prop_badge_side" and line_prop) else prop_pos,
+                    "character_events": char_events,
+                    "exited_chars": sorted(exited_set),
+                    "upcoming_speakers": sorted(upcoming_here),
+                    "pip_speaker": pip_speaker,
+                    "emotion_overrides": emo_overrides,
+                    "camera_motion": cam_motion,
+                    "camera_preset": cam_preset,
+                    "visual_preset": visual_preset,
+                }
+                if flux_prompt:
+                    beat_rec["flux_prompt"] = flux_prompt
+                if stat_card:
+                    beat_rec["stat_card"] = stat_card
+                beats.append(beat_rec)
 
             shots_plan[shot_id] = {
                 "shot_id": shot_id,
                 "primary_prop": primary_prop,
                 "suppress_calendar_svg": suppress_calendar_svg,
+                "beat_directives": [dict(b) for b in (sh.get("beat_directives") or []) if isinstance(b, dict)],
                 "beats": beats,
             }
 
+    try:
+        eff_flux_budget = max(0, min(20, int(float(bible.get("flux_insert_budget", DEFAULT_FLUX_INSERT_BUDGET)))))
+    except (TypeError, ValueError):
+        eff_flux_budget = DEFAULT_FLUX_INSERT_BUDGET
+    try:
+        eff_pace_sec = max(2.5, min(10.0, float(bible.get("camera_pace_sec", DEFAULT_CAMERA_PACE_SEC))))
+    except (TypeError, ValueError):
+        eff_pace_sec = DEFAULT_CAMERA_PACE_SEC
+
     return {
-        "version": "1.0",
+        "version": "2.0",
         "source": "offline_heuristic",
+        "director_meta": {
+            "director_style": str(bible.get("director_style") or "lhoplay_hybrid").strip(),
+            "flux_insert_budget": eff_flux_budget,
+            "camera_pace_sec": eff_pace_sec,
+            "director_notes": str(bible.get("director_notes") or "").strip(),
+        },
         "inventory_summary": {
             "backgrounds": len(inventory.get("backgrounds") or []),
             "characters": len(inventory.get("characters") or {}),
@@ -904,6 +984,9 @@ def sanitize_visual_plan(
                 cam_p = str(base_b.get("camera_preset") or "medium")
 
             dyn_bg = str(lb.get("dynamic_bg") or base_b.get("dynamic_bg") or "").strip().lower()
+            v_preset = str(lb.get("visual_preset") or base_b.get("visual_preset") or "").strip().lower()
+            if v_preset and v_preset not in LHOPLAY_VISUAL_PRESETS:
+                v_preset = str(base_b.get("visual_preset") or "")
 
             beat_out: Dict[str, Any] = {
                 "line_index": li,
@@ -915,15 +998,21 @@ def sanitize_visual_plan(
                 "emotion_overrides": emo_ovr,
                 "camera_motion": cam_m,
                 "camera_preset": cam_p,
+                "visual_preset": v_preset,
             }
             if dyn_bg:
                 beat_out["dynamic_bg"] = dyn_bg
+            if base_b.get("flux_prompt"):
+                beat_out["flux_prompt"] = str(base_b["flux_prompt"])
+            if base_b.get("stat_card"):
+                beat_out["stat_card"] = dict(base_b["stat_card"])
             sanitized_beats.append(beat_out)
 
         merged_shots[shot_id] = {
             "shot_id": shot_id,
             "primary_prop": primary_prop,
             "suppress_calendar_svg": suppress_cal,
+            "beat_directives": list(base_shot.get("beat_directives") or []),
             "beats": sanitized_beats,
         }
 
@@ -931,11 +1020,265 @@ def sanitize_visual_plan(
         return baseline
 
     return {
-        "version": "1.0",
+        "version": "2.0",
         "source": source,
+        "director_meta": dict(baseline.get("director_meta") or {}),
         "inventory_summary": baseline["inventory_summary"],
         "shots": merged_shots,
     }
+
+
+_RECURRING_FACE_STRIP_RE = re.compile(
+    r"\b(?:pete|may|ton|kru_somchai|mom|pond|pond_ceo|pond_student|mint|je_nuch|hia_krit|jet|bank|tutor_nat|"
+    r"portrait|face|faces|headshot|selfie|close-?up\s+face)\b",
+    re.IGNORECASE,
+)
+
+
+def build_safe_flux_broll_prompt(raw_prompt: str, shot: Optional[Dict[str, Any]] = None) -> str:
+    """
+    Build a 100% English, AGENTS.md-compliant 16:9 B-roll prompt for Cloudflare FLUX (`flux_insert`):
+    - Strictly hands, props, low-angle doors/shoes, silhouettes, exteriors, or environment details.
+    - NEVER depicts recurring main character faces/portraits.
+    - Strips any Thai characters and always ends with `, no character faces, no text, no watermark, no letters`.
+    """
+    cleaned = re.sub(r"[\u0E00-\u0E7F]+", " ", str(raw_prompt or ""))
+    cleaned = _RECURRING_FACE_STRIP_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"\b(?:8k|masterpiece|ultra\s*detailed|best\s*quality)\b", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.;:-")
+
+    if len(cleaned) < 12:
+        bg_words = str((shot or {}).get("bg") or "modern interior").replace("_", " ").strip()
+        props_list = [str(p).replace("_", " ").strip() for p in ((shot or {}).get("props") or []) if p]
+        subject = (
+            f"close-up of hands interacting with {props_list[0]} on a desk inside {bg_words}"
+            if props_list
+            else f"low-angle cinematic establishing insert of {bg_words}, dramatic doorway light and architectural details"
+        )
+        cleaned = subject
+
+    return (
+        f"Korean webtoon 2D painterly cinema 16:9 B-roll insert, {cleaned}, "
+        f"atmospheric depth lighting, hands props environment or silhouette framing only, "
+        f"no character faces, no text, no watermark, no letters"
+    )
+
+
+def hydrate_flux_insert_broll(
+    visual_plan: Dict[str, Any],
+    bible: Dict[str, Any],
+    manifest: Dict[str, Any],
+    asset_root: Path,
+    *,
+    output_dir: Optional[Path] = None,
+    flux_budget: Optional[int] = None,
+    cf_generate_fn: Optional[Any] = None,
+) -> List[str]:
+    """
+    Generate live 16:9 B-roll images for `flux_insert` beats using ONLY the free Cloudflare FLUX Pool
+    (`USE_PAID_IMAGE=false` strictly enforced — zero paid image API calls).
+    - Respects `FLUX_Insert_Budget` (from `Story_Queue` col N / `script.md` header / `director_meta`).
+    - On any CF error, missing `CF_ACCOUNTS`, or exhausted budget, gracefully downgrades that beat
+      from `flux_insert` to `prop_badge_side` (scene BG + compact side prop badge) — NEVER crashes.
+    """
+    if not isinstance(visual_plan, dict) or not isinstance(visual_plan.get("shots"), dict):
+        return []
+
+    # Strictly enforce free-only image generation
+    os.environ["USE_PAID_IMAGE"] = "false"
+
+    dir_meta = visual_plan.get("director_meta") or {}
+    if flux_budget is None:
+        try:
+            eff_budget = max(0, min(20, int(float(dir_meta.get("flux_insert_budget", DEFAULT_FLUX_INSERT_BUDGET)))))
+        except (TypeError, ValueError):
+            eff_budget = DEFAULT_FLUX_INSERT_BUDGET
+    else:
+        eff_budget = max(0, min(20, int(flux_budget)))
+
+    shot_lookup: Dict[str, Dict[str, Any]] = {}
+    for ch in bible.get("chapters") or []:
+        for sh in ch.get("shots") or []:
+            sid = str(sh.get("shot_id") or "").strip()
+            if sid:
+                shot_lookup[sid] = sh
+
+    gen_fn = cf_generate_fn
+    if gen_fn is None and eff_budget > 0 and os.environ.get("CF_ACCOUNTS", "").strip():
+        try:
+            import sys as _sys
+            from . import REPO_ROOT
+
+            sc_dir = str(REPO_ROOT / "scripts")
+            if sc_dir not in _sys.path:
+                _sys.path.insert(0, sc_dir)
+            import shared_media_core as smc
+
+            gen_fn = smc.generate_cf_flux_only
+        except Exception:
+            gen_fn = None
+
+    broll_dir = (Path(output_dir) / "_flux_broll") if output_dir is not None else (Path(asset_root) / "backgrounds" / "_flux_broll")
+    bg_list = manifest.setdefault("backgrounds", [])
+    existing_bg_ids = {str(b.get("id") or "") for b in bg_list if isinstance(b, dict)}
+    generated_ids: List[str] = []
+    used_count = 0
+
+    for sid, sp in (visual_plan.get("shots") or {}).items():
+        if not isinstance(sp, dict):
+            continue
+        sh_src = shot_lookup.get(sid) or {}
+        targets: List[Tuple[Dict[str, Any], str]] = []
+        if str(sp.get("visual_preset") or "").strip().lower() == "flux_insert":
+            targets.append((sp, f"flux_broll_{sid}"))
+        for b_idx, beat in enumerate(sp.get("beats") or []):
+            if isinstance(beat, dict) and str(beat.get("visual_preset") or "").strip().lower() == "flux_insert":
+                targets.append((beat, f"flux_broll_{sid}_b{b_idx:02d}"))
+
+        for target_obj, broll_id in targets:
+            dest = broll_dir / f"{broll_id}.jpg"
+            ok = False
+
+            if dest.is_file() and dest.stat().st_size > 4000:
+                ok = True
+            elif used_count < eff_budget and gen_fn is not None:
+                safe_prompt = build_safe_flux_broll_prompt(str(target_obj.get("flux_prompt") or ""), shot=sh_src)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    ok = bool(gen_fn(safe_prompt, dest, target_size=(1280, 720)))
+                    if ok and dest.is_file() and dest.stat().st_size > 1000:
+                        used_count += 1
+                    else:
+                        ok = False
+                except Exception as ex:
+                    print(f"⚠️ [Mode 12 FLUX B-Roll] {broll_id} CF error -> graceful fallback to prop_badge_side: {str(ex)[:80]}", flush=True)
+                    ok = False
+
+            if ok and dest.is_file():
+                rel_path = os.path.relpath(dest.resolve(), Path(asset_root).resolve()).replace("\\", "/")
+                if broll_id not in existing_bg_ids:
+                    bg_list.append({"id": broll_id, "path": rel_path, "source": "cf_flux_broll_free"})
+                    existing_bg_ids.add(broll_id)
+                target_obj["flux_broll_id"] = broll_id
+                target_obj["dynamic_bg"] = broll_id
+                generated_ids.append(broll_id)
+                print(f"🎨 [Mode 12 FLUX B-Roll] Hydrated free 16:9 insert '{broll_id}' -> {rel_path}", flush=True)
+            else:
+                # Graceful fallback: downgrade to scene BG + compact side prop badge (never blank/crash)
+                target_obj["visual_preset"] = "prop_badge_side"
+                target_obj["flux_fallback"] = "prop_badge_side"
+                if target_obj.get("prop_id") or target_obj.get("primary_prop"):
+                    target_obj["prop_position"] = "badge_side"
+                print(f"ℹ️ [Mode 12 FLUX B-Roll] '{broll_id}' unavailable -> fallback to BG + prop_badge_side", flush=True)
+
+    return generated_ids
+
+
+def build_anti_ppt_visual_beats(
+    shot: Dict[str, Any],
+    shot_plan: Optional[Dict[str, Any]] = None,
+    *,
+    camera_pace_sec: float = DEFAULT_CAMERA_PACE_SEC,
+) -> List[Dict[str, Any]]:
+    """
+    Enforce Anti-PPT pacing by slicing any shot into timed 3.0–5.0s visual beats:
+    1. Respects explicit `> BEAT [t=... | mode=... | cam=...]` directives first.
+    2. For long dialogue/narration shots without explicit timestamps, subdivides into
+       clean 3–5s beats rotating LHOPLAY visual presets (`two_shot_punch`, `wide_pan_ltr`,
+       `wide_pan_rtl`, `pull_out_reveal`, `prop_badge_side`, `motion_stat_card`, `silhouette_mystery`)
+       so the stage NEVER freezes statically like a PowerPoint slide.
+    """
+    start_s = float(shot.get("start_sec", 0.0))
+    end_s = float(shot.get("end_sec", start_s + float(shot.get("duration_sec", 3.5))))
+    dur = max(0.5, end_s - start_s)
+    pace = max(3.0, min(5.0, float(camera_pace_sec or DEFAULT_CAMERA_PACE_SEC)))
+
+    tpl = str(shot.get("template") or "two_shot_dialogue").strip().lower()
+    chars = shot.get("characters") or []
+    plan_beats = list((shot_plan or {}).get("beats") or [])
+    beat_dirs = list((shot_plan or {}).get("beat_directives") or shot.get("beat_directives") or [])
+    cues = list(shot.get("speaker_cues") or [])
+
+    # 1) Explicit timestamped `> BEAT [t=...]` directives take highest priority
+    timed_dirs = [b for b in beat_dirs if isinstance(b, dict) and b.get("t_start") is not None]
+    if timed_dirs:
+        timed_dirs.sort(key=lambda b: float(b["t_start"]))
+        out_beats: List[Dict[str, Any]] = []
+        for idx, bd in enumerate(timed_dirs):
+            rel_st = max(0.0, float(bd["t_start"]))
+            if bd.get("t_end") is not None:
+                rel_en = min(dur, max(rel_st + 0.5, float(bd["t_end"])))
+            elif idx + 1 < len(timed_dirs):
+                rel_en = min(dur, max(rel_st + 0.5, float(timed_dirs[idx + 1]["t_start"])))
+            else:
+                rel_en = dur
+            mode_p = str(bd.get("mode") or "").strip().lower()
+            if mode_p not in LHOPLAY_VISUAL_PRESETS:
+                mode_p = tpl if tpl in LHOPLAY_VISUAL_PRESETS else ("two_shot_punch" if len(chars) >= 2 else "wide_pan_ltr")
+            # Check if hydrated flux_broll_id exists on matching line beat
+            matched_pb = plan_beats[min(idx, len(plan_beats) - 1)] if plan_beats else {}
+            if mode_p == "flux_insert" and not matched_pb.get("flux_broll_id"):
+                mode_p = "prop_badge_side"
+            vb: Dict[str, Any] = {
+                "start_sec": round(start_s + rel_st, 3),
+                "end_sec": round(start_s + rel_en, 3),
+                "visual_preset": mode_p,
+                "camera_motion": str(bd.get("cam") or matched_pb.get("camera_motion") or "slow_push"),
+            }
+            if matched_pb.get("flux_broll_id"):
+                vb["flux_broll_id"] = str(matched_pb["flux_broll_id"])
+            if bd.get("prop"):
+                vb["prop_id"] = str(bd["prop"])
+            if any(bd.get(k) for k in ("stat_label", "stat_value", "stat_from", "stat_to")):
+                vb["stat_card"] = {
+                    "label": str(bd.get("stat_label") or bd.get("caption") or "").strip(),
+                    "value": str(bd.get("stat_value") or "").strip(),
+                    "from": str(bd.get("stat_from") or "").strip(),
+                    "to": str(bd.get("stat_to") or "").strip(),
+                    "unit": str(bd.get("stat_unit") or "").strip(),
+                }
+            out_beats.append(vb)
+        if out_beats:
+            return out_beats
+
+    # 2) Build per-beat windows capped at `pace` (3.0–5.0s) so no long beat ever goes static
+    if len(chars) >= 2:
+        cycle = ("two_shot_punch", "wide_pan_ltr", "two_shot_punch", "pull_out_reveal", "wide_pan_rtl")
+    elif tpl == "prop_closeup" or (shot.get("props") or []):
+        cycle = ("prop_badge_side", "wide_pan_ltr", "prop_badge_side", "pull_out_reveal")
+    else:
+        cycle = ("wide_pan_ltr", "pull_out_reveal", "wide_pan_rtl", "prop_badge_side")
+
+    n_beats = max(1, int(round(dur / pace)))
+    if dur > pace * 1.15 and n_beats < 2:
+        n_beats = 2
+    seg_dur = dur / float(n_beats)
+
+    visual_beats: List[Dict[str, Any]] = []
+    for i in range(n_beats):
+        b_st = start_s + i * seg_dur
+        b_en = end_s if i == n_beats - 1 else (start_s + (i + 1) * seg_dur)
+        pb = plan_beats[min(i, len(plan_beats) - 1)] if plan_beats else {}
+        cue = cues[min(i, len(cues) - 1)] if cues else {}
+        preset = str(pb.get("visual_preset") or "").strip().lower()
+        if preset not in LHOPLAY_VISUAL_PRESETS or (i > 0 and visual_beats and preset == visual_beats[-1]["visual_preset"] and preset != "flux_insert"):
+            preset = cycle[i % len(cycle)]
+        if preset == "flux_insert" and not pb.get("flux_broll_id"):
+            preset = "prop_badge_side"
+        vb_item: Dict[str, Any] = {
+            "start_sec": round(b_st, 3),
+            "end_sec": round(b_en, 3),
+            "visual_preset": preset,
+            "camera_motion": str(pb.get("camera_motion") or cue.get("camera_motion") or ("slow_push" if i % 2 == 0 else "gentle_pan")),
+        }
+        if pb.get("flux_broll_id"):
+            vb_item["flux_broll_id"] = str(pb["flux_broll_id"])
+        if pb.get("prop_id"):
+            vb_item["prop_id"] = str(pb["prop_id"])
+        if pb.get("stat_card"):
+            vb_item["stat_card"] = dict(pb["stat_card"])
+        visual_beats.append(vb_item)
+    return visual_beats
 
 
 def plan_episode_visuals(
@@ -1018,12 +1361,19 @@ def apply_visual_plan_to_chapter(
     """
     Merge `visual_plan` choreography cues onto a chapter timeline so `template.html` and
     `scene_renderer.py` stage real `04_props/*.png` per line, animate character exits,
-    display off-screen PiP speakers, swap per-line emotions, and drive camera motion.
+    display off-screen PiP speakers, swap per-line emotions, drive LHOPLAY visual presets,
+    and enforce Anti-PPT 3–5s visual beats.
     """
     if not visual_plan or not isinstance(visual_plan.get("shots"), dict):
         return chapter_timeline
 
     shots_map = visual_plan["shots"]
+    dir_meta = visual_plan.get("director_meta") or {}
+    try:
+        pace_sec = float(dir_meta.get("camera_pace_sec", DEFAULT_CAMERA_PACE_SEC))
+    except (TypeError, ValueError):
+        pace_sec = DEFAULT_CAMERA_PACE_SEC
+
     out = dict(chapter_timeline)
     updated_shots: List[Dict[str, Any]] = []
 
@@ -1083,10 +1433,18 @@ def apply_visual_plan_to_chapter(
                     cue["camera_motion"] = str(beat["camera_motion"])
                 if beat.get("camera_preset"):
                     cue["camera_preset"] = str(beat["camera_preset"])
+                if beat.get("visual_preset"):
+                    cue["visual_preset"] = str(beat["visual_preset"])
+                if beat.get("flux_broll_id"):
+                    cue["flux_broll_id"] = str(beat["flux_broll_id"])
+                if beat.get("stat_card"):
+                    cue["stat_card"] = dict(beat["stat_card"])
                 if beat.get("dynamic_bg"):
                     cue["dynamic_bg"] = str(beat["dynamic_bg"])
             sh_copy["speaker_cues"] = cues
 
+        # Attach Anti-PPT 3–5s visual beats timeline
+        sh_copy["visual_beats"] = build_anti_ppt_visual_beats(sh_copy, sp, camera_pace_sec=pace_sec)
         updated_shots.append(sh_copy)
 
     out["shots"] = updated_shots

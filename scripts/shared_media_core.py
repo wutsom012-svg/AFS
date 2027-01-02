@@ -1646,4 +1646,97 @@ def select_bgm_for_mood(
     return None
 
 
+# ---------------------------------------------------------------------------
+# Shared Core Bridge: Per-Character Block TTS, 190Hz Male Pitch Gate & Thai Word-Boundary Wrapper
+# Safe, 100% backward-compatible re-exports from `engine/shared_voice_sub.py` for Modes 01-12.
+# ---------------------------------------------------------------------------
+try:
+    _REPO_ROOT_STR = str(Path(__file__).resolve().parent.parent)
+    if _REPO_ROOT_STR not in sys.path:
+        sys.path.insert(0, _REPO_ROOT_STR)
+    from engine.shared_voice_sub import (  # noqa: E402, F401
+        DEEPER_MALE_RETRY_VOICES,
+        DEFAULT_VOICE_MODE,
+        MALE_PITCH_GATE_MAX_HZ,
+        measure_thai_visual_width,
+        resolve_grounded_male_retry_voices,
+        resolve_male_f0_ceiling,
+        slice_block_audio_to_cues,
+        split_thai_subtitle_lines,
+        synthesize_speaker_block_with_fallback,
+        tokenize_thai_words_safe,
+        trim_thai_phrase_word_safe,
+        wrap_thai_card_title,
+        wrap_thai_subtitle_lines,
+    )
+except Exception:  # pragma: no cover
+    MALE_PITCH_GATE_MAX_HZ = 190.0
+    DEEPER_MALE_RETRY_VOICES = ("Charon", "Orus")
+    DEFAULT_VOICE_MODE = "PER_CHAR_BLOCK"
+
+
+def gemini_tts_with_pitch_fallback(
+    text_th: str,
+    voice_name: str,
+    out_wav: Path,
+    *,
+    expected_gender: str = "",
+    male_f0_max_hz: Optional[float] = None,
+    keys: Optional[List[str]] = None,
+    models: Tuple[str, ...] = ("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"),
+    temperature: float = 0.2,
+    timeout: int = 32,
+    min_bytes: int = 4000,
+    max_keys: int = 8,
+    allow_paid_fallback: bool = True,
+) -> Tuple[bool, str]:
+    """
+    Shared-core wrapper around `gemini_tts_with_cooldown` adding the 190Hz Male Pitch Gate
+    and automatic deeper male voice fallback (`Charon` -> `Orus`) on pitch drift.
+    Returns `(ok, effective_voice_name)`.
+    """
+    gender = str(expected_gender or "").strip().lower()
+    ceiling_hz = (
+        float(male_f0_max_hz)
+        if male_f0_max_hz is not None
+        else resolve_male_f0_ceiling(default_hz=MALE_PITCH_GATE_MAX_HZ)
+    )
+    voice_candidates = [voice_name]
+    if gender == "male":
+        voice_candidates.extend(resolve_grounded_male_retry_voices(voice_name, max_retries=2))
+
+    last_voice = voice_name
+    for attempt_idx, cand_voice in enumerate(voice_candidates):
+        last_voice = cand_voice
+        ok = gemini_tts_with_cooldown(
+            text_th=text_th,
+            voice_name=cand_voice,
+            out_wav=out_wav,
+            keys=keys,
+            models=models,
+            temperature=temperature,
+            timeout=timeout,
+            min_bytes=min_bytes,
+            max_keys=max_keys,
+            allow_paid_fallback=allow_paid_fallback,
+        )
+        if not ok:
+            continue
+        if gender != "male" or attempt_idx >= len(voice_candidates) - 1:
+            return True, cand_voice
+        try:
+            import audiobook_qc_agent as _aqc
+
+            f0 = _aqc.estimate_median_f0_hz(Path(out_wav))
+            if f0 <= 0.0 or f0 <= ceiling_hz:
+                return True, cand_voice
+            print(
+                f"  ⚠️ [Core Pitch Gate] '{cand_voice}' F0={f0:.1f}Hz > {ceiling_hz:.1f}Hz -> switching to deeper voice",
+                flush=True,
+            )
+        except Exception:
+            return True, cand_voice
+    return Path(out_wav).is_file() and Path(out_wav).stat().st_size > min_bytes, last_voice
+
+
 

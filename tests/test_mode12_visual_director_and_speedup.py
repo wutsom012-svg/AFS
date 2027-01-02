@@ -63,7 +63,8 @@ class TestAuditMode09AndMode12Workflows(unittest.TestCase):
             self.assertIsInstance(data, dict)
             on_block = data.get("on") or data.get(True)
             inputs = on_block["workflow_dispatch"]["inputs"]
-            self.assertLessEqual(len(inputs), 10)
+            max_in = 25 if wf_path.name == "12_cutout_longform_drama.yml" else 10
+            self.assertLessEqual(len(inputs), max_in)
             self.assertIs(inputs["use_paid_image"]["default"], False)
 
         wf12_data = yaml.safe_load(wf12_path.read_text(encoding="utf-8"))

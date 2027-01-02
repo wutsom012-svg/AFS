@@ -18,7 +18,7 @@ import math
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 try:
     from PIL import Image
@@ -29,6 +29,13 @@ try:
     from playwright.sync_api import sync_playwright
 except ImportError:
     sync_playwright = None  # type: ignore[assignment]
+
+from engine.shared_voice_sub import (
+    tokenize_thai_words_safe,
+    trim_thai_phrase_word_safe,
+    wrap_thai_card_title,
+    wrap_thai_subtitle_lines,
+)
 
 from . import ENGINE_DIR
 
@@ -354,7 +361,30 @@ def _collect_chapter_asset_urls(chapter: Dict[str, Any], manifest: Dict[str, Any
                         "style_prompt": f"Korean webtoon paper-cutout Thai drama character '{cid}' expression '{emo}', clean transparent PNG with thin 3px paper rim",
                     }
                 )
-        # Preload every mid-shot emotion sprite, PiP portrait, emotion override, and dynamic per-line prop
+        # Preload FLUX 16:9 B-roll insert image if attached to the shot
+        flux_bid = str(sh.get("flux_broll_id") or "").strip()
+        if flux_bid:
+            norm_fb = normalize_bg_id(flux_bid) or flux_bid
+            if flux_bid in bg_map:
+                urls.add(bg_map[flux_bid])
+            elif norm_fb in bg_map:
+                urls.add(bg_map[norm_fb])
+        # Preload every mid-shot visual_beat dynamic BG / FLUX B-roll / active prop
+        for vb in sh.get("visual_beats") or []:
+            if not isinstance(vb, dict):
+                continue
+            for bg_key in ("flux_broll_id", "dynamic_bg"):
+                vb_bg = str(vb.get(bg_key) or "").strip()
+                if vb_bg:
+                    norm_vb = normalize_bg_id(vb_bg) or vb_bg
+                    if vb_bg in bg_map:
+                        urls.add(bg_map[vb_bg])
+                    elif norm_vb in bg_map:
+                        urls.add(bg_map[norm_vb])
+            vb_prop = str(vb.get("active_prop") or "").strip()
+            if vb_prop and vb_prop in prop_map:
+                urls.add(prop_map[vb_prop])
+        # Preload every mid-shot emotion sprite, PiP portrait, emotion override, and dynamic per-line prop/BG
         for cue in list(sh.get("lines") or []) + list(sh.get("speaker_cues") or []):
             if not isinstance(cue, dict):
                 continue
@@ -365,6 +395,13 @@ def _collect_chapter_asset_urls(chapter: Dict[str, Any], manifest: Dict[str, Any
             ap = str(cue.get("active_prop") or "").strip()
             if ap and ap in prop_map:
                 urls.add(prop_map[ap])
+            dyn_bg = str(cue.get("dynamic_bg") or "").strip()
+            if dyn_bg:
+                norm_db = normalize_bg_id(dyn_bg) or dyn_bg
+                if dyn_bg in bg_map:
+                    urls.add(bg_map[dyn_bg])
+                elif norm_db in bg_map:
+                    urls.add(bg_map[norm_db])
             pip_sp = cue.get("pip_speaker")
             if isinstance(pip_sp, dict) and pip_sp.get("id"):
                 pid_c = str(pip_sp["id"]).strip()
@@ -429,11 +466,12 @@ def derive_dynamic_prop_caption(
     shot: Dict[str, Any],
     *,
     chapter_title: str = "",
-) -> Dict[str, str]:
+) -> Dict[str, Any]:
     """
-    Build a context-specific `prop_closeup` side-card (`tag`, `headline`, `subline`)
-    from the shot's props, narration lines, and background — NEVER hardcoding
-    `"เหลืออีก 30 วัน"` across unrelated shots (`ch01_s02`, `ch02_s04`, `ch03_s02`).
+    Build a context-specific `prop_closeup` / `prop_badge_side` card (`tag`, `headline`,
+    `headline_font_px`, `subline`) from the shot's props, narration lines, and background —
+    NEVER hardcoding `"เหลืออีก 30 วัน"` across unrelated shots and NEVER clipping Thai card
+    titles or sublines mid-word.
     """
     import re as _re
 
@@ -442,12 +480,39 @@ def derive_dynamic_prop_caption(
         s = _re.sub(r"\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?", " ", s)
         return _re.sub(r"\s{2,}", " ", s).strip()
 
+    def _word_safe_subline(cand_text: str, max_chars: int = 56) -> str:
+        if len(cand_text) <= max_chars:
+            return cand_text
+        units = tokenize_thai_words_safe(cand_text)
+        acc: List[str] = []
+        acc_len = 0
+        for u in units:
+            if acc and (acc_len + len(u)) > max_chars:
+                break
+            if not acc and len(u) > max_chars:
+                # Single unbroken token longer than max_chars (e.g. repeated char run): safe cut
+                cut = u[:max_chars]
+                if " " in cut[14:]:
+                    cut = cut.rsplit(" ", 1)[0]
+                cut = _re.sub(r"[\u0E31\u0E34-\u0E3A\u0E47-\u0E4Eเแโใไ]+$", "", cut.rstrip()).strip()
+                return (cut or u[:max_chars].strip()) + "…"
+            acc.append(u)
+            acc_len += len(u)
+        out_s = "".join(acc).rstrip()
+        out_s = _re.sub(r"[\u0E31\u0E34-\u0E3A\u0E47-\u0E4Eเแโใไ]+$", "", out_s).strip()
+        if not out_s:
+            out_s = trim_thai_phrase_word_safe(cand_text, max_visual_width=float(max_chars), ellipsis="")
+        return out_s if out_s == cand_text else f"{out_s}…"
+
     existing = shot.get("prop_caption")
     if isinstance(existing, dict) and any(_strip_card_markup(existing.get(k)) for k in ("tag", "headline", "subline")):
+        hl_raw = _strip_card_markup(existing.get("headline"))
+        fitted = wrap_thai_card_title(hl_raw, max_line_width=20.0, max_lines=2, base_font_px=40, min_font_px=24)
         return {
             "tag": _strip_card_markup(existing.get("tag")),
-            "headline": _strip_card_markup(existing.get("headline")),
-            "subline": _strip_card_markup(existing.get("subline")),
+            "headline": fitted["text"] or hl_raw,
+            "headline_font_px": int(fitted["font_px"]),
+            "subline": _word_safe_subline(_strip_card_markup(existing.get("subline")), max_chars=56),
         }
 
     props = [str(p or "").strip().lower() for p in (shot.get("props") or []) if str(p or "").strip()]
@@ -510,26 +575,25 @@ def derive_dynamic_prop_caption(
     elif chapter_title:
         clean_ch = _re.sub(r"^บทที่\s*\d+\s*[:：\-]?\s*", "", str(chapter_title)).strip()
         if clean_ch:
-            headline = clean_ch[:24]
+            # Never clip Thai titles mid-word with [:24]; wrap & auto-scale cleanly instead
+            headline = clean_ch
 
     # Build crisp subline directly from the shot's first narration sentence (unique per shot!)
     subline = ""
     if combined:
         first_part = _re.split(r"\s{2,}|(?<=[\u0E00-\u0E7F])\s+(?=(?:แต่|และ|เพราะ|ส่วน|รอบนี้|สามบทนี้))", combined)[0].strip()
         cand = first_part if len(first_part) >= 14 else combined
-        if len(cand) > 56:
-            # Trim cleanly at last space in cut[14:] if available, and strip dangling Thai combining/leading marks
-            cut = cand[:56]
-            if " " in cut[14:]:
-                cut = cut.rsplit(" ", 1)[0]
-            cut = _re.sub(r"[\u0E31\u0E34-\u0E3A\u0E47-\u0E4Eเแโใไ]+$", "", cut.rstrip()).strip()
-            subline = (cut or cand[:56].strip()) + "…"
-        else:
-            subline = cand
+        subline = _word_safe_subline(cand, max_chars=56)
     if not subline:
         subline = default_hl
 
-    return {"tag": tag, "headline": headline, "subline": subline}
+    fitted_hl = wrap_thai_card_title(headline, max_line_width=20.0, max_lines=2, base_font_px=40, min_font_px=24)
+    return {
+        "tag": tag,
+        "headline": fitted_hl["text"] or headline,
+        "headline_font_px": int(fitted_hl["font_px"]),
+        "subline": subline,
+    }
 
 
 def prepare_stage_chapter_payload(
@@ -541,8 +605,9 @@ def prepare_stage_chapter_payload(
     Ensure every shot passed into `template.html` has an explicit per-line `speaker_cues`
     timeline (`active_speaker`, `type`, `emotion`, `framing`, `emotion_fx`, `start_sec`, `end_sec`)
     plus optional AI Visual Director choreography (`active_prop`, `character_events`, `exited_chars`,
-    `pip_speaker`, `emotion_overrides`, `camera_motion`, `suppress_calendar_svg`), and dynamic
-    per-shot `prop_caption` metadata for `prop_closeup` shots.
+    `pip_speaker`, `emotion_overrides`, `camera_motion`, `suppress_calendar_svg`, `visual_preset`,
+    `visual_beats`, `flux_broll_id`, `stat_card`), and dynamic per-shot `prop_caption` metadata
+    for `prop_closeup` / `prop_badge_side` shots.
     """
     if visual_plan:
         from .visual_director import apply_visual_plan_to_chapter
@@ -555,8 +620,25 @@ def prepare_stage_chapter_payload(
     for sh in chapter_timeline.get("shots", []):
         sh_copy = dict(sh)
         tpl = str(sh_copy.get("template") or "two_shot_dialogue").strip().lower()
-        if tpl == "prop_closeup":
+        vpreset = str(sh_copy.get("visual_preset") or "").strip().lower()
+        if tpl in ("prop_closeup", "prop_badge_side") or vpreset == "prop_badge_side":
             sh_copy["prop_caption"] = derive_dynamic_prop_caption(sh_copy, chapter_title=ch_title)
+        # Ensure subtitles are cleanly wrapped on Thai word boundaries (<= 2 lines per cue)
+        raw_subs = sh_copy.get("subtitles") or []
+        if raw_subs:
+            norm_subs: List[Dict[str, Any]] = []
+            for sub in raw_subs:
+                if not isinstance(sub, dict):
+                    continue
+                s_copy = dict(sub)
+                raw_txt = str(s_copy.get("display_text") or s_copy.get("text") or "").strip()
+                if raw_txt and "\n" not in raw_txt and len(raw_txt) > 36:
+                    wrapped = wrap_thai_subtitle_lines(raw_txt, max_line_width=28.0, max_lines=2)
+                    if wrapped:
+                        s_copy["text"] = wrapped[0]
+                        s_copy["display_text"] = wrapped[0]
+                norm_subs.append(s_copy)
+            sh_copy["subtitles"] = norm_subs
         chars = sh_copy.get("characters") or []
         char_count = len(chars)
         cues = sh_copy.get("speaker_cues")
@@ -946,8 +1028,247 @@ def render_chapter_mp4(
     return out_mp4
 
 
-def _render_chapter_worker(task: Dict[str, Any]) -> str:
-    """Top-level picklable worker rendering 1 chapter MP4 inside its own Playwright Chromium instance."""
+SHOT_CACHE_DIRNAME = "_shot_cache"
+RESOLVED_MANIFEST_FILENAME = "resolved_manifest.json"
+
+
+def compute_shot_frame_ranges(
+    stage_chapter: Dict[str, Any],
+    fps: int = FPS,
+) -> List[Tuple[str, int, int]]:
+    """
+    Partition `[0, total_frames)` contiguously by shot boundaries so every shot maps to an
+    exact frame slice `(shot_id, start_frame, end_frame)` with zero cumulative drift.
+    """
+    ch_id = int(stage_chapter.get("chapter_id", 1))
+    duration_sec = float(stage_chapter.get("duration_sec", 0.0))
+    total_frames = max(1, int(math.ceil(duration_sec * float(fps))))
+    shots = list(stage_chapter.get("shots") or [])
+    if not shots:
+        return [(f"ch{ch_id:02d}_s01", 0, total_frames)]
+
+    n = len(shots)
+    ranges: List[Tuple[str, int, int]] = []
+    cur = 0
+    for idx, sh in enumerate(shots):
+        sid = str(sh.get("shot_id") or f"ch{ch_id:02d}_s{idx + 1:02d}").strip()
+        if idx == n - 1:
+            end_f = total_frames
+        else:
+            raw_end = int(round(float(sh.get("end_sec", 0.0)) * float(fps)))
+            remaining = n - 1 - idx
+            max_end = max(cur + 1, total_frames - remaining) if total_frames > remaining else total_frames
+            end_f = max(cur + 1, min(max_end, raw_end))
+        if cur >= total_frames:
+            cur = max(0, total_frames - 1)
+            end_f = total_frames
+        ranges.append((sid, cur, max(cur + 1, end_f)))
+        cur = max(cur + 1, end_f)
+    if ranges:
+        last_sid, last_s, _ = ranges[-1]
+        ranges[-1] = (last_sid, last_s, max(last_s + 1, total_frames))
+    return ranges
+
+
+def save_resolved_manifest(
+    shot_cache_dir: Path,
+    *,
+    manifest: Dict[str, Any],
+    chapter_timelines: List[Dict[str, Any]],
+    visual_plan: Optional[Dict[str, Any]] = None,
+    meta: Optional[Dict[str, Any]] = None,
+) -> Path:
+    """Persist resolved episode manifest & shot index for fast `--only-shots` repair reruns."""
+    cache_dir = Path(shot_cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    shots_dir = cache_dir / "shots"
+    shots_dir.mkdir(parents=True, exist_ok=True)
+
+    fps_val = int((meta or {}).get("fps") or FPS)
+    chapters_index: List[Dict[str, Any]] = []
+    for ch in chapter_timelines or []:
+        ch_id = int(ch.get("chapter_id", 1))
+        ch_ranges = compute_shot_frame_ranges(ch, fps=fps_val)
+        chapters_index.append(
+            {
+                "chapter_id": ch_id,
+                "title": str(ch.get("title") or ""),
+                "audio_wav": str(ch.get("audio_wav") or ""),
+                "duration_sec": float(ch.get("duration_sec", 0.0)),
+                "shots": [
+                    {
+                        "shot_id": sid,
+                        "start_frame": sf,
+                        "end_frame": ef,
+                        "clip_path": str(shots_dir / f"{sid}.mp4"),
+                    }
+                    for sid, sf, ef in ch_ranges
+                ],
+            }
+        )
+
+    payload: Dict[str, Any] = {
+        "schema_version": "mode12_shot_cache_v1",
+        "meta": dict(meta or {}),
+        "manifest": manifest,
+        "chapters": chapters_index,
+        "visual_plan_source": str((visual_plan or {}).get("source") or ""),
+    }
+    out_path = cache_dir / RESOLVED_MANIFEST_FILENAME
+    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return out_path
+
+
+def load_resolved_manifest(shot_cache_dir: Path) -> Optional[Dict[str, Any]]:
+    """Load cached `resolved_manifest.json` if present and valid."""
+    p = Path(shot_cache_dir) / RESOLVED_MANIFEST_FILENAME
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _render_shot_clip_on_page(
+    page,
+    start_frame: int,
+    end_frame: int,
+    out_mp4: Path,
+    *,
+    fps: int = FPS,
+    preset: str = DEFAULT_X264_PRESET,
+    jpeg_quality: int = DEFAULT_JPEG_QUALITY,
+) -> Path:
+    """Capture `[start_frame, end_frame)` on an already-initialized Playwright stage into `out_mp4`."""
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg_cmd = build_video_chunk_ffmpeg_cmd(out_mp4=out_mp4, fps=fps, preset=preset)
+    proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
+    assert proc.stdin is not None
+    try:
+        for frame_idx in range(int(start_frame), int(end_frame)):
+            t_sec = frame_idx / float(fps)
+            page.evaluate("(t) => window.__CUTOUT_STAGE__.seek(t)", t_sec)
+            jpg_bytes = page.screenshot(type="jpeg", quality=int(jpeg_quality))
+            proc.stdin.write(jpg_bytes)
+        proc.stdin.close()
+        rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"FFmpeg shot clip {out_mp4.name} [{start_frame}:{end_frame}) failed (rc={rc})")
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise
+    return out_mp4
+
+
+def render_chapter_shots_cached(
+    page,
+    chapter_timeline: Dict[str, Any],
+    manifest: Dict[str, Any],
+    asset_root: Path,
+    out_mp4: Path,
+    shot_cache_dir: Path,
+    *,
+    watermark_handle: str = "@mititamnan",
+    fps: int = FPS,
+    visual_plan: Optional[Dict[str, Any]] = None,
+    preset: str = DEFAULT_X264_PRESET,
+    jpeg_quality: int = DEFAULT_JPEG_QUALITY,
+    reuse_page: bool = False,
+    only_shots_set: Optional[set[str]] = None,
+) -> Tuple[Path, List[str], List[str]]:
+    """
+    Render a chapter shot-by-shot into `<shot_cache_dir>/shots/<shot_id>.mp4` and assemble
+    `out_mp4` via lossless concat + chapter WAV muxing.
+
+    When `only_shots_set` is non-empty, any shot NOT in `only_shots_set` whose cached
+    `<shot_id>.mp4` already exists on disk (`size > 0`) is reused without re-rendering!
+    """
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    shots_dir = Path(shot_cache_dir) / "shots"
+    shots_dir.mkdir(parents=True, exist_ok=True)
+
+    stage_chapter = prepare_stage_chapter_payload(chapter_timeline, visual_plan=visual_plan)
+    shot_ranges = compute_shot_frame_ranges(stage_chapter, fps=fps)
+    audio_wav = Path(stage_chapter["audio_wav"])
+
+    shots_rendered: List[str] = []
+    shots_reused: List[str] = []
+    shot_clips: List[Path] = []
+
+    needs_render: List[Tuple[str, int, int, Path]] = []
+    for sid, sf, ef in shot_ranges:
+        clip_p = shots_dir / f"{sid}.mp4"
+        shot_clips.append(clip_p)
+        sid_low = sid.lower()
+        is_cached = clip_p.is_file() and clip_p.stat().st_size > 0
+        if only_shots_set and (sid_low not in only_shots_set) and is_cached:
+            shots_reused.append(sid)
+        else:
+            needs_render.append((sid, sf, ef, clip_p))
+
+    if needs_render:
+        if page is None:
+            raise RuntimeError(f"Playwright page required to render shots: {[x[0] for x in needs_render]}")
+        asset_base_uri = asset_root.resolve().as_uri()
+        wm_payload = _load_mode12_watermark_payload()
+        if not reuse_page:
+            page.goto(TEMPLATE_PATH.resolve().as_uri(), wait_until="load")
+        urls = _collect_chapter_asset_urls(stage_chapter, manifest, asset_base_uri)
+        _preload_urls_on_page(page, urls)
+        page.evaluate(
+            "(cfg) => window.__CUTOUT_STAGE__.init(cfg)",
+            {
+                "assetBase": asset_base_uri,
+                "manifest": manifest,
+                "chapter": stage_chapter,
+                "watermark": watermark_handle,
+                "watermarkPayload": wm_payload,
+            },
+        )
+        for sid, sf, ef, clip_p in needs_render:
+            _render_shot_clip_on_page(
+                page,
+                sf,
+                ef,
+                clip_p,
+                fps=fps,
+                preset=preset,
+                jpeg_quality=jpeg_quality,
+            )
+            meta_p = shots_dir / f"{sid}.meta.json"
+            meta_p.write_text(
+                json.dumps(
+                    {
+                        "shot_id": sid,
+                        "chapter_id": int(stage_chapter.get("chapter_id", 1)),
+                        "start_frame": sf,
+                        "end_frame": ef,
+                        "fps": int(fps),
+                        "preset": str(preset),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            shots_rendered.append(sid)
+
+    _concat_video_chunks_with_audio(shot_clips, audio_wav, out_mp4, out_mp4.parent)
+    return out_mp4, shots_rendered, shots_reused
+
+
+def _render_chapter_worker(task: Dict[str, Any]) -> Any:
+    """Top-level picklable worker rendering 1 chapter MP4 (with shot-level cache when configured)."""
+    shot_cache_dir = task.get("shot_cache_dir")
+    only_shots_list = task.get("only_shots") or []
+    only_shots_set = {str(s).strip().lower() for s in only_shots_list if str(s).strip()}
+
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             args=[
@@ -959,6 +1280,22 @@ def _render_chapter_worker(task: Dict[str, Any]) -> str:
         context = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}, device_scale_factor=1)
         page = context.new_page()
         try:
+            if shot_cache_dir:
+                out_p, s_ren, s_reu = render_chapter_shots_cached(
+                    page=page,
+                    chapter_timeline=task["chapter_timeline"],
+                    manifest=task["manifest"],
+                    asset_root=Path(task["asset_root"]),
+                    out_mp4=Path(task["out_mp4"]),
+                    shot_cache_dir=Path(shot_cache_dir),
+                    watermark_handle=str(task["watermark_handle"]),
+                    fps=int(task["fps"]),
+                    visual_plan=task.get("visual_plan"),
+                    preset=str(task.get("preset") or DEFAULT_X264_PRESET),
+                    jpeg_quality=int(task.get("jpeg_quality") or DEFAULT_JPEG_QUALITY),
+                    only_shots_set=only_shots_set or None,
+                )
+                return {"out_mp4": str(out_p), "shots_rendered": s_ren, "shots_reused": s_reu}
             out_p = render_chapter_mp4(
                 page=page,
                 chapter_timeline=task["chapter_timeline"],
@@ -1017,25 +1354,15 @@ def _render_frame_chunk_worker(task: Dict[str, Any]) -> str:
                     "watermarkPayload": wm_payload,
                 },
             )
-            ffmpeg_cmd = build_video_chunk_ffmpeg_cmd(out_mp4=out_mp4, fps=fps, preset=preset)
-            proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
-            assert proc.stdin is not None
-            try:
-                for frame_idx in range(start_frame, end_frame):
-                    t_sec = frame_idx / float(fps)
-                    page.evaluate("(t) => window.__CUTOUT_STAGE__.seek(t)", t_sec)
-                    jpg_bytes = page.screenshot(type="jpeg", quality=jpeg_quality)
-                    proc.stdin.write(jpg_bytes)
-                proc.stdin.close()
-                rc = proc.wait()
-                if rc != 0:
-                    raise RuntimeError(f"FFmpeg chunk [{start_frame}:{end_frame}) failed with exit code {rc}")
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
-                raise
+            _render_shot_clip_on_page(
+                page,
+                start_frame,
+                end_frame,
+                out_mp4,
+                fps=fps,
+                preset=preset,
+                jpeg_quality=jpeg_quality,
+            )
             return str(out_mp4)
         finally:
             browser.close()
@@ -1241,19 +1568,48 @@ def render_all_chapters(
     visual_plan: Optional[Dict[str, Any]] = None,
     max_workers: Optional[int] = None,
     preset: str = DEFAULT_X264_PRESET,
+    only_shots: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """
-    Render all chapters (parallelized across up to 4 vCPUs via `ProcessPoolExecutor` with
-    cached resized assets & safe single-process fallback), concatenate losslessly via
-    `ffmpeg -c copy`, render 16:9 thumbnail, and emit `.srt`, YouTube chapters & metadata.
+    Render all chapters with shot-level clip caching (`_shot_cache/shots/chXX_sYY.mp4` +
+    `_shot_cache/resolved_manifest.json`), parallelization across up to 4 vCPUs, and
+    fast selective repair when `only_shots` is provided (re-rendering ONLY targeted shots
+    and losslessly re-concatenating untouched chapters/shots into the final MP4).
     """
     out = Path(output_dir)
     chapters_dir = out / "chapters"
     chapters_dir.mkdir(parents=True, exist_ok=True)
+    shot_cache_dir = out / SHOT_CACHE_DIRNAME
+    shots_dir = shot_cache_dir / "shots"
+    shots_dir.mkdir(parents=True, exist_ok=True)
+
+    only_shots_norm: List[str] = []
+    for raw_sid in only_shots or []:
+        s = str(raw_sid or "").strip().lower()
+        if s and s not in only_shots_norm:
+            only_shots_norm.append(s)
+    only_shots_set = set(only_shots_norm)
 
     # Pre-scale & cache any oversized backgrounds/sprites ONCE before launching Chromium workers
     asset_cache = ShotAssetCache(cache_dir=out / "_asset_cache")
     cached_manifest = asset_cache.prepare_manifest(manifest, asset_root)
+
+    # Persist resolved episode manifest for future selective-repair reruns
+    resolved_manifest_path = save_resolved_manifest(
+        shot_cache_dir,
+        manifest=cached_manifest,
+        chapter_timelines=chapter_timelines,
+        visual_plan=visual_plan,
+        meta={
+            "slug": slug,
+            "title": title,
+            "fps": int(fps),
+            "preset": str(preset),
+            "watermark_handle": watermark_handle,
+            "target_minutes": int(target_minutes),
+            "episode_tag": episode_tag,
+        },
+    )
 
     total_shots = sum(len(ch.get("shots") or []) for ch in chapter_timelines)
     workers = resolve_render_workers(
@@ -1262,15 +1618,47 @@ def render_all_chapters(
         requested_workers=max_workers,
     )
 
-    chapter_mp4s: List[Path] = []
     thumb_path = out / f"{slug}_thumb.jpg"
     thumb_badge = resolve_thumbnail_badge(target_minutes=target_minutes, episode_tag=episode_tag)
-    used_parallel = False
+    shots_rendered: List[str] = []
+    shots_reused: List[str] = []
+    chapter_mp4_by_id: Dict[int, Path] = {}
+    chapters_to_render: List[Dict[str, Any]] = []
 
-    if workers > 1 and len(chapter_timelines) >= 2:
+    # Fast-path partition: when `only_shots` is active, skip completely untouched chapters
+    for ch in chapter_timelines:
+        ch_id = int(ch["chapter_id"])
+        ch_mp4 = chapters_dir / f"ch{ch_id:02d}.mp4"
+        ch_ranges = compute_shot_frame_ranges(ch, fps=fps)
+        ch_sids = [sid for sid, _, _ in ch_ranges]
+        has_target = (not only_shots_set) or any(sid.lower() in only_shots_set for sid in ch_sids)
+        if only_shots_set and (not has_target):
+            if ch_mp4.is_file() and ch_mp4.stat().st_size > 0:
+                chapter_mp4_by_id[ch_id] = ch_mp4
+                shots_reused.extend(ch_sids)
+                print(
+                    f"⚡ [Mode 12 Shot Repair] Reusing untouched Chapter {ch_id} ({len(ch_sids)} shots) -> {ch_mp4.name}",
+                    flush=True,
+                )
+                continue
+            # Chapter MP4 missing, check if all its shot clips are cached -> lossless mux without Playwright
+            clip_paths = [shots_dir / f"{sid}.mp4" for sid in ch_sids]
+            if clip_paths and all(cp.is_file() and cp.stat().st_size > 0 for cp in clip_paths):
+                _concat_video_chunks_with_audio(clip_paths, Path(ch["audio_wav"]), ch_mp4, chapters_dir)
+                chapter_mp4_by_id[ch_id] = ch_mp4
+                shots_reused.extend(ch_sids)
+                print(
+                    f"⚡ [Mode 12 Shot Repair] Re-muxed untouched Chapter {ch_id} from {len(ch_sids)} cached shot clips",
+                    flush=True,
+                )
+                continue
+        chapters_to_render.append(ch)
+
+    used_parallel = False
+    if workers > 1 and len(chapters_to_render) >= 2:
         try:
             print(
-                f"⚡ [Mode 12 Parallel Render] Rendering {len(chapter_timelines)} chapters across {workers} vCPUs "
+                f"⚡ [Mode 12 Parallel Render] Rendering {len(chapters_to_render)} chapter(s) across {workers} vCPUs "
                 f"(@ {fps}fps, preset={preset})",
                 flush=True,
             )
@@ -1280,42 +1668,56 @@ def render_all_chapters(
                     "manifest": cached_manifest,
                     "asset_root": str(asset_root),
                     "out_mp4": str(chapters_dir / f"ch{int(ch['chapter_id']):02d}.mp4"),
+                    "shot_cache_dir": str(shot_cache_dir),
+                    "only_shots": only_shots_norm,
                     "watermark_handle": watermark_handle,
                     "fps": fps,
                     "visual_plan": visual_plan,
                     "preset": preset,
                     "jpeg_quality": DEFAULT_JPEG_QUALITY,
                 }
-                for ch in chapter_timelines
+                for ch in chapters_to_render
             ]
-            with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
-                rendered_paths = list(pool.map(_render_chapter_worker, tasks))
-            chapter_mp4s = [Path(p) for p in rendered_paths]
+            with concurrent.futures.ProcessPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
+                rendered_results = list(pool.map(_render_chapter_worker, tasks))
+            for ch, res in zip(chapters_to_render, rendered_results):
+                ch_id = int(ch["chapter_id"])
+                if isinstance(res, dict):
+                    chapter_mp4_by_id[ch_id] = Path(res["out_mp4"])
+                    shots_rendered.extend(list(res.get("shots_rendered") or []))
+                    shots_reused.extend(list(res.get("shots_reused") or []))
+                else:
+                    chapter_mp4_by_id[ch_id] = Path(res)
             used_parallel = True
         except Exception as ex:
             print(f"⚠️ [Mode 12 Parallel Render] Falling back to single-process: {str(ex)[:90]}", flush=True)
-            chapter_mp4s = []
+            for ch in chapters_to_render:
+                chapter_mp4_by_id.pop(int(ch["chapter_id"]), None)
             used_parallel = False
-    elif workers > 1 and len(chapter_timelines) == 1:
-        ch = chapter_timelines[0]
+    elif workers > 1 and len(chapters_to_render) == 1:
+        ch = chapters_to_render[0]
         stage_chapter = prepare_stage_chapter_payload(ch, visual_plan=visual_plan)
-        total_frames = max(1, int(math.ceil(float(stage_chapter["duration_sec"]) * fps)))
-        ranges = split_chapter_frame_ranges(total_frames, workers)
-        if len(ranges) > 1:
-            try:
-                ch_id = int(ch["chapter_id"])
-                ch_mp4 = chapters_dir / f"ch{ch_id:02d}.mp4"
-                print(
-                    f"⚡ [Mode 12 Parallel Render] Rendering Chapter {ch_id} ({total_frames} frames @ {fps}fps, "
-                    f"preset={preset}) across {len(ranges)} vCPUs",
-                    flush=True,
-                )
-                chunk_tasks = [
+        shot_ranges = compute_shot_frame_ranges(stage_chapter, fps=fps)
+        ch_id = int(ch["chapter_id"])
+        ch_mp4 = chapters_dir / f"ch{ch_id:02d}.mp4"
+
+        pending_shot_tasks: List[Dict[str, Any]] = []
+        shot_clips_ordered: List[Path] = []
+        local_reused: List[str] = []
+        local_rendered: List[str] = []
+        for sid, s_f, e_f in shot_ranges:
+            clip_p = shots_dir / f"{sid}.mp4"
+            shot_clips_ordered.append(clip_p)
+            if only_shots_set and (sid.lower() not in only_shots_set) and clip_p.is_file() and clip_p.stat().st_size > 0:
+                local_reused.append(sid)
+            else:
+                local_rendered.append(sid)
+                pending_shot_tasks.append(
                     {
                         "stage_chapter": stage_chapter,
                         "manifest": cached_manifest,
                         "asset_root": str(asset_root),
-                        "out_mp4": str(chapters_dir / f"ch{ch_id:02d}_part{idx:02d}.mp4"),
+                        "out_mp4": str(clip_p),
                         "watermark_handle": watermark_handle,
                         "fps": fps,
                         "preset": preset,
@@ -1323,65 +1725,84 @@ def render_all_chapters(
                         "start_frame": s_f,
                         "end_frame": e_f,
                     }
-                    for idx, (s_f, e_f) in enumerate(ranges)
-                ]
-                with concurrent.futures.ProcessPoolExecutor(max_workers=len(ranges)) as pool:
-                    chunk_paths = [Path(p) for p in pool.map(_render_frame_chunk_worker, chunk_tasks)]
-                _concat_video_chunks_with_audio(chunk_paths, Path(stage_chapter["audio_wav"]), ch_mp4, chapters_dir)
-                chapter_mp4s = [ch_mp4]
-                used_parallel = True
-            except Exception as ex:
-                print(f"⚠️ [Mode 12 Parallel Chunk Render] Falling back to single-process: {str(ex)[:90]}", flush=True)
-                chapter_mp4s = []
-                used_parallel = False
-
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(
-            args=[
-                "--disable-gpu-sandbox",
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-            ]
-        )
-        context = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}, device_scale_factor=1)
-        page = context.new_page()
-
-        if not used_parallel:
-            page_loaded = False
-            for ch in chapter_timelines:
-                ch_id = int(ch["chapter_id"])
-                ch_mp4 = chapters_dir / f"ch{ch_id:02d}.mp4"
+                )
+        if len(pending_shot_tasks) > 1:
+            try:
+                eff_w = min(workers, len(pending_shot_tasks))
                 print(
-                    f"🎬 [Mode 12] Rendering Chapter {ch_id}/{len(chapter_timelines)} "
-                    f"({ch['duration_sec']:.1f}s @ {fps}fps, preset={preset}) -> {ch_mp4.name}",
+                    f"⚡ [Mode 12 Parallel Shot Render] Rendering {len(pending_shot_tasks)} shot(s) of Chapter {ch_id} "
+                    f"(@ {fps}fps, preset={preset}) across {eff_w} vCPUs",
                     flush=True,
                 )
-                render_chapter_mp4(
+                with concurrent.futures.ProcessPoolExecutor(max_workers=eff_w) as pool:
+                    list(pool.map(_render_frame_chunk_worker, pending_shot_tasks))
+                _concat_video_chunks_with_audio(shot_clips_ordered, Path(stage_chapter["audio_wav"]), ch_mp4, chapters_dir)
+                chapter_mp4_by_id[ch_id] = ch_mp4
+                shots_rendered.extend(local_rendered)
+                shots_reused.extend(local_reused)
+                used_parallel = True
+            except Exception as ex:
+                print(f"⚠️ [Mode 12 Parallel Shot Render] Falling back to single-process: {str(ex)[:90]}", flush=True)
+                used_parallel = False
+
+    need_thumb = not (only_shots_set and thumb_path.is_file() and thumb_path.stat().st_size > 0)
+    need_single_proc_chapters = (not used_parallel) and bool(chapters_to_render)
+
+    if need_single_proc_chapters or need_thumb:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                args=[
+                    "--disable-gpu-sandbox",
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                ]
+            )
+            context = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}, device_scale_factor=1)
+            page = context.new_page()
+
+            if need_single_proc_chapters:
+                page_loaded = False
+                for ch in chapters_to_render:
+                    ch_id = int(ch["chapter_id"])
+                    ch_mp4 = chapters_dir / f"ch{ch_id:02d}.mp4"
+                    print(
+                        f"🎬 [Mode 12] Rendering Chapter {ch_id}/{len(chapter_timelines)} "
+                        f"({ch['duration_sec']:.1f}s @ {fps}fps, preset={preset}) -> {ch_mp4.name}",
+                        flush=True,
+                    )
+                    out_p, s_ren, s_reu = render_chapter_shots_cached(
+                        page=page,
+                        chapter_timeline=ch,
+                        manifest=cached_manifest,
+                        asset_root=asset_root,
+                        out_mp4=ch_mp4,
+                        shot_cache_dir=shot_cache_dir,
+                        watermark_handle=watermark_handle,
+                        fps=fps,
+                        visual_plan=visual_plan,
+                        preset=preset,
+                        reuse_page=page_loaded,
+                        only_shots_set=only_shots_set or None,
+                    )
+                    page_loaded = True
+                    chapter_mp4_by_id[ch_id] = out_p
+                    shots_rendered.extend(s_ren)
+                    shots_reused.extend(s_reu)
+
+            if need_thumb:
+                print(f"🖼️ [Mode 12] Rendering 16:9 Thumbnail (badge={thumb_badge}) -> {thumb_path.name}", flush=True)
+                render_thumbnail_jpg(
                     page=page,
-                    chapter_timeline=ch,
+                    title=title,
                     manifest=cached_manifest,
                     asset_root=asset_root,
-                    out_mp4=ch_mp4,
+                    out_jpg=thumb_path,
                     watermark_handle=watermark_handle,
-                    fps=fps,
-                    visual_plan=visual_plan,
-                    preset=preset,
-                    reuse_page=page_loaded,
+                    badge=thumb_badge,
                 )
-                page_loaded = True
-                chapter_mp4s.append(ch_mp4)
+            browser.close()
 
-        print(f"🖼️ [Mode 12] Rendering 16:9 Thumbnail (badge={thumb_badge}) -> {thumb_path.name}", flush=True)
-        render_thumbnail_jpg(
-            page=page,
-            title=title,
-            manifest=cached_manifest,
-            asset_root=asset_root,
-            out_jpg=thumb_path,
-            watermark_handle=watermark_handle,
-            badge=thumb_badge,
-        )
-        browser.close()
+    chapter_mp4s: List[Path] = [chapter_mp4_by_id[int(ch["chapter_id"])] for ch in chapter_timelines]
 
     final_mp4 = out / f"{slug}.mp4"
     print(f"🔗 [Mode 12] Lossless concat ({len(chapter_mp4s)} chapters) -> {final_mp4.name}", flush=True)
@@ -1434,4 +1855,9 @@ def render_all_chapters(
         "x264_preset": preset,
         "render_workers": workers if used_parallel else 1,
         "asset_cache_stats": {"hits": asset_cache.hits, "misses": asset_cache.misses},
+        "shot_cache_dir": str(shot_cache_dir),
+        "resolved_manifest_json": str(resolved_manifest_path),
+        "only_shots": only_shots_norm,
+        "shots_rendered": shots_rendered,
+        "shots_reused": shots_reused,
     }

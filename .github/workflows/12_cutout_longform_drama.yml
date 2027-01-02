@@ -114,19 +114,78 @@ on:
         required: false
         type: boolean
         default: true
+      only_shots:
+        description: '11. ซ่อมเฉพาะช็อตที่ระบุ (เช่น ch02_s03,ch03_s01 — เว้นว่างเพื่อเรนเดอร์ทั้งตอน)'
+        required: false
+        type: string
+        default: ''
+      batch_eps:
+        description: '12. รันคู่ขนานสูงสุด 5 ตอนพร้อมกัน (เช่น 1,2,3,4,5 — เว้นว่างเพื่อรันตอนเดียว)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: mode12-${{ inputs.series_slot }}-${{ inputs.ep_no }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
+  plan_matrix:
+    name: Plan Episode Matrix (up to 5 parallel episodes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+    steps:
+      - name: Build Parallel Episode Matrix
+        id: build
+        env:
+          INPUT_SERIES_SLOT: ${{ inputs.series_slot || 'AUTO_NEXT' }}
+          INPUT_EP_NO: ${{ inputs.ep_no || 'AUTO_NEXT' }}
+          INPUT_BATCH_EPS: ${{ inputs.batch_eps || '' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          slot = (os.environ.get("INPUT_SERIES_SLOT") or "AUTO_NEXT").strip() or "AUTO_NEXT"
+          single_ep = (os.environ.get("INPUT_EP_NO") or "AUTO_NEXT").strip() or "AUTO_NEXT"
+          raw_batch = (os.environ.get("INPUT_BATCH_EPS") or "").strip()
+
+          eps = []
+          if raw_batch:
+              for tok in re.split(r"[\s,;]+", raw_batch):
+                  t = tok.strip()
+                  if t and t not in eps:
+                      eps.append(t)
+              eps = eps[:5]
+          if not eps:
+              eps = [single_ep]
+
+          entries = [
+              {"ep_no": ep, "index": idx, "slot": slot}
+              for idx, ep in enumerate(eps)
+          ]
+          payload = json.dumps(entries, separators=(",", ":"))
+          print(f"📋 [Mode 12 Matrix] Planned {len(entries)} episode(s): {payload}")
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as fh:
+                  fh.write(f"matrix={payload}\n")
+          PY
+
   cutout_longform_drama:
-    name: Render Mode 12 2.5D Paper-Cutout Long-form Drama (1920x1080 24fps)
+    name: Render Mode 12 (${{ matrix.slot }} EP ${{ matrix.ep_no }})
+    needs: plan_matrix
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include: ${{ fromJson(needs.plan_matrix.outputs.matrix) }}
     env:
       USE_PAID_IMAGE: 'false' # LOCKED: never generate paid images/videos; paid key is LLM/TTS last-resort fallback ONLY
       GEMINI_IMAGE_PAID_KEY: ${{ secrets.GEMINI_IMAGE_PAID_KEY }}
@@ -143,6 +202,17 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
     steps:
+      - name: Staggered Start Delay (index * 20s)
+        env:
+          MATRIX_INDEX: ${{ matrix.index }}
+          MATRIX_EP_NO: ${{ matrix.ep_no }}
+        run: |
+          DELAY=$(( MATRIX_INDEX * 20 ))
+          if [ "$DELAY" -gt 0 ]; then
+            echo "⏳ [Mode 12 Matrix] Staggering EP '${MATRIX_EP_NO}' start by ${DELAY}s (index=${MATRIX_INDEX}) to avoid API bursts..."
+            sleep "$DELAY"
+          fi
+
       - name: Checkout Repository
         uses: actions/checkout@v4
 
@@ -164,27 +234,34 @@ jobs:
           pip install -q pillow numpy scipy edge-tts pyyaml requests pythainlp playwright
           playwright install chromium
 
-      - name: Restore Mode 12 TTS Audio Cache
+      - name: Restore Mode 12 Episode Cache (TTS Audio + Shot Clips)
         uses: actions/cache/restore@v4
         continue-on-error: true
         with:
-          path: output/mode12_run/_audio_work/_line_tts_cache
-          key: mode12-tts-cache-${{ inputs.series_slot || 'AUTO_NEXT' }}-${{ inputs.ep_no || 'AUTO_NEXT' }}-${{ github.run_id }}
+          path: |
+            output/mode12_run/_audio_work/_line_tts_cache
+            output/mode12_run/_audio_work
+            output/mode12_run/_shot_cache
+            output/mode12_run/chapters
+            output/mode12_run/chapter_timelines.json
+          key: mode12-ep-cache-${{ matrix.slot }}-${{ matrix.ep_no }}-${{ github.run_id }}
           restore-keys: |
-            mode12-tts-cache-${{ inputs.series_slot || 'AUTO_NEXT' }}-${{ inputs.ep_no || 'AUTO_NEXT' }}-
+            mode12-ep-cache-${{ matrix.slot }}-${{ matrix.ep_no }}-
+            mode12-tts-cache-${{ matrix.slot }}-${{ matrix.ep_no }}-
             mode12-tts-cache-
 
       - name: Run Mode 12 Cutout Long-form Drama Engine
         env:
           INPUT_MODE: ${{ inputs.mode || 'auto_full' }}
-          INPUT_SERIES_SLOT: ${{ inputs.series_slot || 'AUTO_NEXT' }}
-          INPUT_EP_NO: ${{ inputs.ep_no || 'AUTO_NEXT' }}
+          INPUT_SERIES_SLOT: ${{ matrix.slot }}
+          INPUT_EP_NO: ${{ matrix.ep_no }}
           INPUT_CUSTOM_EPISODE_ID: ${{ inputs.custom_episode_id || '' }}
           INPUT_TOPIC: ${{ inputs.topic || '' }}
           INPUT_MINUTES: ${{ inputs.target_minutes || 'AUTO_FROM_SHEET' }}
           INPUT_WATERMARK: ${{ inputs.watermark_handle || '@mititamnan' }}
           INPUT_DRIVE_SUBFOLDER: ${{ inputs.drive_subfolder || '12_ละครยาว_25D' }}
           INPUT_SEND_DELIVERY: ${{ inputs.send_delivery }}
+          INPUT_ONLY_SHOTS: ${{ inputs.only_shots || '' }}
         run: |
           DELIVER_FLAG=""
           if [ "$INPUT_SEND_DELIVERY" = "true" ]; then
@@ -193,7 +270,8 @@ jobs:
           SLOT_CLEAN="$(echo "${INPUT_SERIES_SLOT:-AUTO_NEXT}" | xargs)"
           EP_NO_CLEAN="$(echo "${INPUT_EP_NO:-AUTO_NEXT}" | xargs)"
           CUSTOM_EP_CLEAN="$(echo "${INPUT_CUSTOM_EPISODE_ID:-}" | xargs)"
-          echo "🎯 [Mode 12 Dispatch] mode=${INPUT_MODE} series_slot='${SLOT_CLEAN}' ep_no='${EP_NO_CLEAN}' custom_episode_id='${CUSTOM_EP_CLEAN}' target_minutes=${INPUT_MINUTES} watermark=${INPUT_WATERMARK} use_paid_image=${USE_PAID_IMAGE} deliver=${INPUT_SEND_DELIVERY}"
+          ONLY_SHOTS_CLEAN="$(echo "${INPUT_ONLY_SHOTS:-}" | xargs)"
+          echo "🎯 [Mode 12 Dispatch] mode=${INPUT_MODE} series_slot='${SLOT_CLEAN}' ep_no='${EP_NO_CLEAN}' custom_episode_id='${CUSTOM_EP_CLEAN}' only_shots='${ONLY_SHOTS_CLEAN}' target_minutes=${INPUT_MINUTES} watermark=${INPUT_WATERMARK} use_paid_image=${USE_PAID_IMAGE} deliver=${INPUT_SEND_DELIVERY}"
           python -m engine.cutout_drama.run_mode12 \
             --mode "$INPUT_MODE" \
             --topic "$INPUT_TOPIC" \
@@ -203,6 +281,7 @@ jobs:
             --series_slot "$SLOT_CLEAN" \
             --ep_no "$EP_NO_CLEAN" \
             --custom_episode_id "$CUSTOM_EP_CLEAN" \
+            --only-shots "$ONLY_SHOTS_CLEAN" \
             --output_dir output/mode12_run \
             $DELIVER_FLAG
 
@@ -240,19 +319,24 @@ jobs:
           sys.exit(rc)
           PY
 
-      - name: Save Mode 12 TTS Audio Cache
+      - name: Save Mode 12 Episode Cache (TTS Audio + Shot Clips)
         if: always()
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
-          path: output/mode12_run/_audio_work/_line_tts_cache
-          key: mode12-tts-cache-${{ inputs.series_slot || 'AUTO_NEXT' }}-${{ inputs.ep_no || 'AUTO_NEXT' }}-${{ github.run_id }}
+          path: |
+            output/mode12_run/_audio_work/_line_tts_cache
+            output/mode12_run/_audio_work
+            output/mode12_run/_shot_cache
+            output/mode12_run/chapters
+            output/mode12_run/chapter_timelines.json
+          key: mode12-ep-cache-${{ matrix.slot }}-${{ matrix.ep_no }}-${{ github.run_id }}
 
       - name: Upload Mode 12 Output Pack Artifact (7d)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mode12-cutout-drama-${{ github.run_number }}
+          name: mode12-cutout-drama-${{ github.run_number }}-${{ matrix.slot }}-${{ matrix.ep_no }}
           path: |
             output/mode12_run/*.mp4
             output/mode12_run/*.srt

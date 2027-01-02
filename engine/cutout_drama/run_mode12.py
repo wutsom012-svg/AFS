@@ -29,11 +29,18 @@ from engine.cutout_drama.audio_mixer import (
     register_dynamic_cast_voice,
 )
 from engine.cutout_drama.delivery import DRIVE_SUBFOLDER_DEFAULT, deliver_mode12_outputs
-from engine.cutout_drama.scene_renderer import FPS, _emotion_rel_path, render_all_chapters
+from engine.cutout_drama.scene_renderer import (
+    FPS,
+    SHOT_CACHE_DIRNAME,
+    _emotion_rel_path,
+    load_resolved_manifest,
+    render_all_chapters,
+)
 from engine.cutout_drama.story_queue import (
     build_episode_id_candidates,
     fetch_next_ready_story,
     mark_story_rendered,
+    parse_repair_shots,
 )
 from engine.cutout_drama.story_writer import (
     DEFAULT_TOPIC,
@@ -47,7 +54,8 @@ from engine.cutout_drama.story_writer import (
     resolve_local_fallback_bg,
     write_story_artifacts,
 )
-from engine.cutout_drama.visual_director import plan_episode_visuals
+from engine.cutout_drama.visual_director import hydrate_flux_insert_broll, plan_episode_visuals
+from engine.shared_voice_sub import DEFAULT_VOICE_MODE
 
 
 VALID_PIPELINE_MODES = ("auto_full", "idea_intake", "custom_topic", "script_only", "render_from_script")
@@ -1146,6 +1154,50 @@ def _ensure_missing_cast_sprites(
     return resolved_ids
 
 
+def _merge_director_metadata(
+    bible: Dict[str, Any],
+    queue_entry: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Merge optional L:Q Story_Queue columns (`Director_Style`, `Voice_Mode`, `FLUX_Insert_Budget`,
+    `Camera_Pace_Sec`, `Director_Notes`, `Repair_Shots`) into `bible` while giving explicit
+    `script.md` header values precedence. Guarantees backward-compatible defaults.
+    """
+    q = queue_entry if isinstance(queue_entry, dict) else {}
+
+    def _pick(key: str, default: Any) -> Any:
+        b_val = bible.get(key)
+        if b_val not in (None, "", []):
+            return b_val
+        q_val = q.get(key)
+        if q_val not in (None, "", []):
+            return q_val
+        return default
+
+    director_style = str(_pick("director_style", "LHOPLAY_HYBRID")).strip().upper() or "LHOPLAY_HYBRID"
+    voice_mode = str(_pick("voice_mode", DEFAULT_VOICE_MODE)).strip().upper() or DEFAULT_VOICE_MODE
+    try:
+        flux_budget = max(0, min(12, int(float(_pick("flux_insert_budget", 4)))))
+    except (TypeError, ValueError):
+        flux_budget = 4
+    try:
+        cam_pace = max(2.5, min(8.0, float(_pick("camera_pace_sec", 4.0))))
+    except (TypeError, ValueError):
+        cam_pace = 4.0
+    director_notes = str(_pick("director_notes", "")).strip()
+    repair_shots = parse_repair_shots(bible.get("repair_shots")) or parse_repair_shots(q.get("repair_shots"))
+
+    bible["director_style"] = director_style
+    bible["voice_mode"] = voice_mode
+    bible["flux_insert_budget"] = flux_budget
+    bible["camera_pace_sec"] = cam_pace
+    if director_notes:
+        bible["director_notes"] = director_notes
+    if repair_shots:
+        bible["repair_shots"] = repair_shots
+    return bible
+
+
 def run_pipeline(
     mode: str = "auto_full",
     topic: str = "",
@@ -1163,6 +1215,7 @@ def run_pipeline(
     custom_episode_id: str = "",
     series_slot: str = "AUTO_NEXT",
     ep_no: str = "AUTO_NEXT",
+    only_shots: str = "",
 ) -> Dict[str, Any]:
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -1278,6 +1331,7 @@ def run_pipeline(
                 intake_source = "default_draft"
                 resolved_minutes = resolve_target_minutes(target_minutes, mode="idea_intake")
                 bible = generate_story_bible(topic=eff_topic, target_minutes=resolved_minutes, manifest_path=m_path)
+        _merge_director_metadata(bible, queue_entry)
         bible_path, md_path = write_story_artifacts(bible, out)
         slug_seed = f"{queue_entry['ep_id']}_{bible['title']}" if (queue_entry and queue_entry.get("ep_id")) else bible["title"]
         slug = make_safe_slug(slug_seed)
@@ -1293,6 +1347,8 @@ def run_pipeline(
             "total_chapters": bible["total_chapters"],
             "total_shots": bible["total_shots"],
             "total_thai_chars": bible["total_thai_chars"],
+            "director_style": bible.get("director_style", "LHOPLAY_HYBRID"),
+            "voice_mode": bible.get("voice_mode", DEFAULT_VOICE_MODE),
         }
         if queue_entry:
             summary["queue_entry"] = {
@@ -1356,6 +1412,14 @@ def run_pipeline(
                 bible = generate_story_bible(topic=eff_topic, target_minutes=resolved_minutes, manifest_path=m_path)
                 bible_path, md_path = write_story_artifacts(bible, out)
 
+    _merge_director_metadata(bible, queue_entry)
+    effective_only_shots = (
+        parse_repair_shots(only_shots)
+        or parse_repair_shots(bible.get("repair_shots"))
+        or parse_repair_shots((queue_entry or {}).get("repair_shots"))
+    )
+    eff_voice_mode = str(bible.get("voice_mode") or DEFAULT_VOICE_MODE).strip().upper() or DEFAULT_VOICE_MODE
+
     slug_seed = f"{queue_entry['ep_id']}_{bible['title']}" if (queue_entry and queue_entry.get("ep_id")) else bible["title"]
     slug = make_safe_slug(slug_seed)
     summary = {
@@ -1369,6 +1433,11 @@ def run_pipeline(
         "total_chapters": bible["total_chapters"],
         "total_shots": bible["total_shots"],
         "total_thai_chars": bible["total_thai_chars"],
+        "director_style": bible.get("director_style", "LHOPLAY_HYBRID"),
+        "voice_mode": eff_voice_mode,
+        "flux_insert_budget": int(bible.get("flux_insert_budget", 4)),
+        "camera_pace_sec": float(bible.get("camera_pace_sec", 4.0)),
+        "only_shots": effective_only_shots,
     }
     if queue_entry:
         summary["queue_entry"] = {
@@ -1418,18 +1487,72 @@ def run_pipeline(
         use_llm=True,
         output_path=visual_plan_path,
     )
+    # Hydrate free Cloudflare FLUX 16:9 B-roll inserts (USE_PAID_IMAGE=false strictly, graceful fallback to prop_badge_side)
+    flux_broll_res = hydrate_flux_insert_broll(
+        visual_plan=visual_plan,
+        bible=bible,
+        manifest=manifest,
+        asset_root=asset_root,
+        output_dir=out,
+    )
     summary["visual_plan_json"] = str(visual_plan_path)
     summary["visual_plan_source"] = str(visual_plan.get("source") or "offline_heuristic")
+    summary["flux_broll"] = flux_broll_res
 
-    # Audio synthesis + chapter mixing (hard QC block when delivering live)
+    # Audio synthesis + chapter mixing (with fast-path reuse of untouched chapter WAVs during `--only-shots` repair)
     audio_work = out / "_audio_work"
+    timelines_path = out / "chapter_timelines.json"
+    cached_timelines_by_id: Dict[int, Dict[str, Any]] = {}
+    if effective_only_shots and timelines_path.is_file():
+        try:
+            raw_cached = json.loads(timelines_path.read_text(encoding="utf-8"))
+            if isinstance(raw_cached, list):
+                for item in raw_cached:
+                    if isinstance(item, dict) and item.get("chapter_id") is not None:
+                        wav_p = Path(str(item.get("audio_wav") or ""))
+                        if wav_p.is_file() and wav_p.stat().st_size > 44:
+                            cached_timelines_by_id[int(item["chapter_id"])] = item
+        except Exception:
+            cached_timelines_by_id = {}
+        # Also pull any previously hydrated manifest assets from `_shot_cache/resolved_manifest.json`
+        cached_rm = load_resolved_manifest(out / SHOT_CACHE_DIRNAME)
+        if cached_rm and isinstance(cached_rm.get("manifest"), dict):
+            existing_bg_ids = {str(b.get("id")) for b in manifest.get("backgrounds", []) if isinstance(b, dict)}
+            for b in cached_rm["manifest"].get("backgrounds", []) or []:
+                if isinstance(b, dict) and b.get("id") and str(b["id"]) not in existing_bg_ids:
+                    rel_b = str(b.get("path") or "").strip()
+                    if rel_b and (asset_root / rel_b).is_file():
+                        manifest.setdefault("backgrounds", []).append(b)
+                        existing_bg_ids.add(str(b["id"]))
+
     chapter_timelines: List[Dict[str, Any]] = []
+    reused_audio_chapters: List[int] = []
     for ch in bible["chapters"]:
-        print(f"🎙️ [Mode 12] Mixing Chapter {ch['chapter_id']}/{len(bible['chapters'])}: {ch['title']}", flush=True)
-        ch_tl = mix_chapter_audio(ch, work_dir=audio_work, allow_offline_fallback=(not deliver))
+        ch_id = int(ch["chapter_id"])
+        cached_ch = cached_timelines_by_id.get(ch_id) if effective_only_shots else None
+        if cached_ch is not None:
+            print(
+                f"⚡ [Mode 12 Shot Repair] Reusing cached Chapter {ch_id} audio WAV (0 TTS calls) -> {Path(cached_ch['audio_wav']).name}",
+                flush=True,
+            )
+            chapter_timelines.append(cached_ch)
+            reused_audio_chapters.append(ch_id)
+            continue
+        print(
+            f"🎙️ [Mode 12] Mixing Chapter {ch_id}/{len(bible['chapters'])} (voice_mode={eff_voice_mode}): {ch['title']}",
+            flush=True,
+        )
+        ch_tl = mix_chapter_audio(
+            ch,
+            work_dir=audio_work,
+            allow_offline_fallback=(not deliver),
+            voice_mode=eff_voice_mode,
+        )
         chapter_timelines.append(ch_tl)
 
-    timelines_path = out / "chapter_timelines.json"
+    if reused_audio_chapters:
+        summary["reused_audio_chapters"] = reused_audio_chapters
+
     timelines_path.write_text(json.dumps(chapter_timelines, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     summary["chapter_timelines_json"] = str(timelines_path)
     all_tts_engines = sorted({e for ch in chapter_timelines for e in (ch.get("tts_engines") or [])})
@@ -1440,7 +1563,7 @@ def run_pipeline(
     summary["sfx_fired"] = all_sfx
     print(f"🔊 [Mode 12] TTS engines verified (single-engine OK): {', '.join(all_tts_engines) or 'none'} | SFX fired: {len(all_sfx)}", flush=True)
 
-    # Playwright 1920x1080 render (default 15fps + parallel vCPUs) + lossless chapter concat + 16:9 thumbnail + YouTube meta
+    # Playwright 1920x1080 render (default 15fps + shot-level cache + selective repair) + lossless chapter concat
     ep_tag = (
         f"DAY {queue_entry['day_no']}"
         if (queue_entry and queue_entry.get("day_no"))
@@ -1459,6 +1582,7 @@ def run_pipeline(
         episode_tag=ep_tag,
         visual_plan=visual_plan,
         max_workers=max_workers,
+        only_shots=effective_only_shots or None,
     )
     summary.update(render_res)
 
@@ -1503,6 +1627,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--ep_no", default="AUTO_NEXT", help="Episode number dropdown ('AUTO_NEXT' or '1'..'30')")
     p.add_argument("--episode_id", default="AUTO_NEXT", help="Legacy Episode ID ('AUTO_NEXT' or e.g. 'S01_DAY02')")
     p.add_argument("--custom_episode_id", default="", help="Optional override Episode ID or .md/.json script path")
+    p.add_argument(
+        "--only-shots",
+        "--only_shots",
+        dest="only_shots",
+        default="",
+        help="Optional comma-separated shot IDs to selectively re-render (e.g. 'ch02_s03,ch03_s01')",
+    )
     return p
 
 
@@ -1525,6 +1656,7 @@ def main(argv: List[str] | None = None) -> int:
         custom_episode_id=args.custom_episode_id,
         series_slot=args.series_slot,
         ep_no=args.ep_no,
+        only_shots=args.only_shots,
     )
     return 0
 

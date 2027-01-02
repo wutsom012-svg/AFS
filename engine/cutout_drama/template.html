@@ -610,12 +610,12 @@
     filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
   }
 
-  /* Clean 1-Line Cinema Thai Subtitle */
+  /* Clean 1-to-2-Line Cinema Thai Subtitle (word-boundary wrapped, zero mid-word clipping) */
   #subtitle-wrap {
     position: absolute;
-    left: 70px;
-    right: 70px;
-    bottom: 38px;
+    left: 110px;
+    right: 110px;
+    bottom: 34px;
     z-index: 80;
     display: flex;
     justify-content: center;
@@ -623,21 +623,185 @@
     opacity: 0;
   }
   #subtitle-pill {
-    max-width: 1740px;
-    padding: 13px 34px 15px 34px;
+    max-width: 1640px;
+    padding: 12px 34px 14px 34px;
     border-radius: 16px;
-    background: rgba(18, 13, 10, 0.80);
-    border: 1.5px solid rgba(255, 246, 228, 0.18);
+    background: rgba(18, 13, 10, 0.82);
+    border: 1.5px solid rgba(255, 246, 228, 0.20);
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
     color: #fffaf0;
-    font-size: 38px;
+    font-size: 36px;
     font-weight: 700;
-    line-height: 1.25;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.32;
+    text-align: center;
+    white-space: pre-line;
+    word-break: keep-all;
+    overflow-wrap: break-word;
     text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
-    letter-spacing: 0.25px;
+    letter-spacing: 0.2px;
+  }
+
+  /* LHOPLAY Preset: Full-screen 16:9 Free CF FLUX B-Roll Insert Layer */
+  #flux-insert-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 38;
+    opacity: 0;
+    overflow: hidden;
+    background: #120e0c;
+    pointer-events: none;
+  }
+  #flux-insert-img {
+    position: absolute;
+    left: -96px;
+    top: -54px;
+    width: 2112px;
+    height: 1188px;
+    object-fit: cover;
+    object-position: center center;
+    transform-origin: 50% 48%;
+    will-change: transform, opacity;
+  }
+  #flux-insert-vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 84% 82% at 50% 48%, rgba(0,0,0,0) 52%, rgba(12,8,6,0.52) 100%);
+  }
+
+  /* LHOPLAY Preset: Compact Floating Side Prop Badge (characters stay 100% inside 10%-90% safe zone) */
+  #prop-badge-side {
+    position: absolute;
+    right: 110px;
+    top: 116px;
+    width: 390px;
+    z-index: 73;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    background: rgba(252, 246, 234, 0.96);
+    border: 5px solid #faf7f0;
+    outline: 3px solid #382419;
+    border-radius: 22px;
+    padding: 16px 20px;
+    box-shadow: 0 20px 44px rgba(14, 9, 5, 0.46);
+    opacity: 0;
+    pointer-events: none;
+    transform-origin: 85% 20%;
+  }
+  #prop-badge-img-wrap {
+    flex: 0 0 112px;
+    width: 112px;
+    height: 112px;
+    border-radius: 16px;
+    background: rgba(56, 36, 25, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  #prop-badge-img {
+    max-width: 102px;
+    max-height: 102px;
+    object-fit: contain;
+    filter: drop-shadow(0 6px 10px rgba(20, 12, 6, 0.34));
+  }
+  #prop-badge-copy {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  #prop-badge-kicker {
+    display: inline-block;
+    align-self: flex-start;
+    background: #c85343;
+    color: #fffaf0;
+    font-size: 16px;
+    font-weight: 800;
+    padding: 3px 12px;
+    border-radius: 999px;
+    word-break: keep-all;
+  }
+  #prop-badge-title {
+    color: #2f1e14;
+    font-size: 26px;
+    font-weight: 800;
+    line-height: 1.24;
+    white-space: pre-line;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+  #prop-badge-sub {
+    color: #5e4433;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: pre-line;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+
+  /* LHOPLAY Preset: Animated Motion Stat / Clock / Metric Card */
+  #motion-stat-card {
+    position: absolute;
+    right: 118px;
+    top: 132px;
+    width: 440px;
+    z-index: 73;
+    background: linear-gradient(155deg, rgba(24, 18, 15, 0.94) 0%, rgba(15, 11, 10, 0.96) 100%);
+    border: 4px solid rgba(255, 224, 130, 0.78);
+    border-radius: 24px;
+    padding: 24px 28px;
+    box-shadow: 0 22px 48px rgba(8, 5, 4, 0.58);
+    opacity: 0;
+    pointer-events: none;
+    transform-origin: 80% 25%;
+  }
+  #stat-card-label {
+    color: #ffd875;
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.26;
+    margin-bottom: 10px;
+    white-space: pre-line;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+  #stat-card-value {
+    font-family: 'CutoutThaiHeavy', 'Prompt', 'Noto Sans Thai', sans-serif;
+    color: #ffffff;
+    font-size: 62px;
+    font-weight: 900;
+    line-height: 1.08;
+    letter-spacing: -0.5px;
+    margin-bottom: 14px;
+    text-shadow: 0 4px 16px rgba(255, 200, 90, 0.35);
+    word-break: keep-all;
+  }
+  #stat-card-bar-track {
+    width: 100%;
+    height: 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  #stat-card-bar-fill {
+    width: 0%;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #f59e0b 0%, #fde047 100%);
+  }
+
+  /* LHOPLAY Preset: Silhouette Mystery Backlight */
+  #silhouette-backlight {
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    opacity: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 36% 68% at 50% 48%, rgba(125, 211, 252, 0.42) 0%, rgba(56, 189, 248, 0.16) 40%, rgba(10, 12, 22, 0.84) 78%, rgba(6, 8, 16, 0.94) 100%);
   }
 
   /* Off-Screen / Phone-Call Speaker PiP Overlay (Visual Director) */
@@ -811,6 +975,9 @@
       <img id="mid-char-right" class="mid-char" alt="" />
     </div>
 
+    <!-- Silhouette Mystery Backlight -->
+    <div id="silhouette-backlight"></div>
+
     <!-- Layer 2: Hero Paper-Cutouts (1.0x parallax — behind foreground desk!) -->
     <div id="layer-hero" class="layer">
       <img id="hero-char-0" class="hero-char" alt="" />
@@ -870,6 +1037,12 @@
       <div id="prop-closeup-subline"></div>
     </div>
 
+    <!-- Full-screen 16:9 Free CF FLUX B-Roll Insert Layer -->
+    <div id="flux-insert-layer">
+      <img id="flux-insert-img" alt="" />
+      <div id="flux-insert-vignette"></div>
+    </div>
+
     <!-- Layer 3: Foreground Spotlight, Focus Lines, Hanging Tag, Dust, Bokeh, Eyelids -->
     <div id="layer-fg" class="layer">
       <div id="cone-spotlight"></div>
@@ -902,6 +1075,27 @@
   <div id="chapter-pill"></div>
   <div id="watermark">@mititamnan</div>
 
+  <!-- Compact Floating Side Prop Badge (Safe Zone, never clips characters) -->
+  <div id="prop-badge-side">
+    <div id="prop-badge-img-wrap">
+      <img id="prop-badge-img" alt="" />
+    </div>
+    <div id="prop-badge-copy">
+      <div id="prop-badge-kicker"></div>
+      <div id="prop-badge-title"></div>
+      <div id="prop-badge-sub"></div>
+    </div>
+  </div>
+
+  <!-- Animated Motion Stat / Metric / Clock Card -->
+  <div id="motion-stat-card">
+    <div id="stat-card-label"></div>
+    <div id="stat-card-value"></div>
+    <div id="stat-card-bar-track">
+      <div id="stat-card-bar-fill"></div>
+    </div>
+  </div>
+
   <!-- Off-Screen / Phone-Call Speaker PiP Overlay -->
   <div id="pip-overlay" class="mode-phone">
     <div id="pip-header">
@@ -918,7 +1112,7 @@
     </div>
   </div>
 
-  <!-- Clean 1-Line Cinema Thai Subtitle -->
+  <!-- Clean 1-2 Line Cinema Thai Subtitle -->
   <div id="subtitle-wrap">
     <div id="subtitle-pill"></div>
   </div>
@@ -1058,6 +1252,18 @@
     pipName: document.getElementById('pip-name'),
     pipPortrait: document.getElementById('pip-portrait'),
     pipBars: Array.from(document.querySelectorAll('#pip-wave .pip-bar')),
+    fluxLayer: document.getElementById('flux-insert-layer'),
+    fluxImg: document.getElementById('flux-insert-img'),
+    propBadgeSide: document.getElementById('prop-badge-side'),
+    propBadgeImg: document.getElementById('prop-badge-img'),
+    propBadgeKicker: document.getElementById('prop-badge-kicker'),
+    propBadgeTitle: document.getElementById('prop-badge-title'),
+    propBadgeSub: document.getElementById('prop-badge-sub'),
+    statCard: document.getElementById('motion-stat-card'),
+    statLabel: document.getElementById('stat-card-label'),
+    statValue: document.getElementById('stat-card-value'),
+    statBarFill: document.getElementById('stat-card-bar-fill'),
+    silhouetteBg: document.getElementById('silhouette-backlight'),
     subWrap: document.getElementById('subtitle-wrap'),
     subPill: document.getElementById('subtitle-pill'),
     thumbOverlay: document.getElementById('thumb-overlay'),
@@ -1065,6 +1271,39 @@
     thumbTitle: document.getElementById('thumb-title'),
     thumbSub: document.getElementById('thumb-sub'),
   };
+
+  // Horizontal Safe Zone (10%..90% of 1920px = 192px..1728px): never push speaking/reacting characters past edges
+  const SAFE_ZONE_LEFT_PX = 192;
+  const SAFE_ZONE_RIGHT_PX = 1728;
+
+  function clampCharSafeZoneLeft(leftPx, charWidthPx) {
+    const w = Math.max(220, Math.min(720, Number(charWidthPx || 520)));
+    const minLeft = SAFE_ZONE_LEFT_PX;
+    const maxLeft = Math.max(minLeft, SAFE_ZONE_RIGHT_PX - w);
+    return Math.max(minLeft, Math.min(maxLeft, Number(leftPx || minLeft)));
+  }
+
+  function autoFitThaiTitle(el, text, basePx, minPx, maxVisualCols) {
+    if (!el) return;
+    const clean = String(text || '').trim();
+    el.textContent = clean;
+    if (!clean) {
+      el.style.fontSize = `${basePx}px`;
+      return;
+    }
+    // Count base Thai/Latin visual columns (ignoring zero-width combining marks)
+    const stripped = clean.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '');
+    const lines = stripped.split('\n');
+    const longest = lines.reduce((acc, s) => Math.max(acc, s.length), 0);
+    let targetPx = basePx;
+    if (longest > maxVisualCols) {
+      targetPx = Math.round(basePx * (maxVisualCols / longest));
+    }
+    if (lines.length >= 2) {
+      targetPx = Math.round(targetPx * 0.90);
+    }
+    el.style.fontSize = `${Math.max(minPx, Math.min(basePx, targetPx))}px`;
+  }
 
   function setImgSrc(el, src) {
     if (el.dataset.src !== src) {
@@ -1096,6 +1335,8 @@
     dom.heroChars.forEach((c) => {
       c.style.opacity = '0';
       c.style.bottom = '-36px';
+      c.style.left = '';
+      c.style.right = '';
       c.style.zIndex = '30';
       c.style.filter = 'drop-shadow(0 12px 18px rgba(18, 12, 8, 0.32))';
     });
@@ -1112,6 +1353,14 @@
     dom.slamContainer.style.display = 'none';
     dom.slamCards.forEach((c) => { c.style.opacity = '0'; });
     dom.propCard.style.opacity = '0';
+    dom.fluxLayer.style.opacity = '0';
+    dom.fluxImg.style.transform = 'scale(1)';
+    dom.propBadgeSide.style.opacity = '0';
+    dom.propBadgeSide.style.transform = 'translate3d(0px, 0px, 0) scale(1)';
+    dom.statCard.style.opacity = '0';
+    dom.statCard.style.transform = 'translate3d(0px, 0px, 0) scale(1)';
+    dom.statBarFill.style.width = '0%';
+    dom.silhouetteBg.style.opacity = '0';
     dom.coneSpot.style.opacity = '0';
     dom.coneSpot.style.transform = 'none';
     dom.coneSpot.style.background = '';
@@ -1754,14 +2003,19 @@
     } else if (tpl === 'paper_slam_montage') {
       const zoomP = easeInOutSine(prog);
       const focusCam = computeSmoothFocusCamera(shot, tGlobal, {});
-      dom.camRig.style.transformOrigin = '54% 44%';
-      dom.camRig.style.transform = `scale(${(lerp(1.02, 1.12, zoomP) + focusCam.pushZoom * 0.25).toFixed(4)})`;
+      dom.camRig.style.transformOrigin = '50% 44%';
+      dom.camRig.style.transform = `scale(${(lerp(1.01, 1.07, zoomP) + focusCam.pushZoom * 0.16).toFixed(4)})`;
 
-      dom.bgImg.style.transform = `scale(${lerp(1.06, 1.14, prog).toFixed(4)})`;
-      dom.bgImg.style.filter = 'blur(5.2px) brightness(0.64)';
-      dom.bgDimmer.style.background = 'rgba(22, 14, 9, 0.30)';
+      dom.bgImg.style.transform = `scale(${lerp(1.05, 1.12, prog).toFixed(4)})`;
+      dom.bgImg.style.filter = 'blur(4.6px) brightness(0.70)';
+      dom.bgDimmer.style.background = 'rgba(22, 14, 9, 0.24)';
 
-      // Keep ALL listed shot characters (e.g. pond_student + mint) visible behind desk
+      const isExamShot = Boolean(
+        props.includes('exam_score_sheet') ||
+        /TGAT|TPAT|A-Level|ข้อสอบ|คะแนนสอบ/i.test(String(shot.narration || ''))
+      );
+
+      // Keep ALL listed shot characters strictly inside the 10%-90% horizontal safe zone (192px..1728px)
       chars.slice(0, 2).forEach((ch, cIdx) => {
         const el = dom.heroChars[cIdx];
         const sideDir = cIdx === 0 ? -1 : 1;
@@ -1770,30 +2024,26 @@
         const br = computeOrganicBreathing(localT, 0.4 + cIdx * 0.9);
         const scX = fH.focusScale * fH.popScale;
         const scY = scX * br.scaleY;
+        const hPx = chars.length >= 2 ? 860 : 920;
+        const cW = estimateCharWidth(el, hPx);
         setImgSrc(el, resolveChar(ch.id, fH.emotion));
-        if (cIdx === 0) {
-          el.style.left = chars.length >= 2 ? '55px' : '110px';
-          el.style.right = '';
-        } else {
-          el.style.right = '55px';
-          el.style.left = '';
-        }
-        el.style.bottom = '-120px';
-        el.style.height = chars.length >= 2 ? '880px' : '960px';
+        const rawLeft = cIdx === 0 ? 210 : (1710 - cW);
+        const safeLeft = clampCharSafeZoneLeft(rawLeft, cW);
+        el.style.left = `${safeLeft.toFixed(1)}px`;
+        el.style.right = '';
+        el.style.bottom = '-115px';
+        el.style.height = `${hPx}px`;
         el.style.opacity = (Math.max(0.95, w.op) * fH.exitOpacity).toFixed(3);
         el.style.filter = `brightness(${fH.brightness.toFixed(3)}) saturate(${fH.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(18, 12, 8, 0.32))`;
         el.style.transform = `translate3d(${(w.dx + fH.exitDx).toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
-        charAnchors[ch.id] = { x: cIdx === 0 ? 340 : 1560, y: 220 };
+        charAnchors[ch.id] = { x: safeLeft + cW * 0.5, y: 225 };
       });
 
-      applyForegroundDesk(bgId, true, 0, 240);
+      // Kill leftover classroom desk bars on non-exam / modern scenes
+      applyForegroundDesk(bgId, isExamShot && hasDeskBg, 0, 220);
 
-      // Sliding/slamming cards: use real shot prop or generic business/report card (NEVER hardcode exam sheets for non-exam series)
+      // Sliding/slamming cards: ONLY show exam score sheets on genuine exam shots; zero leftover exam bars elsewhere
       dom.slamContainer.style.display = 'block';
-      const isExamShot = Boolean(
-        props.includes('exam_score_sheet') ||
-        /TGAT|TPAT|A-Level|ข้อสอบ|คะแนนสอบ/i.test(String(shot.narration || ''))
-      );
       const papers = (Array.isArray(shot.slam_papers) && shot.slam_papers.length)
         ? shot.slam_papers
         : (isExamShot
@@ -1811,14 +2061,14 @@
         : (customPropId ? STATE.propMap[customPropId] : '');
       const positions = chars.length >= 2
         ? [
-            { x: 520, y: 155, rot: -4.2, delay: 0.12 },
-            { x: 755, y: 185, rot: 2.2, delay: 0.72 },
-            { x: 985, y: 160, rot: -2.0, delay: 1.32 },
+            { x: 560, y: 155, rot: -3.6, delay: 0.12 },
+            { x: 745, y: 185, rot: 2.0, delay: 0.72 },
+            { x: 930, y: 160, rot: -1.8, delay: 1.32 },
           ]
         : [
-            { x: 545, y: 175, rot: -5.5, delay: 0.12 },
-            { x: 960, y: 205, rot: 2.8, delay: 0.82 },
-            { x: 1365, y: 170, rot: -2.6, delay: 1.50 },
+            { x: 600, y: 175, rot: -4.2, delay: 0.12 },
+            { x: 960, y: 200, rot: 2.2, delay: 0.82 },
+            { x: 1260, y: 170, rot: -2.2, delay: 1.50 },
           ];
       positions.forEach((pos, idx) => {
         const card = dom.slamCards[idx];
@@ -1841,17 +2091,17 @@
         const labelTxt = String(info.label || info.title || '').trim();
         badgeEl.textContent = labelTxt;
         badgeEl.style.display = labelTxt ? 'inline-block' : 'none';
-        card.querySelector('.slam-score').textContent = String(info.score || info.value || info.text || '').trim();
+        autoFitThaiTitle(card.querySelector('.slam-score'), String(info.score || info.value || info.text || '').trim(), 28, 18, 14);
         const tLocal = (localT - pos.delay) / 0.36;
         if (tLocal <= 0) {
           card.style.opacity = '0';
         } else {
           const pClamped = clamp01(tLocal);
           const k = easeOutBack(pClamped, 1.25);
-          const sc = lerp(1.52, 1.0, clamp01(k));
-          const dxSlide = lerp(130, 0, easeOutCubic(pClamped));
-          const dy = lerp(-230, 0, clamp01(k));
-          const r = pos.rot + lerp(16, 0, pClamped);
+          const sc = lerp(1.42, 1.0, clamp01(k));
+          const dxSlide = lerp(110, 0, easeOutCubic(pClamped));
+          const dy = lerp(-210, 0, clamp01(k));
+          const r = pos.rot + lerp(14, 0, pClamped);
           const shY = lerp(52, 16, pClamped);
           const shBlur = lerp(48, 22, pClamped);
           const shOp = lerp(0.24, 0.50, pClamped);
@@ -1863,11 +2113,11 @@
         }
       });
     } else if (tpl === 'hanging_profile_card') {
-      // Medium Close-Up framing on hero left + Kraft string profile tag swaying right
-      camX = lerp(-26, 26, easeInOutSine(prog));
+      // Medium Close-Up framing on hero left + Kraft string profile tag swaying right (safe zone)
+      camX = lerp(-24, 24, easeInOutSine(prog));
       const focusCam = computeSmoothFocusCamera(shot, tGlobal, {});
-      dom.camRig.style.transformOrigin = '40% 38%';
-      dom.camRig.style.transform = `translate3d(${(-camX * 0.25).toFixed(2)}px, 0px, 0) scale(${(lerp(1.16, 1.28, easeInOutSine(prog)) + focusCam.pushZoom * 0.20).toFixed(4)})`;
+      dom.camRig.style.transformOrigin = '45% 40%';
+      dom.camRig.style.transform = `translate3d(${(-camX * 0.25).toFixed(2)}px, 0px, 0) scale(${(lerp(1.06, 1.14, easeInOutSine(prog)) + focusCam.pushZoom * 0.14).toFixed(4)})`;
 
       dom.bgImg.style.transform = `translate3d(${(-camX * 0.30).toFixed(2)}px, 0px, 0) scale(${lerp(1.04, 1.11, prog).toFixed(4)})`;
       dom.bgImg.style.filter = 'blur(3.6px) brightness(0.88)';
@@ -1880,10 +2130,11 @@
         const br = computeOrganicBreathing(localT, 0.7);
         const scX = fH.focusScale * fH.popScale;
         const scY = scX * br.scaleY;
+        const cW = estimateCharWidth(el, 940);
         setImgSrc(el, resolveChar(hero.id, fH.emotion));
-        el.style.left = '300px';
-        el.style.bottom = '-140px';
-        el.style.height = '980px';
+        el.style.left = `${clampCharSafeZoneLeft(320, cW).toFixed(1)}px`;
+        el.style.bottom = '-135px';
+        el.style.height = '940px';
         el.style.opacity = w.op.toFixed(3);
         el.style.filter = `brightness(${fH.brightness.toFixed(3)}) saturate(${fH.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(18, 12, 8, 0.32))`;
         el.style.transform = `translate3d(${(w.dx - camX * 0.22).toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
@@ -1900,8 +2151,8 @@
       };
       setImgSrc(dom.tagImg, STATE.propMap.hanging_id_tag || Object.values(STATE.propMap)[0]);
       dom.tagBadge.textContent = rawTag.badge || (rawTag.label ? 'PROFILE' : 'DAY 30');
-      dom.tagTitle.textContent = rawTag.title || rawTag.label || '';
-      dom.tagSubtitle.textContent = rawTag.subtitle || rawTag.sub || '';
+      autoFitThaiTitle(dom.tagTitle, rawTag.title || rawTag.label || '', 29, 18, 11);
+      autoFitThaiTitle(dom.tagSubtitle, rawTag.subtitle || rawTag.sub || '', 18, 14, 16);
       dom.tagFooter.textContent = rawTag.footer || '';
 
       const dropT = clamp01(localT / 0.65);
@@ -1909,27 +2160,28 @@
       const swayDeg = Math.sin(localT * 2.8) * (4.4 * Math.exp(-localT * 0.45) + 1.1);
       dom.tagWrap.style.opacity = `${clamp01(localT / 0.2).toFixed(3)}`;
       dom.tagWrap.style.transform = `translate3d(0px, ${dropY.toFixed(2)}px, 0) rotate(${swayDeg.toFixed(2)}deg)`;
-    } else if (tpl === 'two_shot_dialogue') {
-      // Keep both dialogue characters anchored bottom-left and bottom-right throughout the entire exchange
-      // (never dropping the non-speaking character off-frame); active speaker brightness 1.0 / 1.03x, listener brightness 0.72.
+    } else if (tpl === 'two_shot_dialogue' || tpl === 'two_shot_punch') {
+      // Safe-zone 2-shot: both characters strictly inside 10%-90% horizontal safe zone.
+      // `two_shot_punch` amplifies active speaker scale/brightness + dims listener crisply.
+      const isPunch = tpl === 'two_shot_punch';
       const leftChar = chars.find((c) => c.slot === 'left') || chars[0];
       const rightChar = chars.find((c) => c.slot === 'right') || chars[1];
       const hasTwoChars = Boolean(leftChar && rightChar && chars.length >= 2);
       const slotBias = {};
       const anchorPct = {};
       if (leftChar) {
-        slotBias[leftChar.id] = hasTwoChars ? -0.35 : 0;
-        anchorPct[leftChar.id] = hasTwoChars ? 42 : 50;
+        slotBias[leftChar.id] = hasTwoChars ? -0.32 : 0;
+        anchorPct[leftChar.id] = hasTwoChars ? 38 : 50;
       }
       if (rightChar) {
-        slotBias[rightChar.id] = 0.35;
-        anchorPct[rightChar.id] = 58;
+        slotBias[rightChar.id] = 0.32;
+        anchorPct[rightChar.id] = 62;
       }
       const focusCam = computeSmoothFocusCamera(shot, tGlobal, slotBias, anchorPct);
 
-      const drift = lerp(-0.010, 0.018, easeInOutSine(prog));
-      const rigScale = hasTwoChars ? (1.035 + drift) : (focusCam.frameScale + drift);
-      const shiftX = hasTwoChars ? (-focusCam.biasX * 22) : (-focusCam.biasX * 42);
+      const drift = lerp(-0.008, 0.016, easeInOutSine(prog));
+      const rigScale = hasTwoChars ? ((isPunch ? 1.055 : 1.035) + drift) : (focusCam.frameScale + drift);
+      const shiftX = hasTwoChars ? (-focusCam.biasX * (isPunch ? 32 : 22)) : (-focusCam.biasX * 42);
       const shiftY = hasTwoChars ? 4 : 6;
       camX = lerp(-14, 14, easeInOutSine(prog)) + focusCam.biasX * 24;
 
@@ -1943,23 +2195,23 @@
         const fL = speakerState.getCharFocus(leftChar.id);
         const w = computePuppetWalk(localT, dur, -1, true);
         const br = computeOrganicBreathing(localT, 0.3);
-        const scX = fL.focusScale * fL.popScale;
+        const punchMul = isPunch ? (fL.isDialogueSpeaker ? 1.045 : (fL.isListening ? 0.97 : 1.0)) : 1.0;
+        const punchBri = isPunch ? (fL.isDialogueSpeaker ? 1.06 : (fL.isListening ? 0.68 : fL.brightness)) : fL.brightness;
+        const scX = fL.focusScale * fL.popScale * punchMul;
         const scY = scX * br.scaleY;
+        const cW = estimateCharWidth(el, 920);
         setImgSrc(el, resolveChar(leftChar.id, fL.emotion));
-        el.style.left = hasTwoChars ? '240px' : '50%';
-        el.style.bottom = '-125px';
-        el.style.height = '940px';
+        const safeL = hasTwoChars ? clampCharSafeZoneLeft(250, cW) : clampCharSafeZoneLeft(960 - cW * 0.5, cW);
+        el.style.left = `${safeL.toFixed(1)}px`;
+        el.style.bottom = '-120px';
+        el.style.height = '920px';
         el.style.zIndex = fL.isDialogueSpeaker ? '32' : '30';
-        // Both two-shot characters stay anchored on-frame unless Visual Director explicitly exits them
         el.style.opacity = (Math.max(0.98, w.op) * fL.exitOpacity).toFixed(3);
         el.style.filter = fL.isListening
-          ? `brightness(${fL.brightness.toFixed(3)}) saturate(${fL.saturate.toFixed(3)}) drop-shadow(0 10px 14px rgba(20,12,6,0.24))`
-          : `brightness(${fL.brightness.toFixed(3)}) saturate(${fL.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(20,12,6,0.34))`;
-        const baseX = hasTwoChars
-          ? `${(w.dx + fL.exitDx + 8 * prog).toFixed(2)}px`
-          : `calc(-50% + ${(w.dx + fL.exitDx).toFixed(2)}px)`;
-        el.style.transform = `translate3d(${baseX}, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
-        charAnchors[leftChar.id] = { x: hasTwoChars ? 580 : 1095, y: 235 };
+          ? `brightness(${punchBri.toFixed(3)}) saturate(${fL.saturate.toFixed(3)}) drop-shadow(0 10px 14px rgba(20,12,6,0.24))`
+          : `brightness(${punchBri.toFixed(3)}) saturate(${fL.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(20,12,6,0.34))`;
+        el.style.transform = `translate3d(${(w.dx + fL.exitDx + (hasTwoChars ? 8 * prog : 0)).toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
+        charAnchors[leftChar.id] = { x: safeL + cW * 0.5, y: 235 };
       }
 
       if (rightChar) {
@@ -1967,25 +2219,27 @@
         const fR = speakerState.getCharFocus(rightChar.id);
         const w = computePuppetWalk(localT, dur, 1, true);
         const br = computeOrganicBreathing(localT, 2.1);
-        const scX = fR.focusScale * fR.popScale;
+        const punchMul = isPunch ? (fR.isDialogueSpeaker ? 1.045 : (fR.isListening ? 0.97 : 1.0)) : 1.0;
+        const punchBri = isPunch ? (fR.isDialogueSpeaker ? 1.06 : (fR.isListening ? 0.68 : fR.brightness)) : fR.brightness;
+        const scX = fR.focusScale * fR.popScale * punchMul;
         const scY = scX * br.scaleY;
+        const cW = estimateCharWidth(el, 920);
         setImgSrc(el, resolveChar(rightChar.id, fR.emotion));
-        el.style.left = '1120px';
-        el.style.bottom = '-125px';
-        el.style.height = '940px';
+        const safeR = clampCharSafeZoneLeft(1660 - cW, cW);
+        el.style.left = `${safeR.toFixed(1)}px`;
+        el.style.bottom = '-120px';
+        el.style.height = '920px';
         el.style.zIndex = fR.isDialogueSpeaker ? '32' : '30';
-        // Both two-shot characters stay anchored on-frame unless Visual Director explicitly exits them
         el.style.opacity = (Math.max(0.98, w.op) * fR.exitOpacity).toFixed(3);
         el.style.filter = fR.isListening
-          ? `brightness(${fR.brightness.toFixed(3)}) saturate(${fR.saturate.toFixed(3)}) drop-shadow(0 10px 14px rgba(20,12,6,0.24))`
-          : `brightness(${fR.brightness.toFixed(3)}) saturate(${fR.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(20,12,6,0.34))`;
+          ? `brightness(${punchBri.toFixed(3)}) saturate(${fR.saturate.toFixed(3)}) drop-shadow(0 10px 14px rgba(20,12,6,0.24))`
+          : `brightness(${punchBri.toFixed(3)}) saturate(${fR.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(20,12,6,0.34))`;
         el.style.transform = `translate3d(${(w.dx + fR.exitDx - 8 * prog).toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
-        charAnchors[rightChar.id] = { x: 1475, y: 235 };
+        charAnchors[rightChar.id] = { x: safeR + cW * 0.5, y: 235 };
       }
 
       applyForegroundDesk(bgId, hasDeskBg, camX, 240);
 
-      // Center desk prop sits ON TOP of foreground desk above subtitle pill
       const deskPropId = (speakerState.activeCue && speakerState.activeCue.active_prop) || props[0] || '';
       if (deskPropId && STATE.propMap[deskPropId]) {
         const pEl = dom.heroProps[0];
@@ -1997,12 +2251,9 @@
         pEl.style.transform = `translate3d(calc(-50% + ${(-camX * 1.12).toFixed(2)}px), 0px, 0)`;
       }
     } else if (tpl === 'group_classroom_pan') {
-      // Dynamic classroom coverage (NEVER sits frozen in a static flat 4-person lineup):
-      // Smoothly cuts/pushes into Bust-up Close-up (1.24-1.30x) centered on the active speaker during dialogue,
-      // alternating with Medium Two-shot & Wide classroom parallax establishing beats!
       const panEase = easeInOutSine(prog);
-      const slotsX = [170, 610, 1050, 1460];
-      const slotPct = [20, 41, 63, 82];
+      const slotsX = [210, 590, 970, 1320];
+      const slotPct = [22, 41, 61, 79];
       const panBiasLookup = {};
       const panAnchorPct = {};
       chars.slice(0, 4).forEach((ch, idx) => {
@@ -2012,11 +2263,11 @@
       const focusCam = computeSmoothFocusCamera(shot, tGlobal, panBiasLookup, panAnchorPct);
 
       const isCloseup = focusCam.pushZoom > 0.16;
-      const panAmt = isCloseup ? lerp(-24, 24, panEase) : lerp(-95, 95, panEase);
-      camX = panAmt + focusCam.biasX * 56;
-      const rigScale = focusCam.frameScale + lerp(0.0, 0.035, panEase);
-      const shiftX = -focusCam.biasX * (isCloseup ? 145 : 36);
-      const shiftY = isCloseup ? 28 : 4;
+      const panAmt = isCloseup ? lerp(-24, 24, panEase) : lerp(-72, 72, panEase);
+      camX = panAmt + focusCam.biasX * 48;
+      const rigScale = focusCam.frameScale + lerp(0.0, 0.03, panEase);
+      const shiftX = -focusCam.biasX * (isCloseup ? 120 : 32);
+      const shiftY = isCloseup ? 24 : 4;
 
       dom.camRig.style.transformOrigin = `${focusCam.originX.toFixed(1)}% ${focusCam.originY.toFixed(1)}%`;
       dom.camRig.style.transform = `translate3d(${shiftX.toFixed(2)}px, ${shiftY.toFixed(2)}px, 0) scale(${rigScale.toFixed(4)})`;
@@ -2033,9 +2284,9 @@
         const scY = scX * br.scaleY;
         setImgSrc(el, resolveChar(ch.id, fC.emotion));
         const depthFactor = idx % 2 === 0 ? 0.78 : 1.04;
-        const x = slotsX[idx] - camX * depthFactor * 0.42 + w.dx + fC.exitDx;
-        const heightPx = idx % 2 === 0 ? 860 : 900;
+        const heightPx = idx % 2 === 0 ? 850 : 885;
         const charW = estimateCharWidth(el, heightPx);
+        const x = clampCharSafeZoneLeft(slotsX[idx] - camX * depthFactor * 0.36 + w.dx + fC.exitDx, charW);
         const edgeVis = computeCloseupEdgeVisibility(
           x,
           charW,
@@ -2051,45 +2302,27 @@
         el.style.opacity = (w.op * edgeVis * fC.exitOpacity).toFixed(3);
         el.style.filter = `brightness(${fC.brightness.toFixed(3)}) saturate(${fC.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(18, 12, 8, 0.32))`;
         el.style.transform = `translate3d(0px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
-        charAnchors[ch.id] = { x: x + 285, y: 245 };
+        charAnchors[ch.id] = { x: x + charW * 0.5, y: 245 };
       });
 
       applyForegroundDesk(bgId, hasDeskBg, camX, 225);
-    } else if (tpl === 'prop_closeup') {
-      // Prop Close-Up with dramatic zoom & live red X SVG stroke ONLY for genuine countdown_calendar beats
+    } else if (tpl === 'prop_closeup' || tpl === 'prop_badge_side') {
+      // Safe-zone Prop Presentation (kills right-edge-clipping prop_closeup!):
+      // Characters stay 100% inside the 10%-90% horizontal safe zone while props appear cleanly via
+      // compact floating #prop-badge-side (or balanced left-prop + safe-zone caption when char-less).
       const zoomP = easeOutCubic(prog);
-      dom.camRig.style.transformOrigin = '38% 48%';
-      dom.camRig.style.transform = `scale(${lerp(1.0, 1.14, zoomP).toFixed(4)})`;
+      const hasAnyChar = chars.length > 0 || (speakerState.activeSpeaker && speakerState.activeSpeaker !== 'narrator' && STATE.charMap[speakerState.activeSpeaker]);
+      dom.camRig.style.transformOrigin = '50% 46%';
+      dom.camRig.style.transform = `scale(${lerp(1.0, 1.05, zoomP).toFixed(4)})`;
 
-      dom.bgImg.style.transform = `scale(${lerp(1.08, 1.18, prog).toFixed(4)})`;
-      dom.bgImg.style.filter = 'blur(8px) brightness(0.50)';
-      dom.bgDimmer.style.background = 'rgba(14, 10, 7, 0.36)';
+      dom.bgImg.style.transform = `scale(${lerp(1.04, 1.10, prog).toFixed(4)})`;
+      dom.bgImg.style.filter = hasAnyChar ? 'blur(3.2px) brightness(0.86)' : 'blur(7.5px) brightness(0.54)';
+      dom.bgDimmer.style.background = hasAnyChar ? 'rgba(14, 10, 7, 0.16)' : 'rgba(14, 10, 7, 0.34)';
 
       const cuePropId = speakerState.activeCue && speakerState.activeCue.active_prop;
       const nonCalFallback = Object.keys(STATE.propMap).find((k) => k !== 'countdown_calendar') || '';
       const propId = cuePropId || shot.primary_prop || props[0] || (shot.suppress_calendar_svg ? nonCalFallback : 'countdown_calendar');
-      const pEl = dom.heroProps[0];
       const propSrc = STATE.propMap[propId] || (nonCalFallback ? STATE.propMap[nonCalFallback] : Object.values(STATE.propMap)[0]);
-      if (propSrc) {
-        setImgSrc(pEl, propSrc);
-      }
-      const sc = lerp(0.90, 1.08, zoomP);
-      const rot = lerp(-4.2, 1.4, easeInOutSine(prog));
-      pEl.style.left = '240px';
-      pEl.style.top = '175px';
-      pEl.style.height = '660px';
-      pEl.style.opacity = propSrc ? `${easeOutCubic(Math.min(1, localT / 0.28)).toFixed(3)}` : '0';
-      pEl.style.transform = `translate3d(0px, ${(Math.sin(localT * 2.0) * 6).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`;
-
-      // Live red X SVG stroke draw-on ONLY when countdown_calendar is actively relevant (never on phone/exam scenes!)
-      if (propId === 'countdown_calendar' && !shot.suppress_calendar_svg) {
-        const s1 = easeOutCubic(clamp01((localT - 0.55) / 0.42));
-        const s2 = easeOutCubic(clamp01((localT - 0.98) / 0.42));
-        dom.calXSvg.style.opacity = localT >= 0.50 ? '0.94' : '0';
-        dom.calXSvg.style.transform = `translate3d(0px, ${(Math.sin(localT * 2.0) * 6).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`;
-        dom.calX1.setAttribute('stroke-dashoffset', (48 * (1 - s1)).toFixed(1));
-        dom.calX2.setAttribute('stroke-dashoffset', (48 * (1 - s2)).toFixed(1));
-      }
 
       const fallbackByProp = {
         countdown_calendar: { tag: 'นับถอยหลังวันสอบ', headline: 'ทุกวันคือแต้มต่อ' },
@@ -2101,39 +2334,248 @@
       };
       const fbProp = fallbackByProp[propId] || { tag: 'จุดเปลี่ยนสำคัญ', headline: 'ช่วงเวลาชี้ชะตา' };
       const rawNarr = String(shot.narration || (shot.lines && shot.lines[0] && (shot.lines[0].display_text || shot.lines[0].text)) || '').trim();
-      const autoSub = rawNarr ? (rawNarr.length > 44 ? rawNarr.slice(0, 44).trim() + '…' : rawNarr) : fbProp.headline;
       const cap = shot.prop_caption || {
         tag: fbProp.tag,
         headline: fbProp.headline,
-        subline: autoSub,
+        subline: rawNarr.length > 44 ? rawNarr.slice(0, 44).trim() + '…' : (rawNarr || fbProp.headline),
       };
-      dom.propTag.textContent = cap.tag || '';
-      dom.propHeadline.textContent = cap.headline || '';
-      dom.propSubline.textContent = cap.subline || '';
-      const cardIn = easeOutBack(Math.min(1, (localT - 0.12) / 0.45), 1.1);
-      dom.propCard.style.opacity = `${clamp01((localT - 0.1) / 0.3).toFixed(3)}`;
-      dom.propCard.style.transform = `translate3d(${lerp(80, 0, clamp01(cardIn)).toFixed(2)}px, 0px, 0)`;
 
-      // Keep a compact side character/speaker reaction visible alongside the prop (never disembodied voices on a static prop)
-      const activeSpkId = (speakerState.activeSpeaker && speakerState.activeSpeaker !== 'narrator') ? speakerState.activeSpeaker : '';
-      const sideCharId = (activeSpkId && STATE.charMap[activeSpkId])
-        ? activeSpkId
-        : (chars[0] ? chars[0].id : '');
-      if (sideCharId && STATE.charMap[sideCharId]) {
-        const sEl = dom.heroChars[0];
-        const fS = speakerState.getCharFocus(sideCharId);
-        const brS = computeOrganicBreathing(localT, 0.3);
-        const scX = fS.focusScale * fS.popScale;
-        const scY = scX * brS.scaleY;
-        setImgSrc(sEl, resolveChar(sideCharId, fS.emotion));
-        sEl.style.left = '';
-        sEl.style.right = '24px';
-        sEl.style.bottom = '-80px';
-        sEl.style.height = '560px';
-        sEl.style.opacity = `${(clamp01(localT / 0.30) * fS.exitOpacity).toFixed(3)}`;
-        sEl.style.filter = `brightness(${fS.brightness.toFixed(3)}) saturate(${fS.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(14, 9, 5, 0.42))`;
-        sEl.style.transform = `translate3d(${fS.exitDx.toFixed(2)}px, ${(-brS.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)})`;
-        charAnchors[sideCharId] = { x: 1680, y: 540 };
+      if (tpl === 'prop_badge_side' || hasAnyChar) {
+        // Render characters cleanly inside 10%-90% horizontal safe zone (NEVER right-edge clipped!)
+        const renderCast = chars.length > 0
+          ? chars.slice(0, 2)
+          : [{ id: speakerState.activeSpeaker, emotion: 'neutral', slot: 'center' }];
+        renderCast.forEach((ch, cIdx) => {
+          if (!ch || !ch.id || !STATE.charMap[ch.id]) return;
+          const el = dom.heroChars[cIdx];
+          const fS = speakerState.getCharFocus(ch.id);
+          const brS = computeOrganicBreathing(localT, 0.3 + cIdx * 1.4);
+          const scX = fS.focusScale * fS.popScale;
+          const scY = scX * brS.scaleY;
+          const hPx = renderCast.length >= 2 ? 890 : 930;
+          const cW = estimateCharWidth(el, hPx);
+          setImgSrc(el, resolveChar(ch.id, fS.emotion));
+          const targetLeft = renderCast.length >= 2
+            ? (cIdx === 0 ? 250 : (1440 - cW))
+            : (540 - cW * 0.5);
+          const safeLeft = clampCharSafeZoneLeft(targetLeft, cW);
+          el.style.left = `${safeLeft.toFixed(1)}px`;
+          el.style.right = '';
+          el.style.bottom = '-115px';
+          el.style.height = `${hPx}px`;
+          el.style.zIndex = fS.isDialogueSpeaker ? '32' : '30';
+          el.style.opacity = `${(clamp01(localT / 0.25) * fS.exitOpacity).toFixed(3)}`;
+          el.style.filter = `brightness(${fS.brightness.toFixed(3)}) saturate(${fS.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(14, 9, 5, 0.36))`;
+          el.style.transform = `translate3d(${fS.exitDx.toFixed(2)}px, ${(-brS.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)})`;
+          charAnchors[ch.id] = { x: safeLeft + cW * 0.5, y: 235 };
+        });
+
+        // Compact floating side prop badge inside safe zone (never occluding or clipping characters)
+        if (propSrc) {
+          setImgSrc(dom.propBadgeImg, propSrc);
+          dom.propBadgeImg.style.display = 'block';
+        } else {
+          dom.propBadgeImg.style.display = 'none';
+        }
+        dom.propBadgeKicker.textContent = cap.tag || fbProp.tag;
+        autoFitThaiTitle(dom.propBadgeTitle, cap.headline || fbProp.headline, cap.headline_font_px ? Math.min(28, cap.headline_font_px) : 26, 18, 14);
+        dom.propBadgeSub.textContent = cap.subline || '';
+        const bIn = easeOutBack(clamp01((localT - 0.10) / 0.38), 1.15);
+        dom.propBadgeSide.style.opacity = `${clamp01((localT - 0.06) / 0.24).toFixed(3)}`;
+        dom.propBadgeSide.style.transform = `translate3d(${lerp(54, 0, clamp01(bIn)).toFixed(2)}px, 0px, 0) scale(${lerp(0.90, 1.0, clamp01(bIn)).toFixed(4)})`;
+      } else {
+        // Pure prop spotlight shot (0 characters): center-left prop + safe-zone auto-fitted caption card
+        const pEl = dom.heroProps[0];
+        if (propSrc) setImgSrc(pEl, propSrc);
+        const sc = lerp(0.92, 1.04, zoomP);
+        const rot = lerp(-3.2, 1.2, easeInOutSine(prog));
+        pEl.style.left = '250px';
+        pEl.style.top = '185px';
+        pEl.style.height = '620px';
+        pEl.style.opacity = propSrc ? `${easeOutCubic(Math.min(1, localT / 0.28)).toFixed(3)}` : '0';
+        pEl.style.transform = `translate3d(0px, ${(Math.sin(localT * 2.0) * 6).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`;
+
+        if (propId === 'countdown_calendar' && !shot.suppress_calendar_svg) {
+          const s1 = easeOutCubic(clamp01((localT - 0.55) / 0.42));
+          const s2 = easeOutCubic(clamp01((localT - 0.98) / 0.42));
+          dom.calXSvg.style.opacity = localT >= 0.50 ? '0.94' : '0';
+          dom.calXSvg.style.transform = `translate3d(0px, ${(Math.sin(localT * 2.0) * 6).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`;
+          dom.calX1.setAttribute('stroke-dashoffset', (48 * (1 - s1)).toFixed(1));
+          dom.calX2.setAttribute('stroke-dashoffset', (48 * (1 - s2)).toFixed(1));
+        }
+        dom.propTag.textContent = cap.tag || '';
+        autoFitThaiTitle(dom.propHeadline, cap.headline || '', cap.headline_font_px || 44, 26, 17);
+        dom.propSubline.textContent = cap.subline || '';
+        const cardIn = easeOutBack(Math.min(1, (localT - 0.12) / 0.45), 1.1);
+        dom.propCard.style.right = '192px';
+        dom.propCard.style.width = '640px';
+        dom.propCard.style.opacity = `${clamp01((localT - 0.1) / 0.3).toFixed(3)}`;
+        dom.propCard.style.transform = `translate3d(${lerp(60, 0, clamp01(cardIn)).toFixed(2)}px, 0px, 0)`;
+      }
+    } else if (tpl === 'wide_pan_ltr' || tpl === 'wide_pan_rtl' || tpl === 'pull_out_reveal') {
+      // LHOPLAY Establishing / Pan / Pull-Out Reveal Presets (strict 10%-90% safe zone)
+      const easeP = easeInOutSine(prog);
+      const isLtr = tpl === 'wide_pan_ltr';
+      const isPull = tpl === 'pull_out_reveal';
+      const panShift = isPull ? 0 : (isLtr ? lerp(-48, 48, easeP) : lerp(48, -48, easeP));
+      const rigScale = isPull ? lerp(1.22, 1.01, easeOutCubic(prog)) : lerp(1.03, 1.06, easeP);
+      camX = panShift;
+
+      dom.camRig.style.transformOrigin = '50% 42%';
+      dom.camRig.style.transform = `translate3d(${(-panShift * 0.45).toFixed(2)}px, 0px, 0) scale(${rigScale.toFixed(4)})`;
+      dom.bgImg.style.transform = `translate3d(${(-panShift * 0.85).toFixed(2)}px, 0px, 0) scale(1.10)`;
+      dom.bgImg.style.filter = 'blur(1.8px) brightness(0.94)';
+
+      chars.slice(0, 3).forEach((ch, idx) => {
+        const el = dom.heroChars[idx];
+        const fC = speakerState.getCharFocus(ch.id);
+        const br = computeOrganicBreathing(localT, idx * 1.3);
+        const hPx = chars.length >= 3 ? 850 : 900;
+        const cW = estimateCharWidth(el, hPx);
+        setImgSrc(el, resolveChar(ch.id, fC.emotion));
+        const slotRatio = chars.length === 1 ? 0.50 : (chars.length === 2 ? (idx === 0 ? 0.30 : 0.70) : (0.24 + idx * 0.26));
+        const safeLeft = clampCharSafeZoneLeft(1920 * slotRatio - cW * 0.5, cW);
+        const scX = fC.focusScale * fC.popScale;
+        el.style.left = `${safeLeft.toFixed(1)}px`;
+        el.style.bottom = '-115px';
+        el.style.height = `${hPx}px`;
+        el.style.zIndex = fC.isDialogueSpeaker ? '32' : '30';
+        el.style.opacity = (clamp01(localT / 0.25) * fC.exitOpacity).toFixed(3);
+        el.style.filter = `brightness(${fC.brightness.toFixed(3)}) saturate(${fC.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(18, 12, 8, 0.32))`;
+        el.style.transform = `translate3d(${fC.exitDx.toFixed(2)}px, ${(-br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${(scX * br.scaleY).toFixed(4)})`;
+        charAnchors[ch.id] = { x: safeLeft + cW * 0.5, y: 235 };
+      });
+    } else if (tpl === 'flux_insert') {
+      // Full-screen 16:9 Free CF FLUX B-roll with smooth push-in (fallback to BG + prop_badge_side if missing)
+      const fluxId = (speakerState.activeCue && speakerState.activeCue.flux_broll_id) || shot.flux_broll_id || '';
+      const fluxSrc = (fluxId && STATE.bgMap[fluxId]) || bgSrc;
+      setImgSrc(dom.fluxImg, fluxSrc);
+      dom.fluxLayer.style.opacity = `${clamp01(localT / 0.22).toFixed(3)}`;
+      dom.fluxImg.style.transform = `scale(${lerp(1.0, 1.09, easeInOutSine(prog)).toFixed(4)})`;
+    } else if (tpl === 'motion_stat_card') {
+      // Safe-zone Hero Left + Animated Counter / Clock / Metric Card Right
+      dom.camRig.style.transformOrigin = '50% 44%';
+      dom.camRig.style.transform = `scale(${lerp(1.01, 1.05, easeInOutSine(prog)).toFixed(4)})`;
+      dom.bgImg.style.transform = `scale(${lerp(1.04, 1.09, prog).toFixed(4)})`;
+      dom.bgImg.style.filter = 'blur(4.2px) brightness(0.76)';
+
+      if (chars[0] && STATE.charMap[chars[0].id]) {
+        const el = dom.heroChars[0];
+        const fH = speakerState.getCharFocus(chars[0].id);
+        const br = computeOrganicBreathing(localT, 0.5);
+        const cW = estimateCharWidth(el, 910);
+        setImgSrc(el, resolveChar(chars[0].id, fH.emotion));
+        const safeL = clampCharSafeZoneLeft(360, cW);
+        el.style.left = `${safeL.toFixed(1)}px`;
+        el.style.bottom = '-115px';
+        el.style.height = '910px';
+        el.style.opacity = (clamp01(localT / 0.25) * fH.exitOpacity).toFixed(3);
+        el.style.filter = `brightness(${fH.brightness.toFixed(3)}) saturate(${fH.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(18, 12, 8, 0.34))`;
+        el.style.transform = `translate3d(0px, ${(-br.dy).toFixed(2)}px, 0) scale(${fH.focusScale.toFixed(4)}, ${(fH.focusScale * br.scaleY).toFixed(4)})`;
+        charAnchors[chars[0].id] = { x: safeL + cW * 0.5, y: 235 };
+      }
+
+      const scSpec = (speakerState.activeCue && speakerState.activeCue.stat_card) || shot.stat_card || {
+        label: (shot.prop_caption && shot.prop_caption.tag) || 'อัปเดตตัวเลขสำคัญ',
+        from: '0',
+        to: '100',
+        unit: '%',
+      };
+      const animP = easeOutCubic(clamp01((localT - 0.12) / Math.min(2.2, dur * 0.72)));
+      let dispVal = String(scSpec.value || '').trim();
+      const numFrom = Number(String(scSpec.from ?? '').replace(/,/g, ''));
+      const numTo = Number(String(scSpec.to ?? '').replace(/,/g, ''));
+      if (!dispVal && Number.isFinite(numFrom) && Number.isFinite(numTo) && String(scSpec.to ?? '').trim() !== '') {
+        const curN = Math.round(lerp(numFrom, numTo, animP));
+        dispVal = `${curN.toLocaleString('en-US')}${scSpec.unit ? ' ' + scSpec.unit : ''}`;
+      }
+      autoFitThaiTitle(dom.statLabel, scSpec.label || 'สถิติสำคัญ', 22, 16, 20);
+      autoFitThaiTitle(dom.statValue, dispVal || '100%', 60, 32, 12);
+      dom.statBarFill.style.width = `${(100 * animP).toFixed(1)}%`;
+      const cardIn = easeOutBack(clamp01((localT - 0.08) / 0.36), 1.15);
+      dom.statCard.style.opacity = `${clamp01((localT - 0.05) / 0.22).toFixed(3)}`;
+      dom.statCard.style.transform = `translate3d(${lerp(54, 0, clamp01(cardIn)).toFixed(2)}px, 0px, 0) scale(${lerp(0.92, 1.0, clamp01(cardIn)).toFixed(4)})`;
+    } else if (tpl === 'silhouette_mystery') {
+      // Dramatic rim-lit silhouette mystery reveal
+      const zoomP = easeInOutSine(prog);
+      dom.camRig.style.transformOrigin = '50% 42%';
+      dom.camRig.style.transform = `scale(${lerp(1.02, 1.12, zoomP).toFixed(4)})`;
+      dom.bgImg.style.transform = `scale(${lerp(1.04, 1.10, prog).toFixed(4)})`;
+      dom.bgImg.style.filter = 'blur(6px) brightness(0.26) saturate(0.6)';
+      dom.silhouetteBg.style.opacity = `${(0.86 + 0.10 * Math.sin(tGlobal * 2.4)).toFixed(3)}`;
+
+      const hero = chars[0];
+      if (hero && STATE.charMap[hero.id]) {
+        const el = dom.heroChars[0];
+        const fH = speakerState.getCharFocus(hero.id);
+        const br = computeOrganicBreathing(localT, 0.4);
+        const cW = estimateCharWidth(el, 940);
+        setImgSrc(el, resolveChar(hero.id, fH.emotion));
+        const safeL = clampCharSafeZoneLeft(960 - cW * 0.5, cW);
+        el.style.left = `${safeL.toFixed(1)}px`;
+        el.style.bottom = '-120px';
+        el.style.height = '940px';
+        el.style.opacity = `${clamp01(localT / 0.30).toFixed(3)}`;
+        el.style.filter = 'brightness(0.08) contrast(1.45) drop-shadow(0 0 22px rgba(125, 211, 252, 0.65))';
+        el.style.transform = `translate3d(0px, ${(-br.dy).toFixed(2)}px, 0) scale(${(fH.focusScale).toFixed(4)}, ${(fH.focusScale * br.scaleY).toFixed(4)})`;
+        charAnchors[hero.id] = { x: safeL + cW * 0.5, y: 235 };
+      }
+    }
+
+    // Anti-PPT Mid-Shot LHOPLAY Visual Beats Overlay (handles `> BEAT [...]` & 3-5s visual pacing inside long shots)
+    if (Array.isArray(shot.visual_beats) && shot.visual_beats.length) {
+      let activeBeat = null;
+      for (const vb of shot.visual_beats) {
+        if (tGlobal >= Number(vb.start_sec) - 0.02 && tGlobal <= Number(vb.end_sec) + 0.02) {
+          activeBeat = vb;
+          break;
+        }
+      }
+      if (activeBeat) {
+        const vbDur = Math.max(0.4, Number(activeBeat.end_sec) - Number(activeBeat.start_sec));
+        const vbDt = Math.max(0, tGlobal - Number(activeBeat.start_sec));
+        const vbP = clamp01(vbDt / vbDur);
+        const vp = String(activeBeat.visual_preset || '').toLowerCase();
+
+        if (vp === 'flux_insert' && activeBeat.flux_broll_id && STATE.bgMap[activeBeat.flux_broll_id]) {
+          setImgSrc(dom.fluxImg, STATE.bgMap[activeBeat.flux_broll_id]);
+          dom.fluxLayer.style.opacity = `${clamp01(vbDt / 0.20).toFixed(3)}`;
+          dom.fluxImg.style.transform = `scale(${lerp(1.0, 1.09, easeInOutSine(vbP)).toFixed(4)})`;
+        } else if (vp === 'motion_stat_card' && activeBeat.stat_card && dom.statCard.style.opacity === '0') {
+          const scSpec = activeBeat.stat_card;
+          const animP = easeOutCubic(clamp01(vbDt / Math.min(2.0, vbDur * 0.72)));
+          let dispVal = String(scSpec.value || '').trim();
+          const numFrom = Number(String(scSpec.from ?? '').replace(/,/g, ''));
+          const numTo = Number(String(scSpec.to ?? '').replace(/,/g, ''));
+          if (!dispVal && Number.isFinite(numFrom) && Number.isFinite(numTo) && String(scSpec.to ?? '').trim() !== '') {
+            dispVal = `${Math.round(lerp(numFrom, numTo, animP)).toLocaleString('en-US')}${scSpec.unit ? ' ' + scSpec.unit : ''}`;
+          }
+          autoFitThaiTitle(dom.statLabel, scSpec.label || 'อัปเดตสำคัญ', 22, 16, 20);
+          autoFitThaiTitle(dom.statValue, dispVal || '100%', 58, 30, 12);
+          dom.statBarFill.style.width = `${(100 * animP).toFixed(1)}%`;
+          dom.statCard.style.opacity = `${clamp01(vbDt / 0.22).toFixed(3)}`;
+        } else if (vp === 'prop_badge_side' && dom.propBadgeSide.style.opacity === '0') {
+          const bProp = activeBeat.prop_id || (speakerState.activeCue && speakerState.activeCue.active_prop) || props[0] || '';
+          if (bProp && STATE.propMap[bProp]) {
+            setImgSrc(dom.propBadgeImg, STATE.propMap[bProp]);
+            dom.propBadgeImg.style.display = 'block';
+            dom.propBadgeKicker.textContent = (shot.prop_caption && shot.prop_caption.tag) || 'จุดสำคัญ';
+            autoFitThaiTitle(dom.propBadgeTitle, (shot.prop_caption && shot.prop_caption.headline) || bProp.replace(/_/g, ' '), 24, 17, 14);
+            dom.propBadgeSub.textContent = (shot.prop_caption && shot.prop_caption.subline) || '';
+            dom.propBadgeSide.style.opacity = `${clamp01(vbDt / 0.22).toFixed(3)}`;
+          }
+        } else if (vp === 'wide_pan_ltr' || vp === 'wide_pan_rtl' || vp === 'pull_out_reveal') {
+          const curTf = dom.camRig.style.transform || '';
+          if (vp === 'pull_out_reveal') {
+            const pSc = lerp(1.06, 0.99, easeOutCubic(vbP));
+            dom.camRig.style.transform = `${curTf} scale(${pSc.toFixed(4)})`.trim();
+          } else {
+            const panX = vp === 'wide_pan_ltr' ? lerp(-18, 18, easeInOutSine(vbP)) : lerp(18, -18, easeInOutSine(vbP));
+            dom.camRig.style.transform = `${curTf} translate3d(${panX.toFixed(2)}px, 0px, 0)`.trim();
+          }
+        } else if (vp === 'silhouette_mystery') {
+          dom.silhouetteBg.style.opacity = '0.72';
+        }
       }
     }
 

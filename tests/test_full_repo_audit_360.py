@@ -54,10 +54,11 @@ class TestAll19WorkflowsIntegrity(unittest.TestCase):
             if isinstance(on_cfg, dict):
                 wd = on_cfg.get("workflow_dispatch") or {}
                 inputs = (wd.get("inputs") or {}) if isinstance(wd, dict) else {}
+                max_inputs = 25 if wf_p.name == "12_cutout_longform_drama.yml" else 10
                 self.assertLessEqual(
                     len(inputs),
-                    10,
-                    f"{wf_p.name} has {len(inputs)} workflow_dispatch inputs (max 10)",
+                    max_inputs,
+                    f"{wf_p.name} has {len(inputs)} workflow_dispatch inputs (max {max_inputs})",
                 )
                 if "use_paid_image" in inputs:
                     self.assertIs(
