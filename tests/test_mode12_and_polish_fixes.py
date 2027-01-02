@@ -240,11 +240,11 @@ class TestMode12CutoutCleanup(unittest.TestCase):
 
 class TestMode12EncodeDeliveryPropsAndThumbnail(unittest.TestCase):
     def test_ffmpeg_encode_preset_targets_under_36mb(self) -> None:
-        cmd = sr12.build_chapter_ffmpeg_cmd(Path("audio.wav"), Path("out.mp4"), fps=24)
+        cmd = sr12.build_chapter_ffmpeg_cmd(Path("audio.wav"), Path("out.mp4"), fps=15)
         joined = " ".join(cmd)
         self.assertIn("-c:v libx264", joined)
         self.assertIn("-crf 24", joined)
-        self.assertIn("-preset medium", joined)
+        self.assertIn("-preset veryfast", joined)
         self.assertIn("-maxrate 1400k", joined)
         self.assertIn("-bufsize 2800k", joined)
         self.assertIn("-pix_fmt yuv420p", joined)

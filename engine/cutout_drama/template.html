@@ -611,6 +611,91 @@
     letter-spacing: 0.25px;
   }
 
+  /* Off-Screen / Phone-Call Speaker PiP Overlay (Visual Director) */
+  #pip-overlay {
+    position: absolute;
+    right: 64px;
+    top: 120px;
+    width: 310px;
+    height: 360px;
+    z-index: 74;
+    border-radius: 26px;
+    background: linear-gradient(180deg, rgba(28, 22, 18, 0.94) 0%, rgba(16, 12, 10, 0.96) 100%);
+    border: 5px solid #faf4e6;
+    outline: 3px solid #382419;
+    box-shadow: 0 20px 44px rgba(10, 6, 4, 0.58);
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transform-origin: 85% 20%;
+  }
+  #pip-overlay.mode-phone {
+    border-color: #4ade80;
+  }
+  #pip-header {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    top: 12px;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  #pip-mode-badge {
+    background: #22c55e;
+    color: #09130c;
+    font-size: 16px;
+    font-weight: 800;
+    padding: 4px 12px;
+    border-radius: 999px;
+    letter-spacing: 0.3px;
+  }
+  #pip-overlay.mode-inset #pip-mode-badge {
+    background: #f59e0b;
+    color: #1c1208;
+  }
+  #pip-name {
+    color: #fffaf0;
+    font-size: 22px;
+    font-weight: 800;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.72);
+  }
+  #pip-portrait {
+    position: absolute;
+    left: 50%;
+    bottom: -155px;
+    height: 455px;
+    width: auto;
+    transform: translateX(-50%);
+    filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.42));
+  }
+  #pip-wave {
+    position: absolute;
+    left: 18px;
+    right: 18px;
+    bottom: 14px;
+    height: 28px;
+    z-index: 5;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 6px;
+    background: rgba(14, 10, 8, 0.68);
+    border-radius: 999px;
+    padding: 5px 14px;
+  }
+  .pip-bar {
+    width: 6px;
+    height: 8px;
+    border-radius: 999px;
+    background: #4ade80;
+  }
+  #pip-overlay.mode-inset .pip-bar {
+    background: #fbbf24;
+  }
+
   /* High-CTR @lhoplay-Style Thumbnail Mode Overlay */
   #thumb-overlay {
     position: absolute;
@@ -788,6 +873,22 @@
   <div id="chapter-pill"></div>
   <div id="watermark">@mititamnan</div>
 
+  <!-- Off-Screen / Phone-Call Speaker PiP Overlay -->
+  <div id="pip-overlay" class="mode-phone">
+    <div id="pip-header">
+      <div id="pip-mode-badge">สายเข้า</div>
+      <div id="pip-name"></div>
+    </div>
+    <img id="pip-portrait" alt="" />
+    <div id="pip-wave">
+      <div class="pip-bar"></div>
+      <div class="pip-bar"></div>
+      <div class="pip-bar"></div>
+      <div class="pip-bar"></div>
+      <div class="pip-bar"></div>
+    </div>
+  </div>
+
   <!-- Clean 1-Line Cinema Thai Subtitle -->
   <div id="subtitle-wrap">
     <div id="subtitle-pill"></div>
@@ -923,6 +1024,11 @@
     vignette: document.getElementById('vignette'),
     chapterPill: document.getElementById('chapter-pill'),
     watermark: document.getElementById('watermark'),
+    pipOverlay: document.getElementById('pip-overlay'),
+    pipBadge: document.getElementById('pip-mode-badge'),
+    pipName: document.getElementById('pip-name'),
+    pipPortrait: document.getElementById('pip-portrait'),
+    pipBars: Array.from(document.querySelectorAll('#pip-wave .pip-bar')),
     subWrap: document.getElementById('subtitle-wrap'),
     subPill: document.getElementById('subtitle-pill'),
     thumbOverlay: document.getElementById('thumb-overlay'),
@@ -968,6 +1074,8 @@
       p.style.opacity = '0';
       p.style.top = '';
       p.style.bottom = '';
+      p.style.left = '';
+      p.style.right = '';
     });
     dom.calXSvg.style.opacity = '0';
     dom.calX1.setAttribute('stroke-dashoffset', '48');
@@ -989,6 +1097,7 @@
     dom.moodGrade.style.opacity = '0';
     dom.moodGrade.style.background = 'none';
     dom.vignette.style.background = 'radial-gradient(ellipse 84% 82% at 50% 48%, rgba(0,0,0,0) 58%, rgba(20,13,8,0.42) 100%)';
+    dom.pipOverlay.style.opacity = '0';
     dom.thumbOverlay.style.display = 'none';
     dom.chapterPill.style.display = 'block';
   }
@@ -1127,7 +1236,7 @@
     };
   }
 
-  // Per-line Active Speaker Focus + emotion override + 0.18s reaction pop resolver
+  // Per-line Active Speaker Focus + Visual Director choreography resolver
   function resolveActiveSpeakerState(shot, tGlobal) {
     const cues = (shot.speaker_cues && shot.speaker_cues.length)
       ? shot.speaker_cues
@@ -1139,11 +1248,15 @@
 
     const currentEmotions = Object.assign({}, baseEmotions);
     const lastPopTimeByChar = {};
+    const exitedAt = {};
+    const exitDir = {};
 
     let activeCue = null;
     let activeSpeaker = 'narrator';
     let activeType = 'narration';
     let activeDialogueWeight = 0;
+    let activeCueStart = shot.start_sec || 0;
+    let activeCueEnd = shot.end_sec || 1;
 
     for (let i = 0; i < cues.length; i++) {
       const cue = cues[i];
@@ -1152,14 +1265,48 @@
       const cStart = Number(cue.start_sec ?? shot.voice_start_sec ?? shot.start_sec);
       const cEnd = Number(cue.end_sec ?? shot.voice_end_sec ?? shot.end_sec);
 
-      if (tGlobal >= cStart && cType === 'dialogue' && spk !== 'narrator') {
-        const prevEmo = currentEmotions[spk];
-        const nextEmo = cue.emotion || prevEmo || 'neutral';
-        const emoChanged = prevEmo !== nextEmo;
-        currentEmotions[spk] = nextEmo;
-        // Trigger 0.18s reaction pop ONLY when character starts speaking or changes emotion
-        if (lastPopTimeByChar[spk] === undefined || cStart >= lastPopTimeByChar[spk] || emoChanged) {
-          lastPopTimeByChar[spk] = cStart;
+      if (tGlobal >= cStart) {
+        if (cType === 'dialogue' && spk !== 'narrator') {
+          const prevEmo = currentEmotions[spk];
+          const nextEmo = cue.emotion || prevEmo || 'neutral';
+          const emoChanged = prevEmo !== nextEmo;
+          currentEmotions[spk] = nextEmo;
+          if (lastPopTimeByChar[spk] === undefined || cStart >= lastPopTimeByChar[spk] || emoChanged) {
+            lastPopTimeByChar[spk] = cStart;
+          }
+        }
+        // Visual Director per-line emotion overrides (including reacting listeners on narration beats)
+        if (cue.emotion_overrides && typeof cue.emotion_overrides === 'object') {
+          for (const [cid, ovrEmo] of Object.entries(cue.emotion_overrides)) {
+            if (!cid || !ovrEmo) continue;
+            if (currentEmotions[cid] !== ovrEmo) {
+              currentEmotions[cid] = ovrEmo;
+              lastPopTimeByChar[cid] = cStart;
+            }
+          }
+        }
+        // Visual Director per-line character entry/exit events
+        if (Array.isArray(cue.character_events)) {
+          for (const ev of cue.character_events) {
+            if (!ev || !ev.id) continue;
+            if (ev.action === 'exit') {
+              if (exitedAt[ev.id] === undefined) {
+                exitedAt[ev.id] = cStart;
+                exitDir[ev.id] = ev.direction === 'left' ? -1 : 1;
+              }
+            } else if (ev.action === 'enter') {
+              delete exitedAt[ev.id];
+              delete exitDir[ev.id];
+            }
+          }
+        }
+        if (Array.isArray(cue.exited_chars)) {
+          for (const exId of cue.exited_chars) {
+            if (exId && exitedAt[exId] === undefined) {
+              exitedAt[exId] = cStart;
+              exitDir[exId] = 1;
+            }
+          }
         }
       }
 
@@ -1167,6 +1314,8 @@
         activeCue = cue;
         activeSpeaker = spk;
         activeType = cType;
+        activeCueStart = cStart;
+        activeCueEnd = cEnd;
         if (cType === 'dialogue' && spk !== 'narrator') {
           const fadeIn = easeOutCubic(clamp01((tGlobal - cStart) / 0.22));
           const fadeOut = tGlobal > cEnd ? 1.0 - easeOutCubic(clamp01((tGlobal - cEnd) / 0.16)) : 1.0;
@@ -1175,12 +1324,27 @@
       }
     }
 
+    function getCharExitState(cid) {
+      if (exitedAt[cid] === undefined) {
+        return { opacityMul: 1.0, dx: 0.0, exited: false };
+      }
+      const dt = Math.max(0, tGlobal - exitedAt[cid]);
+      const p = clamp01(dt / 0.55);
+      const dir = exitDir[cid] || 1;
+      return {
+        opacityMul: Math.max(0, 1.0 - easeOutCubic(p)),
+        dx: lerp(0, dir * 240, easeInOutSine(p)),
+        exited: p >= 0.99,
+      };
+    }
+
     function getCharFocus(cid) {
       const emo = currentEmotions[cid] || baseEmotions[cid] || 'neutral';
       const isDialogueSpeaker = activeType === 'dialogue' && activeSpeaker === cid && activeDialogueWeight > 0.001;
       const isListening = activeType === 'dialogue' && activeSpeaker !== 'narrator' && activeSpeaker !== cid && activeDialogueWeight > 0.001;
       const popStart = lastPopTimeByChar[cid];
       const popScale = popStart !== undefined ? computeReactionPop(tGlobal - popStart) : 1.0;
+      const exitState = getCharExitState(cid);
 
       const focusW = isDialogueSpeaker ? activeDialogueWeight : 0;
       const dimW = isListening ? activeDialogueWeight : 0;
@@ -1205,6 +1369,9 @@
         saturate,
         focusScale,
         popScale,
+        exitOpacity: exitState.opacityMul,
+        exitDx: exitState.dx,
+        exited: exitState.exited,
       };
     }
 
@@ -1213,8 +1380,11 @@
       activeSpeaker,
       activeType,
       activeDialogueWeight,
+      activeCueStart,
+      activeCueEnd,
       currentEmotions,
       getCharFocus,
+      getCharExitState,
     };
   }
 
@@ -1717,12 +1887,14 @@
         el.style.bottom = '-125px';
         el.style.height = '940px';
         el.style.zIndex = fL.isDialogueSpeaker ? '32' : '30';
-        // Both two-shot characters stay anchored on-frame (never dropped/faded to 0)
-        el.style.opacity = Math.max(0.98, w.op).toFixed(3);
+        // Both two-shot characters stay anchored on-frame unless Visual Director explicitly exits them
+        el.style.opacity = (Math.max(0.98, w.op) * fL.exitOpacity).toFixed(3);
         el.style.filter = fL.isListening
           ? `brightness(${fL.brightness.toFixed(3)}) saturate(${fL.saturate.toFixed(3)}) drop-shadow(0 10px 14px rgba(20,12,6,0.24))`
           : `brightness(${fL.brightness.toFixed(3)}) saturate(${fL.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(20,12,6,0.34))`;
-        const baseX = hasTwoChars ? `${(w.dx + 8 * prog).toFixed(2)}px` : `calc(-50% + ${w.dx.toFixed(2)}px)`;
+        const baseX = hasTwoChars
+          ? `${(w.dx + fL.exitDx + 8 * prog).toFixed(2)}px`
+          : `calc(-50% + ${(w.dx + fL.exitDx).toFixed(2)}px)`;
         el.style.transform = `translate3d(${baseX}, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
         charAnchors[leftChar.id] = { x: hasTwoChars ? 580 : 1095, y: 235 };
       }
@@ -1739,21 +1911,22 @@
         el.style.bottom = '-125px';
         el.style.height = '940px';
         el.style.zIndex = fR.isDialogueSpeaker ? '32' : '30';
-        // Both two-shot characters stay anchored on-frame (never dropped/faded to 0)
-        el.style.opacity = Math.max(0.98, w.op).toFixed(3);
+        // Both two-shot characters stay anchored on-frame unless Visual Director explicitly exits them
+        el.style.opacity = (Math.max(0.98, w.op) * fR.exitOpacity).toFixed(3);
         el.style.filter = fR.isListening
           ? `brightness(${fR.brightness.toFixed(3)}) saturate(${fR.saturate.toFixed(3)}) drop-shadow(0 10px 14px rgba(20,12,6,0.24))`
           : `brightness(${fR.brightness.toFixed(3)}) saturate(${fR.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(20,12,6,0.34))`;
-        el.style.transform = `translate3d(${(w.dx - 8 * prog).toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
+        el.style.transform = `translate3d(${(w.dx + fR.exitDx - 8 * prog).toFixed(2)}px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
         charAnchors[rightChar.id] = { x: 1475, y: 235 };
       }
 
       applyForegroundDesk(bgId, hasDeskBg, camX, 240);
 
       // Center desk prop sits ON TOP of foreground desk above subtitle pill
-      if (props[0] && STATE.propMap[props[0]]) {
+      const deskPropId = (speakerState.activeCue && speakerState.activeCue.active_prop) || props[0] || '';
+      if (deskPropId && STATE.propMap[deskPropId]) {
         const pEl = dom.heroProps[0];
-        setImgSrc(pEl, STATE.propMap[props[0]]);
+        setImgSrc(pEl, STATE.propMap[deskPropId]);
         pEl.style.left = '50%';
         pEl.style.bottom = '155px';
         pEl.style.height = '220px';
@@ -1797,7 +1970,7 @@
         const scY = scX * br.scaleY;
         setImgSrc(el, resolveChar(ch.id, fC.emotion));
         const depthFactor = idx % 2 === 0 ? 0.78 : 1.04;
-        const x = slotsX[idx] - camX * depthFactor * 0.42 + w.dx;
+        const x = slotsX[idx] - camX * depthFactor * 0.42 + w.dx + fC.exitDx;
         const heightPx = idx % 2 === 0 ? 860 : 900;
         const charW = estimateCharWidth(el, heightPx);
         const edgeVis = computeCloseupEdgeVisibility(
@@ -1812,7 +1985,7 @@
         el.style.bottom = '-110px';
         el.style.height = `${heightPx}px`;
         el.style.zIndex = fC.isDialogueSpeaker ? '32' : '30';
-        el.style.opacity = (w.op * edgeVis).toFixed(3);
+        el.style.opacity = (w.op * edgeVis * fC.exitOpacity).toFixed(3);
         el.style.filter = `brightness(${fC.brightness.toFixed(3)}) saturate(${fC.saturate.toFixed(3)}) drop-shadow(0 12px 18px rgba(18, 12, 8, 0.32))`;
         el.style.transform = `translate3d(0px, ${(w.dy - br.dy).toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)}) rotate(${w.rot.toFixed(2)}deg)`;
         charAnchors[ch.id] = { x: x + 285, y: 245 };
@@ -1820,7 +1993,7 @@
 
       applyForegroundDesk(bgId, hasDeskBg, camX, 225);
     } else if (tpl === 'prop_closeup') {
-      // Prop Close-Up with dramatic zoom & live red X SVG stroke draw-on for countdown_calendar
+      // Prop Close-Up with dramatic zoom & live red X SVG stroke ONLY for genuine countdown_calendar beats
       const zoomP = easeOutCubic(prog);
       dom.camRig.style.transformOrigin = '38% 48%';
       dom.camRig.style.transform = `scale(${lerp(1.0, 1.14, zoomP).toFixed(4)})`;
@@ -1829,19 +2002,24 @@
       dom.bgImg.style.filter = 'blur(8px) brightness(0.50)';
       dom.bgDimmer.style.background = 'rgba(14, 10, 7, 0.36)';
 
-      const propId = props[0] || 'countdown_calendar';
+      const cuePropId = speakerState.activeCue && speakerState.activeCue.active_prop;
+      const nonCalFallback = Object.keys(STATE.propMap).find((k) => k !== 'countdown_calendar') || '';
+      const propId = cuePropId || shot.primary_prop || props[0] || (shot.suppress_calendar_svg ? nonCalFallback : 'countdown_calendar');
       const pEl = dom.heroProps[0];
-      setImgSrc(pEl, STATE.propMap[propId] || Object.values(STATE.propMap)[0]);
+      const propSrc = STATE.propMap[propId] || (nonCalFallback ? STATE.propMap[nonCalFallback] : Object.values(STATE.propMap)[0]);
+      if (propSrc) {
+        setImgSrc(pEl, propSrc);
+      }
       const sc = lerp(0.90, 1.08, zoomP);
       const rot = lerp(-4.2, 1.4, easeInOutSine(prog));
       pEl.style.left = '240px';
       pEl.style.top = '175px';
       pEl.style.height = '660px';
-      pEl.style.opacity = `${easeOutCubic(Math.min(1, localT / 0.28)).toFixed(3)}`;
+      pEl.style.opacity = propSrc ? `${easeOutCubic(Math.min(1, localT / 0.28)).toFixed(3)}` : '0';
       pEl.style.transform = `translate3d(0px, ${(Math.sin(localT * 2.0) * 6).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`;
 
-      // Live red X SVG stroke draw-on when countdown_calendar is shown!
-      if (propId === 'countdown_calendar') {
+      // Live red X SVG stroke draw-on ONLY when countdown_calendar is actively relevant (never on phone/exam scenes!)
+      if (propId === 'countdown_calendar' && !shot.suppress_calendar_svg) {
         const s1 = easeOutCubic(clamp01((localT - 0.55) / 0.42));
         const s2 = easeOutCubic(clamp01((localT - 0.98) / 0.42));
         dom.calXSvg.style.opacity = localT >= 0.50 ? '0.94' : '0';
@@ -1859,7 +2037,7 @@
         stack_books: { tag: 'คลังข้อสอบเก่า', headline: 'เก็บแต้มจากศูนย์ทีละบท' },
       };
       const fbProp = fallbackByProp[propId] || { tag: 'จุดเปลี่ยนสำคัญ', headline: 'ช่วงเวลาชี้ชะตา' };
-      const rawNarr = String(shot.narration || (shot.lines && shot.lines[0] && shot.lines[0].text) || '').trim();
+      const rawNarr = String(shot.narration || (shot.lines && shot.lines[0] && (shot.lines[0].display_text || shot.lines[0].text)) || '').trim();
       const autoSub = rawNarr ? (rawNarr.length > 44 ? rawNarr.slice(0, 44).trim() + '…' : rawNarr) : fbProp.headline;
       const cap = shot.prop_caption || {
         tag: fbProp.tag,
@@ -1874,10 +2052,83 @@
       dom.propCard.style.transform = `translate3d(${lerp(80, 0, clamp01(cardIn)).toFixed(2)}px, 0px, 0)`;
     }
 
+    // Visual Director: stage dynamic per-line 04_props/*.png on non-prop_closeup shots right at the exact beat mentioned
+    if (tpl !== 'prop_closeup' && speakerState.activeCue && speakerState.activeCue.active_prop) {
+      const beatPropId = speakerState.activeCue.active_prop;
+      const beatPropSrc = STATE.propMap[beatPropId];
+      if (beatPropSrc && !(tpl === 'two_shot_dialogue' && dom.heroProps[0].style.opacity !== '0')) {
+        const pEl = dom.heroProps[1];
+        const beatDt = Math.max(0, tGlobal - speakerState.activeCueStart);
+        const popIn = easeOutBack(clamp01(beatDt / 0.32), 1.2);
+        const pos = speakerState.activeCue.prop_position || 'center_desk';
+        setImgSrc(pEl, beatPropSrc);
+        pEl.style.bottom = '160px';
+        pEl.style.height = '265px';
+        if (pos === 'left') {
+          pEl.style.left = '130px';
+        } else if (pos === 'right') {
+          pEl.style.right = '130px';
+        } else {
+          pEl.style.left = '50%';
+        }
+        pEl.style.opacity = `${clamp01(beatDt / 0.18).toFixed(3)}`;
+        const xOff = pos === 'center_desk' ? `calc(-50% + ${(-camX * 0.9).toFixed(2)}px)` : '0px';
+        pEl.style.transform = `translate3d(${xOff}, ${lerp(28, 0, clamp01(popIn)).toFixed(2)}px, 0) scale(${lerp(0.84, 1.0, clamp01(popIn)).toFixed(4)})`;
+      }
+    }
+
+    // Visual Director: per-line subtle camera motion (zoom_in_tension, micro_shake_shock, slow_push, gentle_pan)
+    if (speakerState.activeCue && speakerState.activeCue.camera_motion && speakerState.activeCue.camera_motion !== 'none') {
+      const cm = speakerState.activeCue.camera_motion;
+      const beatDt = Math.max(0, tGlobal - speakerState.activeCueStart);
+      const beatDur = Math.max(0.4, speakerState.activeCueEnd - speakerState.activeCueStart);
+      const beatP = clamp01(beatDt / beatDur);
+      let extraTx = 0;
+      let extraTy = 0;
+      let extraScale = 1.0;
+      if (cm === 'micro_shake_shock' && beatDt < 0.55) {
+        const decay = Math.exp(-beatDt * 7.5);
+        extraTx = Math.sin(beatDt * 44.0) * 11.0 * decay;
+        extraTy = Math.cos(beatDt * 38.0) * 7.0 * decay;
+        extraScale = 1.0 + 0.03 * decay;
+      } else if (cm === 'zoom_in_tension') {
+        extraScale = lerp(1.0, 1.065, easeInOutSine(beatP));
+      } else if (cm === 'slow_push') {
+        extraScale = lerp(1.0, 1.032, easeInOutSine(beatP));
+      } else if (cm === 'gentle_pan') {
+        extraTx = lerp(-12.0, 12.0, easeInOutSine(beatP));
+      }
+      if (extraTx !== 0 || extraTy !== 0 || extraScale !== 1.0) {
+        const curTf = dom.camRig.style.transform || '';
+        dom.camRig.style.transform = `${curTf} translate3d(${extraTx.toFixed(2)}px, ${extraTy.toFixed(2)}px, 0) scale(${extraScale.toFixed(4)})`.trim();
+      }
+    }
+
+    // Visual Director: off-screen / phone-call PiP speaker overlay (never leave off-screen dialogue invisible)
+    const pipSpec = speakerState.activeCue && speakerState.activeCue.pip_speaker;
+    if (pipSpec && pipSpec.id) {
+      const pipSrc = resolveChar(pipSpec.id, pipSpec.emotion || 'neutral');
+      if (pipSrc) {
+        const beatDt = Math.max(0, tGlobal - speakerState.activeCueStart);
+        const pipIn = easeOutBack(clamp01(beatDt / 0.28), 1.15);
+        const isPhone = pipSpec.mode === 'phone_call';
+        dom.pipOverlay.className = isPhone ? 'mode-phone' : 'mode-inset';
+        dom.pipBadge.textContent = isPhone ? 'สายเข้า' : 'นอกเฟรม';
+        dom.pipName.textContent = pipSpec.name_th || pipSpec.id;
+        setImgSrc(dom.pipPortrait, pipSrc);
+        dom.pipOverlay.style.opacity = `${clamp01(beatDt / 0.16).toFixed(3)}`;
+        dom.pipOverlay.style.transform = `translate3d(${lerp(42, 0, clamp01(pipIn)).toFixed(2)}px, 0px, 0) scale(${lerp(0.88, 1.0, clamp01(pipIn)).toFixed(4)})`;
+        dom.pipBars.forEach((bar, bi) => {
+          const hPx = 7 + Math.abs(Math.sin(tGlobal * (7.5 + bi * 1.4) + bi * 0.9)) * 13;
+          bar.style.height = `${hPx.toFixed(1)}px`;
+        });
+      }
+    }
+
     renderComicEmotionPop(shot, speakerState, charAnchors, tGlobal);
     applyLivingAtmosphereAndMood(shot, tGlobal, camX);
 
-    // 1-line bottom Thai subtitle synced to active cue
+    // 1-line bottom Thai subtitle synced to active cue (strictly display_text, never phonetic TTS text)
     let activeSub = null;
     for (const cue of shot.subtitles || []) {
       if (tGlobal >= cue.start_sec - 0.04 && tGlobal <= cue.end_sec + 0.10) {
@@ -1885,8 +2136,9 @@
         break;
       }
     }
-    if (activeSub && activeSub.text) {
-      dom.subPill.textContent = activeSub.text;
+    const subDisplayText = activeSub ? (activeSub.display_text || activeSub.text || '') : '';
+    if (subDisplayText) {
+      dom.subPill.textContent = subDisplayText;
       const fadeIn = clamp01((tGlobal - (activeSub.start_sec - 0.04)) / 0.12);
       dom.subWrap.style.opacity = fadeIn.toFixed(3);
       dom.subWrap.style.transform = `translate3d(0px, ${(lerp(6, 0, fadeIn)).toFixed(2)}px, 0)`;

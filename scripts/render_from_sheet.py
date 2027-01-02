@@ -611,7 +611,7 @@ def main():
         from single_shot_tts import generate_single_shot_episode_audio as _v92_ss_gen
         if _ss_os.environ.get('ENABLE_SINGLE_SHOT_TTS', '').lower() in ('1', 'true'):
             _ss_texts = [
-                (sc.get('narration') or sc.get('voice_text') or sc.get('text') or sc.get('subtitle') or sc.get('thai_text') or sc.get('script') or sc.get('line') or '')
+                (sc.get('tts_text') or sc.get('narration') or sc.get('voice_text') or sc.get('text') or sc.get('subtitle') or sc.get('thai_text') or sc.get('script') or sc.get('line') or '')
                 if isinstance(sc, dict) else str(sc)
                 for sc in scenes
             ]
@@ -626,7 +626,8 @@ def main():
         try:
             import subprocess as _sp_pad
             _last_tm = timings[-1]
-            _last_fname = str(_last_tm.get("file") or f"s{len(timings):02d}.mp3")
+            _raw_last_ref = str(_last_tm.get("file") or _last_tm.get("audio_file") or f"s{len(timings):02d}.mp3")
+            _last_fname = Path(_raw_last_ref).name
             _last_ap = ep_dir / "audio" / _last_fname
             if _last_ap.is_file() and _last_ap.stat().st_size > 800:
                 _pad_tmp = _last_ap.with_name(_last_ap.stem + "_tailpad.mp3")
@@ -643,6 +644,11 @@ def main():
                 if _r_pad.returncode == 0 and _pad_tmp.is_file() and _pad_tmp.stat().st_size > 800:
                     _pad_tmp.replace(_last_ap)
                     _last_tm["duration"] = round(float(_last_tm.get("duration", 1.0)) + FINAL_TAIL_PAD_SEC, 3)
+                    _last_tm["audio_duration"] = round(
+                        float(_last_tm.get("audio_duration", _last_tm.get("duration", 1.0) - FINAL_TAIL_PAD_SEC))
+                        + FINAL_TAIL_PAD_SEC,
+                        3,
+                    )
         except Exception as _pe:
             print(f"⚠️ [Mode 09 Tail Pad] skip: {_pe}", flush=True)
     # === [V9.2 STEP_C KARAOKE_MAP_SYNC START] ===
@@ -1434,9 +1440,12 @@ def _v903_sanitize_flux_prompt(prompt: str, strict: bool = False) -> str:
     for _pat, _rep in reps.items():
         s = _re.sub(_pat, _rep, s, flags=_re.IGNORECASE)
     if strict:
+        _ar = str(os.getenv("ASPECT_RATIO", ASPECT_RATIO) or "9:16").strip()
+        _orient = "widescreen 16:9" if _ar == "16:9" else "vertical 9:16"
         s = (
             "Cinematic dramatic fantasy anime scene, dynamic rim lighting, glowing golden and blue mystical aura, "
-            "Solo Leveling manhwa anime film still, crisp cel shading, vertical 9:16, safe for all ages, no text, no watermark"
+            f"Solo Leveling manhwa anime film still, crisp cel shading, {_orient}, safe for all ages, "
+            "no text, no watermark, no letters"
         )
     return _re.sub(r"\s{2,}", " ", s).strip()
 
