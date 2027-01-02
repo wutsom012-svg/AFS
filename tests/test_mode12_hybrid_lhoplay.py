@@ -206,6 +206,60 @@ class TestHybridLhoplaySharedVoiceAndSub(unittest.TestCase):
             self.assertEqual(seen_overrides, [None, "Charon", "Orus"])
             self.assertNotIn("Fenrir", seen_overrides)
 
+        # 3) If all Gemini male voices have male median (<=170Hz) with Thai tone P90 spikes (202-222Hz),
+        # keep the lowest-P90 Gemini take instead of switching to Edge-TTS mid-episode.
+        t_long = np.linspace(0.0, 2.0, int(sr * 2.0), dtype=np.float32)
+        n_low = int(len(t_long) * 0.80)
+
+        def _make_spiky_male(med_hz: float, spike_hz: float) -> np.ndarray:
+            arr = np.empty_like(t_long)
+            arr[:n_low] = 0.3 * np.sin(2.0 * math.pi * med_hz * t_long[:n_low])
+            arr[n_low:] = 0.3 * np.sin(2.0 * math.pi * spike_hz * t_long[n_low:])
+            return arr
+
+        spiky_215 = _make_spiky_male(132.0, 215.0)
+        spiky_202 = _make_spiky_male(128.0, 202.0)
+        spiky_210 = _make_spiky_male(145.0, 210.0)
+
+        def fake_all_spiky(clean_text: str, **kwargs):
+            vo = kwargs.get("voice_override")
+            if vo == "Charon":
+                return spiky_202, "gemini_tts:charon"
+            if vo == "Orus":
+                return spiky_210, "gemini_tts:orus"
+            return spiky_215, "gemini_tts:primary"
+
+        with tempfile.TemporaryDirectory() as td:
+            out3 = Path(td) / "narrator_spiky.wav"
+            with (
+                mock.patch.object(am12, "_synthesize_gemini_tts_shot", side_effect=fake_all_spiky),
+                mock.patch.object(am12, "_postprocess_mode12_tts_wav", side_effect=fake_postproc),
+                mock.patch.object(am12, "_edge_tts_save") as m_edge,
+            ):
+                _, dur3, eng3 = am12.synthesize_shot_voice(
+                    "ต้นเดินเข้ามาในห้องสอบด้วยใจที่นิ่งสนิทและพร้อมสู้เต็มที่",
+                    speaker="narrator",
+                    out_wav=out3,
+                    allow_offline_fallback=False,
+                    allow_edge_fallback=True,
+                    line_type="narration",
+                )
+            self.assertGreater(dur3, 1.5)
+            self.assertEqual(eng3, "gemini_tts:charon")
+            self.assertTrue(out3.is_file() and out3.stat().st_size > 1000)
+            m_edge.assert_not_called()
+
+        # 4) Stale edge_tts_fallback entries in _line_tts_cache must be ignored when Gemini keys are present
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(td) / "_line_tts_cache"
+            src_w = _write_pcm_wav(Path(td) / "src.wav", deep_125)
+            with mock.patch.object(am12, "get_gemini_api_keys", return_value=[]):
+                am12._save_cached_line_audio(
+                    cdir, "ch01_s01", 0, "narrator", "Puck", "ทดสอบแคช", src_w, "edge_tts_fallback", 1.8
+                )
+            with mock.patch.object(am12, "get_gemini_api_keys", return_value=["AIzaFakeKey1234567890"]):
+                self.assertIsNone(am12._load_cached_line_audio(cdir, "ch01_s01", 0, "Puck", "ทดสอบแคช"))
+
     def test_thai_word_boundary_subtitles_never_split_preorder_and_non_truncating_titles(self) -> None:
         sample = "วันนี้ยอดพรีออเดอร์สินค้าทะลุเป้าหมายเกินหนึ่งพันกล่องภายในสามชั่วโมงแรก"
 
@@ -377,12 +431,15 @@ class TestUpstreamMetadataVisualPresetsAndRepair(unittest.TestCase):
             self.assertGreaterEqual(dur_b, 2.0)
             self.assertLessEqual(dur_b, 5.5)
 
-        # 3) Safe FLUX B-roll prompt: 100% English, strips character names, ends with required suffix
+        # 3) Safe FLUX B-roll prompt: 100% English, strips character names, positive blank-surface phrasing (no pink-elephant negative triggers)
         safe_p = vd12.build_safe_flux_broll_prompt("pete and may holding a glowing receipt on wooden desk ข้อความไทย")
         self.assertNotIn("pete", safe_p.lower())
         self.assertNotIn("may", safe_p.lower())
         self.assertNotRegex(safe_p, r"[\u0E00-\u0E7F]")
-        self.assertTrue(safe_p.endswith(", no character faces, no text, no watermark, no letters"))
+        self.assertNotIn("no text", safe_p.lower())
+        self.assertNotIn("no letters", safe_p.lower())
+        self.assertNotIn("no chinese signs", safe_p.lower())
+        self.assertIn("unbranded blank-surface", safe_p.lower())
 
         # 4) hydrate_flux_insert_broll gracefully falls back to prop_badge_side on CF FLUX failure (USE_PAID_IMAGE=false)
         plan = {
@@ -600,6 +657,60 @@ class TestUpstreamMetadataVisualPresetsAndRepair(unittest.TestCase):
             self.assertEqual(summary["reused_audio_chapters"], [1])
             self.assertEqual(summary["only_shots"], ["ch01_s01"])
             self.assertEqual(m_ren.call_args.kwargs.get("only_shots"), ["ch01_s01"])
+
+    def test_render_from_script_falls_back_to_queue_when_local_script_missing(self) -> None:
+        sample_md = (
+            "# ทดสอบดึงบทจากคิว\n"
+            "## Chapter 1: เปิดฉาก [bgm=warm_nostalgic]\n"
+            "### SHOT [id=ch01_s01 | template=two_shot_dialogue | bg=classroom_day | chars=pete:neutral@left | props= | sfx=none]\n"
+            "[pete|dialogue|neutral] ทดสอบการเรนเดอร์จากบทในคิวเมื่อไม่มีไฟล์ในเครื่อง\n"
+        )
+        fake_queue_entry = {
+            "ep_id": "S02_DAY01",
+            "source": "mock_drive",
+            "row_index": 2,
+            "script_link": "https://example.com/s02",
+            "target_minutes": 4,
+            "script_md": sample_md,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "mode12_run"
+            with (
+                mock.patch.object(rm12, "fetch_next_ready_story", return_value=fake_queue_entry) as m_fetch,
+                mock.patch.object(rm12, "_ensure_missing_backgrounds", return_value=[]),
+                mock.patch.object(rm12, "_ensure_missing_props", return_value=[]),
+                mock.patch.object(rm12, "_ensure_missing_cast_sprites", return_value=[]),
+                mock.patch.object(
+                    rm12,
+                    "mix_chapter_audio",
+                    return_value={
+                        "chapter_id": 1,
+                        "title": "เปิดฉาก",
+                        "audio_wav": str(out_dir / "ch01.wav"),
+                        "duration_sec": 2.0,
+                        "tts_engines": ["gemini_tts"],
+                        "shots": [],
+                    },
+                ),
+                mock.patch.object(rm12, "assert_episode_voice_consistency", return_value={"ok": True}),
+                mock.patch.object(
+                    rm12,
+                    "render_all_chapters",
+                    return_value={"final_mp4": str(out_dir / "out.mp4"), "duration_sec": 2.0},
+                ),
+                mock.patch.object(rm12, "mark_story_rendered", return_value=True),
+            ):
+                summary = rm12.run_pipeline(
+                    mode="render_from_script",
+                    series_slot="S02",
+                    ep_no="1",
+                    output_dir=str(out_dir),
+                    deliver=False,
+                )
+            m_fetch.assert_called_once()
+            self.assertEqual(summary["queue_entry"]["ep_id"], "S02_DAY01")
+            self.assertTrue((out_dir / "script.md").is_file())
+            self.assertTrue((out_dir / "story_bible.json").is_file())
 
     def test_workflow_12_concurrency_5ep_matrix_and_only_shots_contract(self) -> None:
         wf_path = REPO_ROOT / ".github" / "workflows" / "12_cutout_longform_drama.yml"

@@ -737,8 +737,10 @@ def prepare_stage_chapter_payload(
     norm_shots: List[Dict[str, Any]] = []
     for sh in chapter_timeline.get("shots", []):
         sh_copy = dict(sh)
+        from .story_writer import auto_inject_dialogue_speakers
         from .visual_director import is_placeholder_stat_card
 
+        auto_inject_dialogue_speakers(sh_copy, max_actors=2)
         tpl = str(sh_copy.get("template") or "two_shot_dialogue").strip().lower()
         vpreset = str(sh_copy.get("visual_preset") or "").strip().lower()
         if DISABLE_PROP_BADGE_SIDE_OVERLAY and vpreset == "prop_badge_side":

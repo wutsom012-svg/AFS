@@ -401,20 +401,42 @@ GEMINI_TTS_SENTENCE_SPLIT_MIN_CHARS: int = 160
 GEMINI_TTS_SENTENCE_JOIN_PAUSE_SEC: float = 0.22
 
 
+NEWS_ANCHOR_ALIASES = frozenset({"news_anchor", "anchor", "news", "reporter", "ผู้ประกาศข่าว"})
+_THAI_FEMALE_POLITE_END_RE = re.compile(r"(?:สวัสดีค่ะ|นะคะ|ค่ะ)[\s!?.…\"'”’\)]*$")
+
+
+def _is_news_anchor_alias_or_female_narration(
+    speaker: str,
+    line_type: str = "narration",
+    text: str = "",
+) -> bool:
+    s_low = str(speaker or "").strip().lower()
+    if s_low in NEWS_ANCHOR_ALIASES:
+        return True
+    t_low = str(line_type or "narration").strip().lower()
+    txt = str(text or "").strip()
+    if txt and (t_low == "narration" or s_low in ("", "narrator")):
+        if _THAI_FEMALE_POLITE_END_RE.search(txt):
+            return True
+    return False
+
+
 def resolve_line_speaker_and_voice(
     speaker: str,
     line_type: str = "narration",
+    text: str = "",
 ) -> Tuple[str, str]:
     """
     Enforce strict narrator vs. dialogue voice mapping:
-    - `news_anchor` ALWAYS resolves to female voice `Kore` (fallback `Aoede`), even on opening
-      lines tagged `narration`, so lines like `"สวัสดีค่ะ"` never fall back to a male narrator.
+    - `news_anchor` aliases (`news_anchor`, `anchor`, `news`, `reporter`, `ผู้ประกาศข่าว`)
+      AND any `narration` line ending with Thai female polite particles (`สวัสดีค่ะ`, `ค่ะ`, `นะคะ`)
+      ALWAYS resolve to female voice `Kore` (fallback `Aoede`), NEVER male `Puck`.
     - Any other `narration` line ALWAYS maps to `speaker="narrator"` (`Puck`).
     - Character voices (`Aoede`, `Fenrir`, `Charon`, `Leda`, `Kore`, `Orus`) are used for `dialogue`.
     """
     t_low = str(line_type or "narration").strip().lower()
     s_low = str(speaker or "narrator").strip().lower()
-    if s_low == "news_anchor":
+    if _is_news_anchor_alias_or_female_narration(s_low, line_type=t_low, text=text):
         return "news_anchor", GEMINI_VOICE_CAST["news_anchor"]["voice"]
     if t_low == "narration" or s_low == "narrator" or s_low not in GEMINI_VOICE_CAST:
         return "narrator", GEMINI_VOICE_CAST["narrator"]["voice"]
@@ -507,19 +529,24 @@ def bind_line_voice_state(
         }
         eff_valid = {cid: set(default_emos) for cid in GEMINI_VOICE_CAST}
     raw_spk = str(raw_d.get("speaker") or "").strip().lower()
+    raw_txt = str(raw_d.get("display_text") or raw_d.get("text") or "").strip()
+    raw_type = str(raw_d.get("type") or "narration").strip().lower()
     enforced = enforce_narrator_speaker_rule(raw_d, valid_chars=eff_valid)
     ln_type = str(enforced["type"]).strip().lower()
-    if raw_spk == "news_anchor":
-        ln_speaker, voice_id = resolve_line_speaker_and_voice("news_anchor", line_type=ln_type)
+    display_text = sanitize_thai_narration(str(raw_d.get("display_text") or enforced["text"])) or str(enforced["text"])
+    if _is_news_anchor_alias_or_female_narration(raw_spk, line_type=raw_type, text=raw_txt or display_text):
+        ln_speaker, voice_id = resolve_line_speaker_and_voice("news_anchor", line_type=ln_type, text=raw_txt or display_text)
     else:
-        ln_speaker, voice_id = resolve_line_speaker_and_voice(enforced["speaker"], line_type=ln_type)
+        ln_speaker, voice_id = resolve_line_speaker_and_voice(enforced["speaker"], line_type=ln_type, text=display_text)
     cast_cfg = GEMINI_VOICE_CAST.get(ln_speaker, GEMINI_VOICE_CAST["narrator"])
     edge_cfg = VOICE_CAST.get(ln_speaker, VOICE_CAST["narrator"])
     gender = str(cast_cfg.get("gender") or "male").strip().lower()
     if ln_speaker == "narrator":
         gender = "male"
         voice_id = GEMINI_VOICE_CAST["narrator"]["voice"]
-    display_text = sanitize_thai_narration(str(raw_d.get("display_text") or enforced["text"])) or str(enforced["text"])
+    elif ln_speaker == "news_anchor":
+        gender = "female"
+        voice_id = GEMINI_VOICE_CAST["news_anchor"]["voice"]
     tts_text = str(raw_d.get("tts_text") or "").strip() or (prepare_mode12_tts_speech_text(display_text) or display_text)
     return {
         "speaker": ln_speaker,
@@ -899,7 +926,7 @@ def _synthesize_gemini_tts_shot(
         return None
 
     raw_input_text = str(clean_text or "").strip()
-    eff_speaker, default_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
+    eff_speaker, default_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type, text=raw_input_text)
     voice_name = str(voice_override or "").strip() or default_voice
     tts_text = prepare_mode12_tts_speech_text(raw_input_text) or raw_input_text
     styled_prompt = build_gemini_tts_prompt(
@@ -1532,7 +1559,7 @@ def synthesize_shot_voice(
     clean = sanitize_thai_narration(raw_str)
     joiner = BLOCK_CUE_BREAK if (has_double_break and len(raw_line_parts) >= 2) else "\n"
     clean_with_breaks = joiner.join(raw_line_parts) if len(raw_line_parts) >= 2 else clean
-    eff_speaker, primary_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type)
+    eff_speaker, primary_voice = resolve_line_speaker_and_voice(speaker, line_type=line_type, text=clean)
     expected_gender = _resolve_mode12_expected_gender(eff_speaker)
     male_f0_ceiling = _resolve_mode12_male_f0_ceiling(eff_speaker)
     grounded_male_voices = _resolve_grounded_male_retry_voices(primary_voice, speaker=eff_speaker)
@@ -1587,6 +1614,28 @@ def synthesize_shot_voice(
         )
         return proc_samples, proc_dur, engine_lbl, ok_qc, qc_reason, p90_f0_hz, med_f0_hz
 
+    best_grounded_male: Optional[Tuple[float, float, np.ndarray, float, str, str]] = None
+
+    def _consider_grounded_male_candidate(
+        samples: np.ndarray,
+        dur: float,
+        eng_lbl: str,
+        qc_reason_str: str,
+        p90_val: float,
+        med_val: float,
+        voice_lbl: str,
+    ) -> None:
+        nonlocal best_grounded_male
+        if expected_gender != "male":
+            return
+        # Only consider takes rejected SOLELY by the male P90 ceiling whose median F0 is unmistakably male.
+        if "P90 F0=" not in str(qc_reason_str or "") and "เสียงชายมีช่วงแหลมสูง" not in str(qc_reason_str or ""):
+            return
+        if not (0.0 < med_val <= 170.0 and 0.0 < p90_val <= 235.0):
+            return
+        if best_grounded_male is None or (p90_val, med_val) < (best_grounded_male[0], best_grounded_male[1]):
+            best_grounded_male = (p90_val, med_val, samples.copy(), float(dur), str(eng_lbl), str(voice_lbl))
+
     def _retry_grounded_male_voices(initial_f0: float, trigger_voice: str) -> Optional[Tuple[np.ndarray, float, str]]:
         nonlocal last_qc_reason
         prev_f0 = initial_f0
@@ -1606,6 +1655,7 @@ def synthesize_shot_voice(
                     flush=True,
                 )
                 return pg, dg, eg
+            _consider_grounded_male_candidate(pg, dg, eg, rg, p90_g, med_g, g_voice)
             last_qc_reason = rg
             prev_f0 = p90_g
             prev_voice = g_voice
@@ -1614,6 +1664,14 @@ def synthesize_shot_voice(
                 f"  ⚠️ [Mode 12 Pitch Gate] {eff_speaker}[{line_type}] grounded retry {idx}/{len(grounded_male_voices)} ({g_voice}) rejected ({rg} | p90_f0_hz={p90_g:.1f}Hz | median_f0_hz={med_g:.1f}Hz)",
                 flush=True,
             )
+        if best_grounded_male is not None:
+            b_p90, b_med, b_samples, b_dur, b_eng, b_voice = best_grounded_male
+            _write_wav_mono(out_wav, b_samples, sr=SAMPLE_RATE)
+            print(
+                f"  ⚠️ [Mode 12 Pitch Gate] Keeping lowest-P90 grounded male Gemini take for {eff_speaker}[{line_type}] ({b_voice} | {b_dur:.2f}s | p90_f0_hz={b_p90:.1f}Hz | median_f0_hz={b_med:.1f}Hz) to preserve single-engine voice consistency",
+                flush=True,
+            )
+            return b_samples, b_dur, b_eng
         return None
 
     def _retry_female_fallback_voices(initial_f0: float, trigger_voice: str) -> Optional[Tuple[np.ndarray, float, str]]:
@@ -1651,6 +1709,7 @@ def synthesize_shot_voice(
                 flush=True,
             )
             return proc_samples, proc_dur, engine_lbl
+        _consider_grounded_male_candidate(proc_samples, proc_dur, engine_lbl, qc_reason, f0_hz, med_f0_hz, primary_voice)
         last_qc_reason = qc_reason
         out_wav.unlink(missing_ok=True)
         is_male_pitch_fail = expected_gender == "male" and (f0_hz > male_f0_ceiling or "F0=" in qc_reason)
@@ -1672,6 +1731,7 @@ def synthesize_shot_voice(
                         flush=True,
                     )
                     return p2, d2, e2
+                _consider_grounded_male_candidate(p2, d2, e2, r2, f0_2, med_2, f"{primary_voice} pure")
                 last_qc_reason = r2
                 out_wav.unlink(missing_ok=True)
                 if expected_gender == "male" and (f0_2 > male_f0_ceiling or "F0=" in r2):
@@ -1861,6 +1921,11 @@ def _load_cached_line_audio(
         if dur <= 0.05:
             return None
         eng = str(meta.get("engine") or "cached_tts")
+        if classify_tts_engine_family(eng) == "edge_tts":
+            _keys_now = get_gemini_api_keys()
+            _pool_sig = tuple(sorted(_keys_now))
+            if _keys_now and _pool_sig not in _FREE_POOL_RPD_EXHAUSTED_POOLS:
+                return None
         return arr, dur, eng, wav_p
     except Exception:
         return None
@@ -1880,6 +1945,11 @@ def _save_cached_line_audio(
     """Persist synthesized line WAV + metadata into `_line_tts_cache` keyed by `(shot_id, line_idx, sha256(voice + text))`."""
     if not src_wav.is_file():
         return None
+    if classify_tts_engine_family(engine) == "edge_tts":
+        _keys_now = get_gemini_api_keys()
+        _pool_sig = tuple(sorted(_keys_now))
+        if _keys_now and _pool_sig not in _FREE_POOL_RPD_EXHAUSTED_POOLS:
+            return None
     cache_dir.mkdir(parents=True, exist_ok=True)
     stem, digest = compute_line_tts_cache_key(shot_id, line_idx, voice_id, text)
     wav_p = cache_dir / f"{stem}.wav"
